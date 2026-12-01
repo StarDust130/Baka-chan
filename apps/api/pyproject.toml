@@ -1,0 +1,28 @@
+[project]
+name = "baka-chan-api"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "aiosqlite",
+    "alembic",
+    "fastapi",
+    "httpx",
+    "pydantic>=2,<3",
+    "pydantic-settings",
+    "sqlalchemy[asyncio]>=2,<3",
+    "structlog",
+    "uvicorn",
+    "websockets",
+]
+
+[dependency-groups]
+dev = [
+    "pyright",
+    "pytest",
+    "pytest-asyncio",
+    "pytest-cov",
+    "ruff",
+]
+
+[tool.uv]
+package = false
