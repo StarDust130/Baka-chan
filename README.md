@@ -71,14 +71,15 @@ Read the [architecture](docs/ARCHITECTURE.md) and [runtime design](docs/AGENT_RU
 | Area | Choice |
 | --- | --- |
 | Backend | Python 3.12, FastAPI, Pydantic, uv |
+| Admin identity | Clerk B2B Organizations, membership, invitations, roles and sessions |
 | Realtime | EmpirioLabs, native speech-to-speech, WebSockets |
 | Initial model | `qwen3-8-omni-flash-realtime` (verify model capabilities) |
-| Database | Supabase PostgreSQL, SQLAlchemy, Alembic; local SQLite only where compatible for development |
+| Database | Supabase PostgreSQL, SQLAlchemy and Alembic, with local PostgreSQL for integration tests |
 | Knowledge | Small curated text initially; PostgreSQL full-text search and optional pgvector after an embedding provider is chosen |
 | Phone | Exotel adapter |
-| Frontend | Next.js, TypeScript, Tailwind, shadcn/ui |
+| Frontend | Next.js, TypeScript, Tailwind, shadcn/ui, ESLint and Prettier |
 | Deployment | Heroku backend, Vercel frontend, Supabase Storage |
-| Quality | Pytest, Ruff, Pyright, structured logs, CI |
+| Quality | Ruff, Pyright, Pytest, pytest-asyncio, pytest-cov, Structlog, pre-commit and GitHub Actions |
 
 ## 📦 Repository
 
@@ -112,24 +113,74 @@ cd apps/api
 uv sync --locked
 ```
 
-The repository currently has dependency manifests and lockfiles. The author reports local directory setup and installation complete. Application entrypoints, env templates, migrations, test suites and deployment commands must be implemented and verified in subsequent phases; don't assume they already exist.
-
-After the API application exists, the intended local commands from `apps/api` are:
+From `apps/api`, copy `.env.example` to `.env` and set `DATABASE_URL` to a development PostgreSQL database before running migrations:
 
 ```bash
-uv run uvicorn baka_chan.main:app --app-dir src --reload
-uv run pytest
-uv run ruff check .
-uv run ruff format --check .
-uv run pyright
+uv run --locked alembic upgrade head
+uv run --locked uvicorn baka_chan.main:create_app --factory --reload --no-access-log
 ```
 
-These are target developer commands, not executed results. Next.js run commands will be documented when scripts and source are implemented. Keep API credentials server-side; never commit `.env` files or private recordings.
+The API exposes `/docs` for interactive documentation, `/api/v1/health` for process liveness, and `/api/v1/ready` for database readiness. Health can run with no credentials. Readiness returns `503` if PostgreSQL or the migrated agent tables are unavailable.
+
+```bash
+curl -i http://127.0.0.1:8000/api/v1/health
+curl -i http://127.0.0.1:8000/api/v1/ready
+curl -i http://127.0.0.1:8000/api/v1/example-missing
+```
+
+Check the `X-Request-ID` header against the request-completion log. The missing route returns a `404` with the same identifier in its error body. Application logs are readable in development and JSON with `APP_ENV=production`, which requires a PostgreSQL connection with verified TLS. Pool size, checkout and connection timeout, and per-statement and lock timeout settings are documented in the API environment example. The `--no-access-log` flag lets the application emit one completion event per HTTP request.
+
+For hosted Supabase PostgreSQL, use a direct connection or the session pooler with certificate verification. Keep the `baka_chan` schema private and database credentials server-side. [Supabase database connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres)
+
+Configure development Clerk in `apps/api/.env` with `CLERK_SECRET_KEY`, the HTTPS `CLERK_ISSUER` from the same Clerk instance, and `CLERK_AUTHORIZED_PARTIES` for the browser origins that issue session tokens. Manage organizations, invitations, memberships and roles in Clerk. The API checks the verified active organization on every protected request. Members can read their organization's agents. Organization admins and members granted the Clerk custom permission `org:agents:manage` can create, edit, publish and archive agents. Production uses its own Clerk settings and Supabase `DATABASE_URL`. [Clerk Organizations](https://clerk.com/docs/guides/organizations/overview)
+
+For a manual check, sign in through the development Clerk Account Portal, create or select an organization, and obtain a fresh session token from the below command in that signed-in page's browser console. Keep the token local.
+
+```js
+await window.Clerk.session.getToken()
+```
+
+Paste the token into **Authorize** at `http://127.0.0.1:8000/docs`. Call `GET /api/v1/auth/me` and confirm the organization and `can_manage_agents` flag. As an admin, create an agent, publish revision 1 and read its version. Switch to another organization and authorize using a fresh token. The original agent's ID should return `404`. A regular member in the original organization should be able to read the agent and receive `403` for writes.
+
+### Agent API
+
+| Method | Path under `/api/v1` | Behavior |
+| --- | --- | --- |
+| POST | `/agents` | Create the first draft from a definition containing at least `name` and `instructions` |
+| GET | `/agents` or `/agents/{id}` | List or read active agents within the authorized scope |
+| PUT | `/agents/{id}` | Replace the draft with `expected_revision` and `definition` |
+| POST | `/agents/{id}/publish` | Publish the supplied `expected_revision` or return its existing snapshot |
+| GET | `/agents/{id}/versions` or `/agents/{id}/versions/{version}` | List or read immutable snapshots |
+| DELETE | `/agents/{id}` | Archive the agent and retain its snapshots in storage |
+
+Draft edits increment the revision when the definition changes. Publishing uses that revision as the version number, so unpublished drafts can leave gaps. A stale edit or a request to publish a stale, unpublished revision returns `409`. Structured fields, tool names, policy keys and model options are stored as configuration. Runtime capability validation is part of later phases.
+
+Run checks from `apps/api`. For the integration suite, use an isolated PostgreSQL test database within the development Supabase project. Set both `DATABASE_URL` and `TEST_DATABASE_URL` to that isolated database for the commands below. Tests create and preserve immutable snapshots, so use a disposable database.
+
+```bash
+uv run --locked alembic upgrade head
+uv run --locked alembic check
+uv run --locked pytest --cov=baka_chan --cov-report=term-missing
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked pyright
+```
+
+Run `uv run --locked ruff format .` to apply backend formatting. Run the checks above before pushing. Install and run the Git hooks from the repository root:
+
+```bash
+uv run --project apps/api --locked pre-commit install
+uv run --project apps/api --locked pre-commit run --all-files
+```
+
+The hooks lint and check formatting, validate JSON, TOML and YAML, and check whitespace, conflict markers, private keys and likely secrets. Secret detection runs locally without network verification. CI runs the same hooks, then runs Pyright, Alembic and pytest against disposable PostgreSQL.
+
+The frontend currently has dependencies and a workspace manifest. Once its app and scripts exist, start it from the root with `pnpm --filter @baka-chan/web dev`.
 
 ## 🗺️ Roadmap
 
 - [x] Phase 0 — Local repository and dependency foundation (author-reported)
-- [ ] Phase 1 — Backend application and persistent agent definitions
+- [x] Phase 1 — Backend application and persistent agent definitions (verified locally)
 - [ ] Phase 2 — Generic runtime, state, tools and LAP policy
 - [ ] Phase 3 — Knowledge and context builder
 - [ ] Phase 4 — Realtime model integration and audio lifecycle
