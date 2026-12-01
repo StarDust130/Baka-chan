@@ -16,13 +16,15 @@ Work on one requested phase at a time. Explain the problem, proposed design, tra
 - Agents are versioned configurations plus approved tools and policies. Do not allow arbitrary executable code, arbitrary database queries or unrestricted network calls.
 - Keep critical financial decisions deterministic. The LLM proposes facts/actions; code validates. No eligibility handoff without confirmed fields and policy approval. A backend rejection does not guarantee the audio already spoken was correct: test response gating explicitly.
 - Use async I/O, bounded queues, explicit timeouts, cancellation and session-owned resources. No global mutable conversation state.
-- PostgreSQL is the deployment source of truth; no persistent files on Heroku. Scope reads and writes to the authenticated owner or authorized demo session.
+- PostgreSQL is the deployment source of truth. Verify Clerk identity and active organization on administrative requests, enforce membership and resource permissions, and scope every tenant operation to the authorized organization. Keep public session authorization limited to its published version and share-link policy.
 - Store secrets server-side. Public demo links are browser-only by default, limited and revocable. Never log secret tokens, full personal identifiers or raw audio.
-- Avoid premature infrastructure: no Redis, microservices, Kubernetes, workflow DSL, vector database service or agent framework until justified.
+- Keep the modular monolith. Introduce Redis, Kafka, Kubernetes, microservices, distributed workers, workflow DSLs or agent frameworks only when measured requirements justify them.
 
 ## Quality gates
 
-For each phase: inspect → propose → implement → add meaningful tests → run checks → report actual results → update docs/DEVELOPMENT_LOG.md. Tests must cover failure paths, not only mocked happy paths. No paid API calls, outbound calls or deployments without explicit authorization. Unit tests and CI must not require external paid credentials.
+Follow **Understand → Design → Discuss → Implement → Test → Review → Document → Commit**. Before coding, identify affected modules, explain the simplest adequate design and consider security and failure scenarios. Review complexity, verify success and failure paths, record actual check results and limitations, and update affected docs and the development log before committing authorized changes.
+
+Use typed Pydantic settings, explicit resource ownership and cleanup, correlated Structlog events and safe centralized errors. Keep modules focused and use explicit types at important boundaries. Configure Ruff, Pyright and Pytest via `pyproject.toml` where appropriate. Use pytest-asyncio for async tests and pytest-cov for coverage reports. Keep one fast pre-commit workflow and run broader checks before pushing or in CI. Use isolated resources and simulated providers. Obtain explicit authorization for paid API calls, outbound calls or deployments.
 
 Keep original assignment requirements intact. Document ambiguities in docs/DECISIONS.md. Preserve prompt text and version history for submission, including actual testing changes.
 
