@@ -1,0 +1,52 @@
+import asyncio
+import os
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from baka_chan.core.config import DatabaseSettings
+from baka_chan.persistence.database import make_engine
+
+pytestmark = [pytest.mark.postgres, pytest.mark.asyncio]
+
+
+async def test_pool_bounds_timeouts_and_recovers_after_cancellation() -> None:
+    dsn = os.environ.get("TEST_DATABASE_URL")
+    if not dsn:
+        pytest.skip("Set TEST_DATABASE_URL to a migrated test database")
+    settings = DatabaseSettings.model_validate(
+        {
+            "database_url": dsn,
+            "db_pool_size": 1,
+            "db_pool_timeout_seconds": 1,
+            "db_statement_timeout_ms": 250,
+            "db_lock_timeout_ms": 100,
+        }
+    )
+    url = settings.postgres_url()
+    assert url is not None
+    engine = make_engine(url, settings)
+    sessions = async_sessionmaker(engine)
+    try:
+        async with sessions() as session:
+            assert await session.scalar(text("SHOW lock_timeout")) == "100ms"
+            with pytest.raises(PoolTimeout):
+                async with engine.connect():
+                    pytest.fail("The single pooled connection is already checked out")
+            with pytest.raises(DBAPIError) as timeout:
+                await session.execute(text("SELECT pg_sleep(1)"))
+            assert getattr(timeout.value.orig, "sqlstate", None) == "57014"
+
+        with pytest.raises(TimeoutError):
+            async with sessions() as session:
+                await session.execute(text("SELECT 1"))
+                async with asyncio.timeout(0.05):
+                    await session.execute(text("SELECT pg_sleep(1)"))
+
+        async with sessions() as session:
+            assert await session.scalar(text("SELECT 1")) == 1
+    finally:
+        await engine.dispose()
