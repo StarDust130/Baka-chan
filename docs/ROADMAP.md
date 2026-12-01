@@ -1,62 +1,478 @@
-# 🗺️ Backend-first roadmap
+# 🗺️ Baka-chan — Development Roadmap
 
-## Status and priorities
+> One engine. Many agents. Endless conversations.
 
-- ✅ Phase 0: directory structure and dependency installation, author-reported. Remote tree contains manifests/lockfiles; runnable app/CI not verified.
-- ⏳ Phase 1 onward: planned. Build one vertical slice at a time; review each gate before expanding.
--  MVP is a reliable LAP agent + shareable browser demo + original assignment evidence. Do not sacrifice this for platform breadth.
-- **Critical early spikes:** before investing heavily, confirm actual EmpirioLabs tool-call/audio events, transcript support and cost with a bounded test; verify Exotel outbound AI streaming entitlement. Parallel to phase work only when authorized. If phone blocked, retain browser demo and disclose; confirm evaluator accepts browser recordings.
+Baka-chan is being built incrementally, starting with a reliable, extensible conversational AI engine before introducing the complete agent management experience.
 
-## Phase 1 — Backend foundation and agent definitions
+---
 
-Must: app startup/lifespan, config validation, structured logging, versioned routes, health, errors, Postgres driver and migration baseline, owner authorization foundation, draft/publish agent definition CRUD, immutable versions. Add dependency only as needed; tests without paid credentials.
+## 📊 Development Progress
 
-Gate: clean startup, migration on test DB, valid/invalid definitions, unauthorized access rejected, published version unchanged after draft edit, CI/lint/type/test commands verified.
+**Backend — 1/8 phases**
 
-## Phase 2 — Generic runtime + LAP policy
+`██░░░░░░░░░░░░░░` 12.5%
 
-Must: typed configuration and session state, lifecycle, event contracts, tool registry, idempotent state transitions and policy dispatch. Implement LAP schema, rules, prompt with all variables, safe terminal outcomes and synthetic callback action. Test text/normalized-event simulations independent of paid voice calls. Keep generic engine free of LAP imports.
+| Phase | Milestone | Status |
+|---|---|---|
+| 00 | 🏗️ Project Foundation | ✅ Completed |
+| 01 | ⚙️ Backend Foundation | 🚧 In Progress |
+| 02 | 🧠 Core Agent Engine | ⏳ Upcoming |
+| 03 | 📚 Knowledge & Context Engine | ⏳ Upcoming |
+| 04 | 🎙️ Realtime Voice Engine | ⏳ Upcoming |
+| 05 | 🌐 Browser & Shareable Agents | ⏳ Upcoming |
+| 06 | 📞 Telephony Integration | ⏳ Upcoming |
+| 07 | 🛡️ Reliability & Deployment | ⏳ Upcoming |
+| — | 🎨 Baka-chan Studio | 🔜 Coming Soon |
 
-Gate: all required fields, disqualification, amount cap, transfer, callback and handoff tests pass; out-of-order answers and corrections handled; missing/ambiguous fields cannot qualify. Second minimal definition or fixture proves reuse. Export full prompt and explain design.
+**Current focus:** Phase 01 — Backend Foundation
 
-## Phase 3 — Context and knowledge
+---
 
-Must: trusted prompt assembly, version-pinned knowledge text/FAQ, scoped lookup, compact confirmed-state context and explicit unknown answers. Record source metadata. Avoid repeated giant history.
+## 🎯 Engineering Philosophy
 
-Should: TXT/Markdown/PDF ingestion if core complete. Could: PostgreSQL full-text + pgvector after embedding provider and retrieval evaluation; do not delay demo for advanced RAG.
+- Build for real problems, not hypothetical complexity.
+- Keep the core engine independent of providers and communication channels.
+- Let AI understand and communicate; let software enforce critical decisions.
+- Design for concurrent sessions, predictable failures and controlled resource usage.
+- Prioritize correctness, maintainability, security and user experience.
+- Measure performance before optimizing.
+- Complete, test and review each phase before moving forward.
 
-Gate: correct FAQ retrieval, no cross-agent leaks, no invented rates, bounded context; malicious document instructions do not grant authority. Test English and Hindi queries.
+---
 
-## Phase 4 — Realtime S2S integration
+# ⚙️ Backend Development
 
-Must: EmpirioLabs provider adapter, capabilities, connection, audio events, transcripts, tool dispatch, turn controls, cancellation, bounded queues, timeouts, cost tracking, cleanup. Verify actual protocol, no speculative event names. Initial model Qwen; alternate model/voice configurable.
+## ✅ Phase 00 — Project Foundation
 
-Gate: fake provider integration tests, real short consented English/Hindi test, validated tool round trip, no stale playback after interruption, actual usage measured, failure paths close resources. Critical spoken handoff gate tested; if unsafe, change response strategy before demo.
+**Goal:** Establish a clean, reproducible development environment.
 
-## Phase 5 — Browser channel and shareable demo backend
+- ✅ Monorepo structure
+- ✅ Python and uv setup
+- ✅ Backend dependency installation
+- ✅ Next.js and pnpm workspace setup
+- ✅ Dependency lockfiles
+- ✅ Git repository
+- ✅ Module directory structure
 
-Must: session creation with ephemeral credentials, WebSocket transport and audio protocol, public expiring/revocable links, rate/concurrency/duration/spending caps, browser-only public access, consent and clear AI disclosure. Use a minimal development harness for microphone/playback integration; full UI comes later.
+**Outcome:** A structured foundation for backend and frontend development.
 
-Gate: two isolated sessions, expired/revoked link rejection, budget exhaustion stops new work, audio playback/cancel behavior, structured session results persisted, no secrets delivered to client. Actual reviewer-ready page ships in frontend phase.
+---
 
-## Phase 6 — Exotel (conditional)
+## 🚧 Phase 01 — Backend Foundation
 
-Must if entitlement verified: authenticated outbound calls to verified consenting numbers, signed/validated callbacks per actual provider docs, audio codec adaptation, shared runtime, playback cancellation, call status reconciliation. Reuse one assigned number. No public arbitrary dialing.
+**Goal:** Establish the infrastructure required to create, configure and manage AI agents.
 
-Should later: inbound routing. Dedicated numbers and WhatsApp are deferred.
+### Must have
 
-Gate: one completed real telephone demo plus failed/hangup tests, no duplicate outbound action, no actual loan marketing. If blocked by KYC, account limitations or costs, document and keep browser fully working.
+- [ ] FastAPI application and lifecycle management
+- [ ] Typed environment configuration
+- [ ] Structured logging and request identifiers
+- [ ] Centralized exception handling
+- [ ] Versioned REST APIs
+- [ ] Health and readiness endpoints
+- [ ] Supabase PostgreSQL integration
+- [ ] SQLAlchemy async database sessions
+- [ ] Alembic migrations
+- [ ] Supabase authentication and authorization
+- [ ] Agent configuration schema
+- [ ] Agent CRUD operations
+- [ ] Draft and published agent versions
+- [ ] Tenant and resource isolation
+- [ ] Unit and integration tests
 
-## Phase 7 — Hardening, persistence, deployment, evidence
+### Good to have
 
-Must: durable outcomes/transcripts, consented recordings to private storage, authorized demo export links, operational metrics, budget and timeouts, fake-provider load/failure tests, Heroku deployment smoke test, measured voice regressions. Prepare actual test report and final prompt, public approved recordings and transcripts.
+- [ ] OpenAPI documentation improvements
+- [ ] Database connection monitoring
+- [ ] Automated CI checks
 
-Gate: no known critical policy/security failures in tested scenarios, no false success claims, stable bounded concurrency under measured load, deployment restart preserves data, logs safe, recordings verified accessible. Record limitations and remaining work.
+### Completion criteria
 
-## 🎨 Frontend — Coming soon
+The backend starts reliably, authenticated users can create and manage independent agents, invalid requests are handled correctly, database migrations work, and published agent configurations remain immutable.
 
-Separate design and roadmap after backend API/runtime contracts stabilize. Minimal reviewer-facing browser demo is a release MUST, not optional polish. Then admin agent builder, publish/share, session monitoring and histories. Vercel deploy and test the public demo on a clean browser before submission.
+---
 
-## Later improvements
+## 🧠 Phase 02 — Core Agent Engine
 
-Advanced hybrid RAG, richer tools/workflows, inbound calls, dedicated agent numbers, WhatsApp, campaigns, CRM integrations, analytics, horizontal scaling and billing. Add only after measuring needs. Feature cuts: advanced RAG first, rich admin UI next, optional telephony if blocked; preserve prompt, policy, voice demo, recordings and testing evidence.
+**Goal:** Build Baka-chan's reusable intelligence layer, independent of AI providers, business domains and communication channels.
+
+### Must have
+
+- [ ] Generic agent configuration
+- [ ] Session orchestrator
+- [ ] Conversation lifecycle management
+- [ ] Typed conversation state
+- [ ] Structured information extraction
+- [ ] Session event contracts
+- [ ] Tool registry and execution
+- [ ] Tool argument validation
+- [ ] Tool permissions and allowlists
+- [ ] Idempotent tool execution
+- [ ] Business policy interface
+- [ ] Conversation completion conditions
+- [ ] Session isolation
+- [ ] Timeout and cancellation handling
+- [ ] Deterministic state transitions
+
+### First business use case — Aangan Capital LAP
+
+- [ ] Customer identity verification
+- [ ] Loan offer presentation
+- [ ] Seven eligibility question groups
+- [ ] Out-of-order information collection
+- [ ] Correction and ambiguity handling
+- [ ] Deterministic eligibility validation
+- [ ] Loan amount limit handling
+- [ ] Loan transfer routing
+- [ ] Callback scheduling
+- [ ] Validated human handoff
+- [ ] Natural Hindi and English system prompt
+- [ ] All required dynamic prompt variables
+
+### Good to have
+
+- [ ] Second agent definition demonstrating runtime reuse
+- [ ] Configurable structured data collection
+- [ ] Text-based development playground
+
+### Completion criteria
+
+The core engine can execute complete conversations independently of voice infrastructure. Business rules pass deterministic tests, incomplete information cannot trigger successful qualification, and new agent definitions can reuse the existing runtime.
+
+---
+
+## 📚 Phase 03 — Knowledge & Context Engine
+
+**Goal:** Give agents accurate, relevant business knowledge without unnecessary context or latency.
+
+### Must have
+
+- [ ] Dynamic system prompt builder
+- [ ] Agent identity and personality context
+- [ ] Session-specific customer context
+- [ ] Structured conversation memory
+- [ ] Conversation history management
+- [ ] Context size management
+- [ ] Knowledge base creation and management
+- [ ] Text-based knowledge ingestion
+- [ ] Agent-scoped knowledge retrieval
+- [ ] Knowledge search tool
+- [ ] Source metadata tracking
+- [ ] Version-pinned knowledge
+- [ ] Unknown-answer handling
+- [ ] Protection against untrusted document instructions
+
+### Good to have
+
+- [ ] PDF, Markdown and TXT ingestion
+- [ ] Document chunking
+- [ ] Embedding generation
+- [ ] PostgreSQL full-text search
+- [ ] pgvector semantic search
+- [ ] Hybrid retrieval
+- [ ] Retrieval caching
+- [ ] Conversation summarization
+
+### Advanced
+
+- [ ] Website knowledge ingestion
+- [ ] Retrieval reranking
+- [ ] Cross-session customer memory
+- [ ] Knowledge retrieval evaluations
+- [ ] Automated knowledge synchronization
+
+### Completion criteria
+
+Agents retrieve accurate, relevant information from their own knowledge bases, maintain compact conversation context, avoid fabricated answers and never access another agent's private knowledge.
+
+---
+
+## 🎙️ Phase 04 — Realtime Voice Engine
+
+**Goal:** Enable fast, natural speech-to-speech conversations using replaceable realtime AI providers.
+
+### Must have
+
+- [ ] Realtime provider interface
+- [ ] EmpirioLabs WebSocket adapter
+- [ ] Configurable model and voice selection
+- [ ] Provider capability detection
+- [ ] Bidirectional audio streaming
+- [ ] Audio format normalization
+- [ ] Session initialization
+- [ ] Realtime transcription
+- [ ] Function calling integration
+- [ ] Validated tool-result delivery
+- [ ] Voice activity and turn detection
+- [ ] Barge-in and interruptions
+- [ ] Response cancellation
+- [ ] Playback buffer management
+- [ ] Bounded audio queues
+- [ ] Silence handling
+- [ ] Connection heartbeat
+- [ ] Session timeout and cleanup
+- [ ] Usage and cost tracking
+- [ ] Hindi and English voice testing
+
+### Good to have
+
+- [ ] Multiple model support
+- [ ] Voice customization
+- [ ] Latency breakdown
+- [ ] Configurable speaking behaviour
+- [ ] Provider-specific recovery strategies
+
+### Development model
+
+`qwen3-8-omni-flash-realtime`
+
+Models and voices remain configurable without modifying the core agent engine.
+
+### Completion criteria
+
+The agent can conduct natural voice conversations, execute validated tools, handle interruptions without stale audio playback, recover or terminate safely when connections fail, and produce measurable usage and latency data.
+
+Critical spoken decisions must remain consistent with validated business policies.
+
+---
+
+## 🌐 Phase 05 — Browser & Shareable Agents
+
+**Goal:** Allow anyone with authorized access to interact with a published agent through their browser.
+
+### Must have
+
+- [ ] Browser transport adapter
+- [ ] WebSocket session endpoint
+- [ ] Session authentication
+- [ ] Ephemeral session credentials
+- [ ] Browser audio protocol
+- [ ] Shareable agent links
+- [ ] Published agent version resolution
+- [ ] Public and private access modes
+- [ ] Link expiration
+- [ ] Link revocation
+- [ ] Session duration limits
+- [ ] Rate limiting
+- [ ] Concurrent session limits
+- [ ] Spending limits
+- [ ] Restricted public-session tools
+- [ ] Live transcript events
+- [ ] Structured session outcomes
+- [ ] Customer consent and AI disclosure
+- [ ] Minimal browser development harness
+
+### Good to have
+
+- [ ] PIN-protected links
+- [ ] Configurable demo usage limits
+- [ ] Share-link analytics
+- [ ] Custom welcome messages
+
+### Completion criteria
+
+Multiple users can independently interact with the same published agent. Shared links provide controlled access without exposing credentials, private information or unrestricted tools.
+
+Expired, revoked and exhausted links must be rejected correctly.
+
+---
+
+## 📞 Phase 06 — Telephony Integration
+
+**Goal:** Connect Baka-chan agents to real telephone conversations.
+
+### Must have
+
+- [ ] Generic telephony provider interface
+- [ ] Exotel integration
+- [ ] Agent-to-phone-number assignment
+- [ ] Authorized outbound calling
+- [ ] Call lifecycle management
+- [ ] Provider webhook validation
+- [ ] Bidirectional audio streaming
+- [ ] Telephony audio codec conversion
+- [ ] Audio playback cancellation
+- [ ] Call status tracking
+- [ ] Duplicate request prevention
+- [ ] Failed-call handling
+- [ ] Customer hangup handling
+- [ ] Consent-aware call recording
+- [ ] Shared agent runtime integration
+
+### Good to have
+
+- [ ] Inbound calling
+- [ ] Configurable number routing
+- [ ] Callback execution
+- [ ] Call disposition tracking
+
+### Advanced
+
+- [ ] Multiple telephony providers
+- [ ] Dedicated phone numbers per agent
+- [ ] Call queues
+- [ ] Campaign scheduling
+- [ ] Human call transfer
+
+### Completion criteria
+
+Telephone conversations use the same intelligence, tools and policies as browser conversations. Calls are initiated only through authorized operations, provider callbacks are validated, and failed or interrupted calls terminate safely.
+
+Telephony availability depends on provider capabilities and account permissions. Browser conversations remain independent.
+
+---
+
+## 🛡️ Phase 07 — Reliability, Evaluation & Deployment
+
+**Goal:** Make the platform reliable, observable, secure and ready for real-world demonstrations.
+
+### Persistence
+
+- [ ] Durable conversation sessions
+- [ ] Conversation transcripts
+- [ ] Structured customer information
+- [ ] Tool execution records
+- [ ] Conversation outcomes
+- [ ] Callback records
+- [ ] Supabase Storage integration
+- [ ] Private call recordings
+- [ ] Authorized recording export links
+
+### Evaluation
+
+- [ ] Business rule unit tests
+- [ ] Conversation evaluation dataset
+- [ ] Automated evaluation runner
+- [ ] Prompt regression tests
+- [ ] Provider integration tests
+- [ ] Hindi and English voice evaluations
+- [ ] Adversarial conversation tests
+- [ ] Speech recognition error scenarios
+- [ ] Tool failure scenarios
+- [ ] Evaluation reports
+
+### Reliability
+
+- [ ] Concurrent session testing
+- [ ] Load testing with simulated providers
+- [ ] Resource usage monitoring
+- [ ] Database failure handling
+- [ ] WebSocket disconnection handling
+- [ ] Bounded retry policies
+- [ ] Graceful shutdown
+- [ ] Session cleanup verification
+- [ ] Budget exhaustion handling
+
+### Security
+
+- [ ] Authentication and authorization review
+- [ ] Cross-session isolation tests
+- [ ] Prompt injection testing
+- [ ] Secret management
+- [ ] Sensitive information redaction
+- [ ] Public endpoint abuse prevention
+- [ ] Recording privacy and consent
+- [ ] Resource-level access control
+
+### Observability
+
+- [ ] Structured application events
+- [ ] Session correlation identifiers
+- [ ] Error tracking
+- [ ] Response latency metrics
+- [ ] Tool execution metrics
+- [ ] Model usage and costs
+- [ ] Conversation outcome metrics
+
+### Deployment
+
+- [ ] Production environment configuration
+- [ ] Docker configuration
+- [ ] GitHub Actions CI
+- [ ] Heroku backend deployment
+- [ ] Supabase production database
+- [ ] Production database migrations
+- [ ] HTTPS and secure WebSockets
+- [ ] Deployment smoke tests
+- [ ] Restart and persistence verification
+- [ ] Developer documentation
+- [ ] Known limitations and measured performance
+
+### Completion criteria
+
+The system passes its critical business, security and reliability tests. Concurrent sessions remain isolated, resource consumption is bounded, important data survives service restarts, and failures are observable and recoverable where possible.
+
+Performance and scalability claims must be supported by actual test results.
+
+---
+
+# 🎨 Frontend — Baka-chan Studio
+
+> 🔜 Coming Soon
+
+A dedicated frontend roadmap will be introduced once the backend contracts and core runtime are stable.
+
+### Planned capabilities
+
+- Agent management dashboard
+- Agent creation and configuration
+- Prompt editor
+- Model and voice selection
+- Knowledge base management
+- Tool configuration
+- Browser voice playground
+- Shareable agent pages
+- Telephone integration management
+- Live conversation monitoring
+- Call recordings and transcripts
+- Customer information and outcomes
+- Evaluation dashboard
+- Usage and performance analytics
+
+**Deployment:** Next.js on Vercel.
+
+---
+
+# 🔬 Future Development
+
+Features that extend Baka-chan beyond its initial release.
+
+| Feature | Description |
+|---|---|
+| 💬 WhatsApp | Text-based conversations using the shared runtime |
+| 🔀 Workflow Builder | Configurable business workflows |
+| 🔌 Custom Integrations | External APIs, webhooks and CRM tools |
+| 🧠 Advanced Memory | Persistent customer context across conversations |
+| 📢 Campaigns | Automated and scheduled outbound communication |
+| 📞 Number Management | Dedicated phone numbers and inbound routing |
+| 👥 Multi-agent Systems | Specialized agents collaborating on complex tasks |
+| 📊 Advanced Analytics | Conversation quality and business performance |
+| ⚡ Horizontal Scaling | Distributed sessions and background workers when required |
+| 💳 Billing | Usage-based plans and resource quotas |
+
+---
+
+# 🧪 Development Lifecycle
+
+Every phase follows the same engineering process:
+
+**Understand → Design → Implement → Test → Review → Document → Commit**
+
+A feature is considered complete only when:
+
+- Its requirements are satisfied.
+- Its normal and exceptional paths are tested.
+- Its security and failure boundaries are understood.
+- Its implementation is maintainable.
+- Its limitations are documented.
+- Its integration does not break existing functionality.
+
+---
+
+# 🏁 Product Vision
+
+Baka-chan aims to provide a reliable foundation for creating conversational AI agents that can understand, communicate, remember and perform meaningful business actions.
+
+The architecture evolves with real requirements while preserving simplicity, modularity and engineering discipline.
+
+**One platform. Any business. Every conversation.**
