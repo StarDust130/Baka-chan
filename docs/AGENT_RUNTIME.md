@@ -39,3 +39,13 @@ On interruption, cancel generation where supported, invalidate response generati
 ## Release constraint
 
 The backend can guarantee its own validated actions, not all spoken model behavior. If a model cannot reliably gate important spoken claims, constrain the turn strategy or select a compatible model. Record limitations honestly and never mark an unsafe configuration production-ready.
+
+## Phase 2 implementation
+
+The offline entry point is `python -m baka_chan.engine.playground`. A trusted adapter constructs one `Session` from an organization-scoped published snapshot and its independently granted tools. The playground supplies a synthetic version. The effective permissions are the intersection of that grant and the definition's tool list. Each policy registers its argument schemas and handles only local state transitions. Add a policy through the constructor's registry.
+
+A proposal contains a call ID, expected revision, tool and arguments. For extraction the adapter supplies normalized values, confidence as a confirmation flag, optional explicit correction and an optional source event ID. Without a separate evidence ID the proposal itself is the evidence. Validation applies a whole batch or none. Replaying an identical call returns its original receipt. Use current session state to choose the next spoken turn. The generic policy requires confirmed values for every required field and every additional field named in completion conditions.
+
+Each session owns its immutable state snapshots and up to 256 accepted proposals. The async driver waits for one input and delivers one result at a time under a monotonic deadline. One event loop owns the session. EOF, cancellation and timeout before a policy outcome record an incomplete exit. An adapter must scope its event stream to that session and bound incoming frame size. The synchronous local playground checks the deadline on input.
+
+The LAP identity step records the synthetic customer's affirmative response. The offer and handoff messages come from validated stages. All callbacks and referrals are local simulated outcomes. Phase 2 validates structured proposals; interpreting free speech, verifying the underlying transcript and controlling actual audio remain provider integration work. The receipt history has process lifetime. Durable sessions and transactional external effects require persistence before production use.
