@@ -8,13 +8,15 @@ Businesses need conversational automation that is natural, configurable and capa
 
 Primary persona: a business operator/admin who configures agents and reviews outcomes. Secondary persona: an invited tester or customer who speaks with an agent. First reviewers: SalesAgents AI's hiring team.
 
+Each Clerk organization is a business workspace. Organization admins invite team members and assign roles and permissions. Members manage agents and review outcomes within their active workspace according to their permissions.
+
 ## Product promise
 
 Create an agent once; configure its identity, objective, instructions, model, voice, language, knowledge, structured fields, policy and approved abilities. Test it and share a browser demo. Connect an authorized telephone channel when available. Review outcomes and improve versions based on evidence.
 
 ## User journeys
 
-1. Admin signs in and creates an agent from a template or custom definition. Sales, customer support and appointment booking are examples, not separate runtimes.
+1. Admin signs in with Clerk, selects an organization workspace and creates an agent from a template or custom definition. Sales, customer support and appointment booking share a runtime.
 2. Admin provides business information (text first), selects approved tools and policy templates, configures model/voice and tests a draft. Publish an immutable version.
 3. Admin creates a revocable share link. Reviewer opens it without signing in, selects a permitted language and speaks using their microphone after clear AI/recording disclosures. Use synthetic identity information.
 4. Runtime uses that version to communicate, gather facts, perform validated actions and record structured results. Admin sees authorized conversation history and evaluation results.
@@ -38,7 +40,7 @@ The public demo, Aangan LAP scenario and original assignment deliverables outran
 - No successful qualification handoff when mandatory data is missing or invalid in the test suite. No duplicated callbacks under replay.
 - Demonstrate natural Hindi and English, including out-of-order answers and clarification of ambiguous amounts.
 - Record actual prompt revisions and provide accessible synthetic recordings/transcripts for submission.
-- Enforce ownership, session isolation, concurrency and spending limits. Report measured latency and failure behavior rather than claiming guarantees.
+- Enforce organization and resource permissions, session isolation, concurrency and spending limits. Public demo visitors can talk to the shared agent without Clerk sign-in, within the share link's session and tool limits. Report measured latency and failure behavior.
 
 ## Constraints and non-goals
 
