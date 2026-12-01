@@ -11,6 +11,38 @@ Record factual work only. Append entries with date, phase, purpose, changes, dec
 - Documentation drafted from conversation and observed manifests. No code changes, migrations, tests, deployments or real calls executed as part of documentation preparation. Repository not modified by this documentation pack.
 - Outstanding: Phase 1 app foundation; provider protocol spike; Exotel entitlement; speech gating; actual cost/latency and Hindi voice quality; final assignment evaluation.
 
+## 2026-12-01 — Phase 01 backend foundation
+
+- Added an installable FastAPI app, typed settings, structured request logs and IDs, consistent error responses, explicit CORS, versioned agent routes, health and readiness.
+- Added async SQLAlchemy with Psycopg and an Alembic migration for PostgreSQL. The private schema stores one draft per agent and immutable snapshots. The baseline used Supabase Auth with one validation request per protected operation and scoped agents to the verified user UUID. The Clerk decision below supersedes that design.
+- Draft updates use optimistic revisions backed by row locks. Publishing snapshots the requested revision and supports retrying an already published revision. A PostgreSQL trigger blocks snapshot updates, deletes and truncation. Agent deletion archives the record and keeps its snapshots.
+- An initial verification run exposed blank optional values in the local dotenv file. Settings now accept blank placeholders and migrations load only database settings. A regression test covers blank dotenv values.
+- `uv sync --locked`, Ruff lint and format checks, and Pyright passed. Alembic upgraded, downgraded and re-upgraded a disposable PostgreSQL 16 database. `alembic check` reported no schema drift. Pytest passed 12 tests, including three PostgreSQL integration tests, with 86% statement coverage.
+- A live local Uvicorn smoke test returned healthy and ready responses, rejected an unauthenticated agent request and served OpenAPI with bearer authentication. Added a GitHub Actions workflow for backend checks with a PostgreSQL service.
+- Hosted Supabase connectivity, live access tokens and a hosted CI run remain unverified. Auth responses were simulated in tests. Phase 01 is ready for review before Phase 02.
+
+## 2026-12-02 — Documentation and engineering standards
+
+- Recorded Clerk B2B as the target for authentication, organizations and team permissions. Supabase remains the database, search and private storage provider. Public demos retain separate restricted session credentials.
+- Expanded the Phase 01 follow-up to cover organization isolation, backend lifecycle and failure handling, structured logs, quality hooks and CI. Preserved phase statuses and prior test evidence.
+- This was a documentation update. Implementation, dependency installation and test execution were outside its scope. Clerk migration, permission mapping and hosted verification remain pending.
+
+## 2026-12-02 — Phase 01 engineering foundation
+
+- Added readable development logs and JSON production logs using Structlog. Server-generated request IDs link responses, lifecycle and request events, and async diagnostics. HTTP errors expose safe messages and identifiers.
+- Kept FastAPI lifespan ownership of shared resources and added typed PostgreSQL pool, connection, statement and lock settings. Liveness stays process-only. Readiness checks migrated database access independently of optional legacy auth configuration.
+- Added one lockfile-backed pre-commit setup and installed the hook locally. Backend CI runs the same hooks plus Pyright, migrations and coverage against PostgreSQL. The hooks accept pnpm's multi-document YAML and use narrow allowlists for synthetic CI and test values. Secret verification runs offline.
+- Locked install, Ruff lint and format, Pyright and all nine hooks passed. Both secret checks rejected synthetic examples. Alembic reported no schema drift. All 15 tests passed, including four PostgreSQL integration tests, with 85% statement coverage. A local Uvicorn smoke test returned healthy and ready statuses and a 404 for a missing route.
+- Hosted GitHub Actions execution remains unverified. Clerk B2B, organization scoping and further agent management work remain pending.
+
+## 2026-12-02 — Phase 01 Clerk and organization isolation
+
+- Added Clerk SDK verification for v2 session tokens, with expected issuer, authorized browser origins and optional audience. Active members can read agents. Admins and holders of the Clerk `org:agents:manage` permission can write. Organization and membership administration stay in Clerk.
+- Moved agent and published version access to the verified organization ID. PostgreSQL checks new rows and enforces that a snapshot and its agent share an organization. The migration preserves legacy user-owned records outside the organization API until a verified mapping is available.
+- Verified that the development Clerk secret and issuer expose matching signing keys. Signed fixture tokens covered expiry, incorrect issuer and origin, missing organization, pending membership, role and custom permission checks. Browser sign-in with a live Clerk session remains a manual check.
+- Migrated the configured Supabase development database to `0002_agent_organizations`. Verified liveness, database readiness and rejection of anonymous requests. The full suite passed 17 tests with 86% statement coverage using an isolated database on the same Supabase project. A migration rehearsal preserved an existing draft and snapshot. The temporary databases were removed after verification.
+- Ruff, Pyright and all nine pre-commit hooks passed. Alembic found no schema drift and emitted a reflection warning for PostgreSQL's unvalidated check constraint. Hosted GitHub Actions execution remains unverified.
+
 ## Entry template
 
 ```text
