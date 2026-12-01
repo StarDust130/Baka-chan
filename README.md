@@ -142,6 +142,16 @@ await window.Clerk.session.getToken()
 
 Paste the token into **Authorize** at `http://127.0.0.1:8000/docs`. Call `GET /api/v1/auth/me` and confirm the organization and `can_manage_agents` flag. As an admin, create an agent, publish revision 1 and read its version. Switch to another organization and authorize using a fresh token. The original agent's ID should return `404`. A regular member in the original organization should be able to read the agent and receive `403` for writes.
 
+### Try the Phase 2 engine
+
+From `apps/api`, run the synthetic Hindi loan conversation. Each input line represents a tool proposal from an adapter. The playground prints the validated next turn.
+
+```bash
+uv run --locked python -m baka_chan.engine.playground --language hi < ../../evals/scenarios/lap-cap.jsonl
+```
+
+Expect `identify → offer → ask:property_type → confirm_cap → ready → qualified`. Remove the cap acceptance line and handoff is rejected. Use `--prompt` to inspect the instructions or `--agent support` to run the same engine with a single support topic.
+
 ### Agent API
 
 | Method | Path under `/api/v1` | Behavior |
@@ -153,7 +163,7 @@ Paste the token into **Authorize** at `http://127.0.0.1:8000/docs`. Call `GET /a
 | GET | `/agents/{id}/versions` or `/agents/{id}/versions/{version}` | List or read immutable snapshots |
 | DELETE | `/agents/{id}` | Archive the agent and retain its snapshots in storage |
 
-Draft edits increment the revision when the definition changes. Publishing uses that revision as the version number, so unpublished drafts can leave gaps. A stale edit or a request to publish a stale, unpublished revision returns `409`. Structured fields, tool names, policy keys and model options are stored as configuration. Runtime capability validation is part of later phases.
+Draft edits increment the revision when the definition changes. Publishing uses that revision as the version number, so unpublished drafts can leave gaps. A stale edit or a request to publish a stale, unpublished revision returns `409`. Structured fields, tool names, policy keys and model options are stored as configuration. The offline engine validates the policy, field schema and tool allowlist when opening a session.
 
 Run checks from `apps/api`. For the integration suite, use an isolated PostgreSQL test database within the development Supabase project. Set both `DATABASE_URL` and `TEST_DATABASE_URL` to that isolated database for the commands below. Tests create and preserve immutable snapshots, so use a disposable database.
 
@@ -181,7 +191,7 @@ The frontend currently has dependencies and a workspace manifest. Once its app a
 
 - [x] Phase 0 — Local repository and dependency foundation (author-reported)
 - [x] Phase 1 — Backend application and persistent agent definitions (verified locally)
-- [ ] Phase 2 — Generic runtime, state, tools and LAP policy
+- [x] Phase 2 — Offline generic runtime, state, tools and LAP policy
 - [ ] Phase 3 — Knowledge and context builder
 - [ ] Phase 4 — Realtime model integration and audio lifecycle
 - [ ] Phase 5 — Browser transport and secure shareable sessions
