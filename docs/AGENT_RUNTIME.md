@@ -6,6 +6,8 @@ An immutable published definition contains: agent ID/version, identity/company, 
 
 A session contains its own customer context, channel, pinned version, verified identity flag (where applicable), conversation phase, facts with provenance, revision, pending clarification/action, outcome, timestamps, usage and cancellation state. Never share mutable state between calls.
 
+Carry the authorized organization, agent and session IDs into session-owned tasks and propagate request correlation across asynchronous boundaries. Bound queues and concurrent work, apply audio backpressure and enforce connection, operation, session and spending limits. On cancellation or failure, stop owned tasks, close transports and provider connections, release reservations and persist the explicit terminal outcome. Keep durable tool effects idempotent and retry only safe transient operations within a bounded budget.
+
 ## State machine
 
 Transport lifecycle: created → connecting → active → ending → completed/failed. Business outcome separate: incomplete, qualified, ineligible, transfer_requested, callback_requested, declined, wrong_person (LAP); generic workflows may define approved outcomes. Disconnects are not success. Persist why a session ended.
