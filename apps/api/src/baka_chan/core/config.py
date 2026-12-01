@@ -1,0 +1,101 @@
+from typing import Literal, Self
+
+from pydantic import AnyHttpUrl, Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import ArgumentError
+
+
+class DatabaseSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_ignore_empty=True,
+        extra="ignore",
+        hide_input_in_errors=True,
+    )
+
+    app_env: Literal["development", "production", "test"] = "development"
+    database_url: SecretStr | None = None
+    db_pool_size: int = Field(default=5, ge=1, le=50)
+    db_max_overflow: int = Field(default=0, ge=0, le=50)
+    db_pool_timeout_seconds: int = Field(default=5, ge=1, le=60)
+    db_connect_timeout_seconds: int = Field(default=5, ge=2, le=60)
+    db_statement_timeout_ms: int = Field(default=10_000, ge=100, le=120_000)
+    db_lock_timeout_ms: int = Field(default=3_000, ge=100, le=120_000)
+
+    def postgres_url(self) -> URL | None:
+        if self.database_url is None:
+            return None
+        try:
+            url = make_url(self.database_url.get_secret_value())
+        except (ArgumentError, ValueError):
+            raise ValueError(
+                "DATABASE_URL must be a PostgreSQL connection URI"
+            ) from None
+        if url.get_backend_name() != "postgresql" or not url.host or not url.database:
+            raise ValueError(
+                "DATABASE_URL must identify a PostgreSQL host and database"
+            )
+        return url.set(drivername="postgresql+psycopg")
+
+    @model_validator(mode="after")
+    def validate_database(self) -> Self:
+        url = self.postgres_url()
+        if self.db_lock_timeout_ms > self.db_statement_timeout_ms:
+            raise ValueError("DB_LOCK_TIMEOUT_MS cannot exceed DB_STATEMENT_TIMEOUT_MS")
+        if self.app_env == "production" and (
+            url is None or url.query.get("sslmode") not in ("verify-ca", "verify-full")
+        ):
+            raise ValueError(
+                "Production DATABASE_URL requires sslmode=verify-ca or verify-full"
+            )
+        return self
+
+
+class Settings(DatabaseSettings):
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    clerk_secret_key: SecretStr | None = None
+    clerk_issuer: AnyHttpUrl | None = None
+    clerk_authorized_parties: list[AnyHttpUrl] = Field(default_factory=list)
+    clerk_audience: str | None = None
+    allowed_origins: list[AnyHttpUrl] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_connections(self) -> Self:
+        if self.clerk_secret_key is not None and (
+            not self.clerk_secret_key.get_secret_value().strip()
+            or self.clerk_issuer is None
+        ):
+            raise ValueError("Clerk requires CLERK_SECRET_KEY and CLERK_ISSUER")
+        if self.clerk_issuer and self.clerk_issuer.scheme != "https":
+            raise ValueError("CLERK_ISSUER requires HTTPS")
+        if (
+            self.app_env == "production"
+            and self.clerk_secret_key is not None
+            and (
+                not self.clerk_authorized_parties
+                or any(
+                    origin.scheme != "https" for origin in self.clerk_authorized_parties
+                )
+                or not self.clerk_secret_key.get_secret_value().startswith("sk_live_")
+            )
+        ):
+            raise ValueError(
+                "Production Clerk requires a live key and HTTPS authorized parties"
+            )
+        for origin in [
+            *self.allowed_origins,
+            *self.clerk_authorized_parties,
+            *([self.clerk_issuer] if self.clerk_issuer else []),
+        ]:
+            if (
+                origin.path not in ("", "/")
+                or origin.query
+                or origin.fragment
+                or origin.username
+                or origin.password
+            ):
+                raise ValueError(
+                    "Configured origins must have no paths, query strings or credentials"
+                )
+        return self
