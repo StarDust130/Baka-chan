@@ -1,0 +1,89 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from importlib.metadata import version
+
+from clerk_backend_api.security.types import AuthenticateRequestOptions
+from fastapi import APIRouter, FastAPI
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from starlette.exceptions import HTTPException
+
+from baka_chan.api.dependencies import Organization, OrganizationAccess
+from baka_chan.api.errors import handle_failures, http_error, validation_error
+from baka_chan.api.routes import agents, health
+from baka_chan.core.config import Settings
+from baka_chan.core.logging import make_logger
+from baka_chan.middleware.request_context import RequestContextMiddleware
+from baka_chan.persistence.database import make_engine
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings if settings is not None else Settings()
+    logger = make_logger(settings)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        url = settings.postgres_url()
+        engine = make_engine(url, settings) if url is not None else None
+        app.state.engine = engine
+        app.state.sessions = (
+            async_sessionmaker(engine, expire_on_commit=False)
+            if engine is not None
+            else None
+        )
+        try:
+            logger.info(
+                "application.started",
+                component="lifespan",
+                environment=settings.app_env,
+            )
+            yield
+        finally:
+            if engine is not None:
+                await engine.dispose()
+            logger.info("application.stopped", component="lifespan")
+
+    app = FastAPI(
+        title="Baka-chan API",
+        description="Manage agent drafts and publish read-only configuration snapshots.",
+        version=version("baka-chan-api"),
+        lifespan=lifespan,
+    )
+    app.state.settings = settings
+    app.state.logger = logger
+    app.state.clerk_options = (
+        AuthenticateRequestOptions(
+            secret_key=settings.clerk_secret_key.get_secret_value(),
+            authorized_parties=[
+                str(origin).rstrip("/") for origin in settings.clerk_authorized_parties
+            ]
+            or ["http://localhost:3000", "http://127.0.0.1:3000"],
+            audience=settings.clerk_audience,
+            accepts_token=["session_token"],
+        )
+        if settings.clerk_secret_key is not None
+        else None
+    )
+    app.add_exception_handler(HTTPException, http_error)
+    app.add_exception_handler(RequestValidationError, validation_error)
+
+    app.middleware("http")(handle_failures)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[str(origin).rstrip("/") for origin in settings.allowed_origins],
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+        expose_headers=["X-Request-ID"],
+    )
+    app.add_middleware(RequestContextMiddleware, logger=logger)
+    api = APIRouter(prefix="/api/v1")
+
+    @api.get("/auth/me", tags=["auth"])
+    async def current_organization(access: Organization) -> OrganizationAccess:
+        return access
+
+    api.include_router(health.router)
+    api.include_router(agents.router)
+    app.include_router(api)
+    return app
