@@ -1,0 +1,17 @@
+# Python environments and tool caches
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# Node dependencies and generated files
+node_modules/
+.next/
+*.tsbuildinfo
+next-env.d.ts
+
+# Local environment files
+.env
+.env.*
+!.env.example
