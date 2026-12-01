@@ -8,15 +8,15 @@ Baka-chan is being built incrementally, starting with a reliable, extensible con
 
 ## 📊 Development Progress
 
-**Backend — 2/8 phases**
+**Backend — 3/8 phases**
 
-`████░░░░░░░░░░░░` 25%
+`██████░░░░░░░░░░` 37.5%
 
 | Phase | Milestone | Status |
 |---|---|---|
 | 00 | 🏗️ Project Foundation | ✅ Completed |
 | 01 | ⚙️ Backend Foundation | ✅ Completed |
-| 02 | 🧠 Core Agent Engine | ⏳ Upcoming |
+| 02 | 🧠 Core Agent Engine | ✅ Completed (offline) |
 | 03 | 📚 Knowledge & Context Engine | ⏳ Upcoming |
 | 04 | 🎙️ Realtime Voice Engine | ⏳ Upcoming |
 | 05 | 🌐 Browser & Shareable Agents | ⏳ Upcoming |
@@ -64,39 +64,39 @@ Baka-chan is being built incrementally, starting with a reliable, extensible con
 
 ### Must have
 
-- [x] FastAPI application and lifecycle management
-- [x] Typed environment configuration
-- [x] Structured logging and request identifiers
-- [x] Centralized exception handling
-- [x] Versioned REST APIs
-- [x] Health and readiness endpoints
-- [x] Supabase PostgreSQL connection support, exercised against local PostgreSQL
-- [x] SQLAlchemy async database sessions
-- [x] Alembic migrations
-- [x] Clerk session authentication and organization authorization
-- [x] Agent configuration schema
-- [x] Agent CRUD operations
-- [x] Draft and published agent versions
-- [x] Organization and resource isolation
-- [x] Unit and integration tests
+- ✅ FastAPI application and lifecycle management
+- ✅ Typed environment configuration
+- ✅ Structured logging and request identifiers
+- ✅ Centralized exception handling
+- ✅ Versioned REST APIs
+- ✅ Health and readiness endpoints
+- ✅ Supabase PostgreSQL connection support, exercised against local PostgreSQL
+- ✅ SQLAlchemy async database sessions
+- ✅ Alembic migrations
+- ✅ Clerk session authentication and organization authorization
+- ✅ Agent configuration schema
+- ✅ Agent CRUD operations
+- ✅ Draft and published agent versions
+- ✅ Organization and resource isolation
+- ✅ Unit and integration tests
 
 ### Required follow-up to the completed baseline
 
-- [x] Use Clerk B2B for administrative identity, workspaces, membership, invitations, roles and permissions.
-- [x] Scope agent and version data to the verified active organization, with database constraints and regression tests.
-- [x] Validate enabled foundation settings at startup, document placeholders, and verify graceful cleanup and database readiness.
-- [x] Add readable local Structlog output, production JSON and async request correlation. Feature-specific lifecycle events land with their features.
-- [x] Add typed foundation errors and safe HTTP responses.
+- ✅ Use Clerk B2B for administrative identity, workspaces, membership, invitations, roles and permissions.
+- ✅ Scope agent and version data to the verified active organization, with database constraints and regression tests.
+- ✅ Validate enabled foundation settings at startup, document placeholders, and verify graceful cleanup and database readiness.
+- ✅ Add readable local Structlog output, production JSON and async request correlation. Feature-specific lifecycle events land with their features.
+- ✅ Add typed foundation errors and safe HTTP responses.
 - [ ] Define and apply the WebSocket error contract when the transport lands.
-- [x] Verify pooled database timeouts, rollback and cleanup under failures and cancellation.
-- [x] Add and document reproducible pre-commit hooks and backend CI checks.
+- ✅ Verify pooled database timeouts, rollback and cleanup under failures and cancellation.
+- ✅ Add and document reproducible pre-commit hooks and backend CI checks.
 - [ ] Add frontend lint and build checks when the app is runnable.
 
 ### Good to have
 
-- [x] OpenAPI documentation improvements
+- ✅ OpenAPI documentation improvements
 - [ ] Database connection monitoring
-- [x] Automated CI workflow
+- ✅ Automated CI workflow
 
 ### Completion criteria
 
@@ -112,42 +112,42 @@ The backend was verified against hosted development PostgreSQL and signed Clerk-
 
 ### Must have
 
-- [ ] Generic agent configuration
-- [ ] Session orchestrator
-- [ ] Conversation lifecycle management
-- [ ] Typed conversation state
-- [ ] Structured information extraction
-- [ ] Session event contracts
-- [ ] Tool registry and execution
-- [ ] Tool argument validation
-- [ ] Tool permissions and allowlists
-- [ ] Idempotent tool execution
-- [ ] Business policy interface
-- [ ] Conversation completion conditions
-- [ ] Session isolation
-- [ ] Timeout and cancellation handling
-- [ ] Deterministic state transitions
+- ✅ Generic agent configuration
+- ✅ Session orchestrator
+- ✅ Conversation lifecycle management
+- ✅ Typed conversation state
+- ✅ Structured information extraction
+- ✅ Session event contracts
+- ✅ Tool registry and execution
+- ✅ Tool argument validation
+- ✅ Tool permissions and allowlists
+- ✅ Idempotent tool execution
+- ✅ Business policy interface
+- ✅ Conversation completion conditions
+- ✅ Session isolation
+- ✅ Timeout and cancellation handling
+- ✅ Deterministic state transitions
 
 ### First business use case — Aangan Capital LAP
 
-- [ ] Customer identity verification
-- [ ] Loan offer presentation
-- [ ] Seven eligibility question groups
-- [ ] Out-of-order information collection
-- [ ] Correction and ambiguity handling
-- [ ] Deterministic eligibility validation
-- [ ] Loan amount limit handling
-- [ ] Loan transfer routing
-- [ ] Callback scheduling
-- [ ] Validated human handoff
-- [ ] Natural Hindi and English system prompt
-- [ ] All required dynamic prompt variables
+- ✅ Customer identity verification
+- ✅ Loan offer presentation
+- ✅ Seven eligibility question groups
+- ✅ Out-of-order information collection
+- ✅ Correction and ambiguity handling
+- ✅ Deterministic eligibility validation
+- ✅ Loan amount limit handling
+- ✅ Loan transfer routing
+- ✅ Callback scheduling
+- ✅ Validated human handoff
+- ✅ Natural Hindi and English system prompt
+- ✅ All required dynamic prompt variables
 
 ### Good to have
 
-- [ ] Second agent definition demonstrating runtime reuse
-- [ ] Configurable structured data collection
-- [ ] Text-based development playground
+- ✅ Second agent definition demonstrating runtime reuse
+- ✅ Configurable structured data collection
+- ✅ Text-based development playground
 
 ### Completion criteria
 
