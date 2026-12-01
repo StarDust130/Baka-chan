@@ -1,0 +1,5 @@
+{"call_id":"turn1","revision":0,"tool":"verify_customer","arguments":{"answer":true}}
+{"call_id":"turn2","revision":1,"tool":"offer_response","arguments":{"answer":true}}
+{"call_id":"turn3","revision":2,"tool":"collect_information","arguments":{"answers":{"property_type":{"value":"commercial","confirmed":true},"ownership":{"value":"joint","confirmed":true},"original_documents":{"value":true,"confirmed":true},"loan_amount":{"value":8000000,"confirmed":true},"occupation":{"value":"self-employed","confirmed":true},"income_mode":{"value":"bank","confirmed":true},"market_value":{"value":12000000,"confirmed":true},"tenure":{"value":15,"confirmed":true}}}}
+{"call_id":"turn4","revision":3,"tool":"accept_cap","arguments":{"answer":true}}
+{"call_id":"turn5","revision":4,"tool":"handoff","arguments":{}}
