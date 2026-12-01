@@ -1,0 +1,42 @@
+name: Backend checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only # pragma: allowlist secret
+          POSTGRES_DB: baka_chan_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d baka_chan_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:ci-only@127.0.0.1:5432/baka_chan_test # pragma: allowlist secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.9"
+      - run: uv sync --locked
+      - run: uv run --project apps/api --locked pre-commit run --all-files
+        working-directory: ${{ github.workspace }}
+      - run: uv run --locked pyright
+      - run: uv run --locked alembic upgrade head
+      - run: uv run --locked alembic check
+      - run: uv run --locked pytest --cov=baka_chan --cov-report=term-missing
+        env:
+          TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
