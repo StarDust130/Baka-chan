@@ -8,14 +8,14 @@ Baka-chan is being built incrementally, starting with a reliable, extensible con
 
 ## 📊 Development Progress
 
-**Backend — 1/8 phases**
+**Backend — 2/8 phases**
 
-`██░░░░░░░░░░░░░░` 12.5%
+`████░░░░░░░░░░░░` 25%
 
 | Phase | Milestone | Status |
 |---|---|---|
 | 00 | 🏗️ Project Foundation | ✅ Completed |
-| 01 | ⚙️ Backend Foundation | 🚧 In Progress |
+| 01 | ⚙️ Backend Foundation | ✅ Completed |
 | 02 | 🧠 Core Agent Engine | ⏳ Upcoming |
 | 03 | 📚 Knowledge & Context Engine | ⏳ Upcoming |
 | 04 | 🎙️ Realtime Voice Engine | ⏳ Upcoming |
@@ -24,7 +24,7 @@ Baka-chan is being built incrementally, starting with a reliable, extensible con
 | 07 | 🛡️ Reliability & Deployment | ⏳ Upcoming |
 | — | 🎨 Baka-chan Studio | 🔜 Coming Soon |
 
-**Current focus:** Phase 01 — Backend Foundation
+**Current focus:** Phase 01 review
 
 ---
 
@@ -58,37 +58,51 @@ Baka-chan is being built incrementally, starting with a reliable, extensible con
 
 ---
 
-## 🚧 Phase 01 — Backend Foundation
+## ✅ Phase 01 — Backend Foundation
 
 **Goal:** Establish the infrastructure required to create, configure and manage AI agents.
 
 ### Must have
 
-- [ ] FastAPI application and lifecycle management
-- [ ] Typed environment configuration
-- [ ] Structured logging and request identifiers
-- [ ] Centralized exception handling
-- [ ] Versioned REST APIs
-- [ ] Health and readiness endpoints
-- [ ] Supabase PostgreSQL integration
-- [ ] SQLAlchemy async database sessions
-- [ ] Alembic migrations
-- [ ] Supabase authentication and authorization
-- [ ] Agent configuration schema
-- [ ] Agent CRUD operations
-- [ ] Draft and published agent versions
-- [ ] Tenant and resource isolation
-- [ ] Unit and integration tests
+- [x] FastAPI application and lifecycle management
+- [x] Typed environment configuration
+- [x] Structured logging and request identifiers
+- [x] Centralized exception handling
+- [x] Versioned REST APIs
+- [x] Health and readiness endpoints
+- [x] Supabase PostgreSQL connection support, exercised against local PostgreSQL
+- [x] SQLAlchemy async database sessions
+- [x] Alembic migrations
+- [x] Clerk session authentication and organization authorization
+- [x] Agent configuration schema
+- [x] Agent CRUD operations
+- [x] Draft and published agent versions
+- [x] Organization and resource isolation
+- [x] Unit and integration tests
+
+### Required follow-up to the completed baseline
+
+- [x] Use Clerk B2B for administrative identity, workspaces, membership, invitations, roles and permissions.
+- [x] Scope agent and version data to the verified active organization, with database constraints and regression tests.
+- [x] Validate enabled foundation settings at startup, document placeholders, and verify graceful cleanup and database readiness.
+- [x] Add readable local Structlog output, production JSON and async request correlation. Feature-specific lifecycle events land with their features.
+- [x] Add typed foundation errors and safe HTTP responses.
+- [ ] Define and apply the WebSocket error contract when the transport lands.
+- [x] Verify pooled database timeouts, rollback and cleanup under failures and cancellation.
+- [x] Add and document reproducible pre-commit hooks and backend CI checks.
+- [ ] Add frontend lint and build checks when the app is runnable.
 
 ### Good to have
 
-- [ ] OpenAPI documentation improvements
+- [x] OpenAPI documentation improvements
 - [ ] Database connection monitoring
-- [ ] Automated CI checks
+- [x] Automated CI workflow
 
 ### Completion criteria
 
 The backend starts reliably, authenticated users can create and manage independent agents, invalid requests are handled correctly, database migrations work, and published agent configurations remain immutable.
+
+The backend was verified against hosted development PostgreSQL and signed Clerk-style sessions. A live Clerk browser sign-in and a hosted CI run remain release checks. See the [development log](DEVELOPMENT_LOG.md) for test evidence.
 
 ---
 
@@ -245,7 +259,7 @@ Critical spoken decisions must remain consistent with validated business policie
 - [ ] Browser transport adapter
 - [ ] WebSocket session endpoint
 - [ ] Session authentication
-- [ ] Ephemeral session credentials
+- [ ] Ephemeral session credentials for public demos without Clerk sign-in
 - [ ] Browser audio protocol
 - [ ] Shareable agent links
 - [ ] Published agent version resolution
@@ -456,7 +470,7 @@ Features that extend Baka-chan beyond its initial release.
 
 Every phase follows the same engineering process:
 
-**Understand → Design → Implement → Test → Review → Document → Commit**
+**Understand → Design → Discuss → Implement → Test → Review → Document → Commit**
 
 A feature is considered complete only when:
 
