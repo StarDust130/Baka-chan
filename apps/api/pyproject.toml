@@ -3,10 +3,11 @@ name = "baka-chan-api"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "aiosqlite",
     "alembic",
+    "clerk-backend-api>=7.2.0",
     "fastapi",
     "httpx",
+    "psycopg[binary]>=3.2,<4",
     "pydantic>=2,<3",
     "pydantic-settings",
     "sqlalchemy[asyncio]>=2,<3",
@@ -17,6 +18,9 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "detect-secrets",
+    "pre-commit",
+    "pre-commit-hooks",
     "pyright",
     "pytest",
     "pytest-asyncio",
@@ -24,5 +28,23 @@ dev = [
     "ruff",
 ]
 
-[tool.uv]
-package = false
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "baka_chan"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["postgres: requires a dedicated, migrated PostgreSQL test database"]
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.pyright]
+include = ["src", "tests", "migrations"]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.12"
