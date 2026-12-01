@@ -1,0 +1,50 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: Ruff lint
+        entry: uv run --project apps/api --frozen --no-sync ruff check
+        language: system
+        files: ^apps/api/
+        types: [python]
+      - id: ruff-format
+        name: Ruff format check
+        entry: uv run --project apps/api --frozen --no-sync ruff format --check
+        language: system
+        files: ^apps/api/
+        types: [python]
+      - id: trailing-whitespace
+        name: Trailing whitespace
+        entry: uv run --project apps/api --frozen --no-sync trailing-whitespace-fixer --markdown-linebreak-ext=md
+        language: system
+        types: [text]
+      - id: check-yaml
+        name: Validate YAML
+        entry: uv run --project apps/api --frozen --no-sync check-yaml --allow-multiple-documents
+        language: system
+        types: [yaml]
+      - id: check-toml
+        name: Validate TOML
+        entry: uv run --project apps/api --frozen --no-sync check-toml
+        language: system
+        types: [toml]
+      - id: check-json
+        name: Validate JSON
+        entry: uv run --project apps/api --frozen --no-sync check-json
+        language: system
+        types: [json]
+      - id: check-merge-conflict
+        name: Check for conflict markers
+        entry: uv run --project apps/api --frozen --no-sync check-merge-conflict --assume-in-merge
+        language: system
+        types: [text]
+      - id: detect-private-key
+        name: Detect private keys
+        entry: uv run --project apps/api --frozen --no-sync detect-private-key
+        language: system
+        types: [text]
+      - id: detect-secrets
+        name: Detect secrets
+        entry: uv run --project apps/api --frozen --no-sync detect-secrets-hook --no-verify
+        language: system
+        types: [text]
