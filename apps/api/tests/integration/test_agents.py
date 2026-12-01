@@ -1,0 +1,138 @@
+import asyncio
+from uuid import UUID
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import insert, select, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from baka_chan.persistence.models import AgentVersion
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.postgres]
+AGENTS = "/api/v1/agents"
+ALICE = {"Authorization": "Bearer alice"}
+BOB = {"Authorization": "Bearer bob"}
+DEFINITION = {"name": "Example", "instructions": "Say hello."}
+
+
+async def create_agent(client: httpx.AsyncClient) -> str:
+    response = await client.post(AGENTS, json=DEFINITION, headers=ALICE)
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def test_crud_and_organization_isolation(client: httpx.AsyncClient) -> None:
+    assert (await client.get("/api/v1/ready")).status_code == 200
+    invalid = await client.post(
+        AGENTS, json={**DEFINITION, "organization_id": "org_other"}, headers=ALICE
+    )
+    assert invalid.status_code == 422
+    assert invalid.json()["error"]["issues"][0]["type"] == "extra_forbidden"
+    agent_id = await create_agent(client)
+    url = f"{AGENTS}/{agent_id}"
+    revision = {"expected_revision": 1}
+    assert (
+        await client.post(f"{url}/publish", json=revision, headers=ALICE)
+    ).status_code == 200
+    assert (await client.get(AGENTS, headers=BOB)).json() == []
+    member = {"Authorization": "Bearer member"}
+    assert (await client.get(url, headers=member)).status_code == 200
+    assert (await client.delete(url, headers=member)).status_code == 403
+    assert (
+        await client.post(
+            AGENTS, json=DEFINITION, headers={"Authorization": "Bearer manager"}
+        )
+    ).status_code == 201
+    for method, path, body in (
+        ("GET", url, None),
+        ("PUT", url, {**revision, "definition": DEFINITION}),
+        ("DELETE", url, None),
+        ("POST", f"{url}/publish", revision),
+        ("GET", f"{url}/versions", None),
+        ("GET", f"{url}/versions/1", None),
+    ):
+        response = await client.request(method, path, json=body, headers=BOB)
+        assert response.status_code == 404, (method, path, response.text)
+    assert agent_id in {
+        row["id"] for row in (await client.get(AGENTS, headers=ALICE)).json()
+    }
+    assert (await client.delete(url, headers=ALICE)).status_code == 204
+    assert (await client.get(url, headers=ALICE)).status_code == 404
+
+
+async def test_publication_is_atomic_and_preserves_old_snapshots(
+    client: httpx.AsyncClient,
+) -> None:
+    url = f"{AGENTS}/{await create_agent(client)}"
+    publish_url = f"{url}/publish"
+
+    async def publish(revision: int) -> httpx.Response:
+        return await client.post(
+            publish_url, headers=ALICE, json={"expected_revision": revision}
+        )
+
+    first, retry = await asyncio.gather(publish(1), publish(1))
+    assert first.status_code == retry.status_code == 200
+    assert first.json() == retry.json()
+
+    async def edit(name: str) -> httpx.Response:
+        return await client.put(
+            url,
+            headers=ALICE,
+            json={"expected_revision": 1, "definition": {**DEFINITION, "name": name}},
+        )
+
+    edits = await asyncio.gather(edit("First update"), edit("Second update"))
+    assert sorted(response.status_code for response in edits) == [200, 409]
+    saved = next(response.json() for response in edits if response.status_code == 200)
+    assert saved["draft_revision"] == 2
+    assert (await publish(3)).status_code == 409
+    assert (await publish(1)).json() == first.json()
+    second = await publish(2)
+    assert second.status_code == 200
+    assert second.json()["definition"]["name"] == saved["draft"]["name"]
+    versions = await client.get(f"{url}/versions", headers=ALICE)
+    assert [item["version"] for item in versions.json()] == [2, 1]
+    assert (await client.get(f"{url}/versions/1", headers=ALICE)).json() == first.json()
+
+
+async def test_database_rejects_mutation_and_keeps_snapshot_after_archive(
+    app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    agent_id = UUID(await create_agent(client))
+    url = f"{AGENTS}/{agent_id}"
+    assert (
+        await client.post(
+            f"{url}/publish", json={"expected_revision": 1}, headers=ALICE
+        )
+    ).status_code == 200
+    assert (await client.delete(url, headers=ALICE)).status_code == 204
+    engine: AsyncEngine = app.state.engine
+    for action in (
+        "UPDATE baka_chan.agent_versions SET version = 2 WHERE agent_id = :agent_id",
+        "DELETE FROM baka_chan.agent_versions WHERE agent_id = :agent_id",
+        "TRUNCATE baka_chan.agent_versions",
+    ):
+        async with engine.connect() as connection:
+            with pytest.raises(
+                IntegrityError, match="Published agent versions are immutable"
+            ):
+                await connection.execute(text(action), {"agent_id": agent_id})
+    async with engine.connect() as connection:
+        with pytest.raises(IntegrityError):
+            await connection.execute(
+                insert(AgentVersion).values(
+                    agent_id=agent_id,
+                    organization_id="org_wrong",
+                    version=2,
+                    definition={},
+                )
+            )
+    async with engine.connect() as connection:
+        snapshot = await connection.scalar(
+            select(AgentVersion.definition).where(AgentVersion.agent_id == agent_id)
+        )
+    assert snapshot is not None
+    assert snapshot["name"] == "Example"
