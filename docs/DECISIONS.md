@@ -42,3 +42,5 @@ Status: decisions from product discussion; verify implementation and provider-sp
 | Which organizations inherit legacy user-owned data? | Review existing rows and require an explicit verified mapping before backfill. |
 
 Do not resolve ambiguous policy silently. Distinguish proposed defaults, confirmed requirements, implemented behavior and tested outcomes.
+
+Phase 2 uses integer rupees and whole years. Mixed income requires clarification. A confirmed above-cap request requires a separate cap decision; declining ends the simulation. The adapter must present a clear existing-loan or EMI-reduction intent as a transfer request before submitting other facts from the same utterance. These are provisional demonstration rules pending business review.
