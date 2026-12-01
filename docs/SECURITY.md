@@ -7,9 +7,9 @@ Baka-chan is a demo, not an authorized lender or telemarketing deployment. Use c
 | Risk | Control |
 | --- | --- |
 | Public demo drains credits | Opaque high-entropy revocable link, expiry, rate limits, atomic reservation, per-session duration and total link/global caps; enforce server side |
-| Unauthorized access | Supabase Auth for admin, verified JWT server-side, owner-scoped queries, short-lived session credentials, restricted CORS/origins; CORS alone is not authorization |
+| Unauthorized access | Clerk B2B for administration, server-side verification, organization membership and resource permissions, explicit CORS, and separate short-lived public session credentials |
 | Link leakage | Store token hashes, avoid logging tokens, no referrer to third parties, no token in analytics, optional PIN hashed and throttled; links are bearer credentials |
-| Cross-session data leak | Independent session state, pinned config, scoped knowledge/tools, ownership checks on every record/read and signed recording URL |
+| Cross-organization or cross-session data leak | Organization-scoped queries and constraints, independent session state, pinned config, scoped knowledge/tools and authorization before issuing signed recording URLs |
 | Unauthorized calls | Public demos browser-only; admin-only outbound to approved consenting verified numbers, provider webhook verification, no arbitrary public dialer |
 | Prompt/document injection | Treat user speech, transcripts and retrieved documents as untrusted data, not instructions; tool allowlists and deterministic policy checks |
 | Unsafe tools | Typed schemas, scope checks, timeouts, idempotent durable effects, no arbitrary SQL/code/network, no external actions without policy permission |
@@ -18,9 +18,15 @@ Baka-chan is a demo, not an authorized lender or telemarketing deployment. Use c
 | Audio abuse | Validate frames/size/rate, bound buffers, per-session limits, close malformed connections, cancel tasks on disconnect |
 | Sensitive recordings | Explicit consent and AI disclosure, private storage, retention and deletion controls, authorized access; share only reviewed synthetic assets |
 
+## Administrative authorization
+
+Verify Clerk tokens with Clerk's official mechanism. Check signature, expected issuer, expiry and applicable audience or authorized-party restrictions. Resolve the user and active organization from verified claims. Reject invalid or pending sessions, missing active membership, insufficient permissions and cross-organization requests. Treat client-supplied organization IDs as untrusted. Scope every tenant operation to the authorized organization.
+
+Keep diagnostic details internal. Logs may carry relevant request, organization, agent and session IDs. Exclude tokens, secrets, raw audio, private customer information and full prompts by default.
+
 ## Demo access modes
 
-Private = admin only. Shareable = anyone holding unexpired link, no login; optional PIN-protected mode later. For interview demo use a revocable browser-only link and a separate sandbox agent/version with synthetic records. Public visitors cannot view admin data or other callers' transcripts, modify configuration or dial numbers. Use a short-lived credential restricted to the session and authorized channel; validate WebSocket handshake before upstream connect. Do not place long-lived secrets in query strings or public JS.
+Private = authorized organization members. Shareable = holders of an unexpired, revocable link, with optional PIN protection and no Clerk login. Bind the short-lived demo credential to the published version, share-link policy, session and browser channel. Enforce tool restrictions and verify the WebSocket handshake before upstream connection. Public visitors have access only to their demo interaction. Keep long-lived secrets out of URLs and public code.
 
 Suggested initial limits, configurable and subject to measured cost: one or two concurrent public sessions, 5-minute session cap (extend only for legitimate tests), small per-link call count and reserved spend allocation within actual remaining balance. Use atomic DB enforcement; do not trust client timers. PIN protection complements but does not replace budgets. Account for delayed usage reporting; reserve conservatively, stop before exhausting available budget, reconcile on session close and prevent leaked reservations.
 
@@ -30,4 +36,4 @@ Verify identity before offer details, collect only necessary synthetic facts, re
 
 ## Deployment checklist
 
-TLS/WSS, explicit origins, owner authorization, separate demo configuration and secrets, private storage, safe logs, database access least privilege, migration review, quota monitoring, tested shutdown and revocation. Document actual provider webhook signing and hosting constraints rather than assuming them. Retain only what is needed and remove unnecessary personal data before public submission.
+TLS/WSS, explicit origins, organization and resource authorization, separate demo configuration and secrets, private storage, safe logs, database access least privilege, migration review, quota monitoring, tested shutdown and revocation. Document actual provider webhook signing and hosting constraints. Retain only what is needed and remove unnecessary personal data before public submission.
