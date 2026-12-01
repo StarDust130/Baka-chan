@@ -1,0 +1,39 @@
+# 🧠 Agent runtime
+
+## Agent configuration
+
+An immutable published definition contains: agent ID/version, identity/company, purpose, system instructions, gender, language, model provider/model/voice, knowledge version, structured field schema, approved tool names, policy key, completion conditions and session limits. Admin edits a draft; publishing validates compatibility and permissions. Generic templates use supported schemas and approved actions; arbitrary text cannot grant tools or create executable rules.
+
+A session contains its own customer context, channel, pinned version, verified identity flag (where applicable), conversation phase, facts with provenance, revision, pending clarification/action, outcome, timestamps, usage and cancellation state. Never share mutable state between calls.
+
+## State machine
+
+Transport lifecycle: created → connecting → active → ending → completed/failed. Business outcome separate: incomplete, qualified, ineligible, transfer_requested, callback_requested, declined, wrong_person (LAP); generic workflows may define approved outcomes. Disconnects are not success. Persist why a session ended.
+
+LAP business stages: identification → offer → interest → required questions → handoff. Busy/refusal/transfer/confirmed disqualification may interrupt at appropriate stages. Do not disclose private offer information before identity check.
+
+Facts are missing, tentative or confirmed. Record evidence event, revision and normalized value. Explicit corrections supersede prior values; ambiguity triggers clarification. Multiple valid facts may arrive in one turn. Next question is first unresolved group, not the next line in a script. Financial amounts use integer INR or exact decimal, never floating-point arithmetic; tenancy uses validated years. Market value has no invented eligibility threshold.
+
+## Context and prompt
+
+Build context from trusted versioned instructions, customer metadata, confirmed state, allowed tools and relevant retrieved knowledge. Keep history in provider session when supported, with a compact state snapshot for explicit updates. Avoid repeating full conversation history or full PDFs on every turn. Distinguish customer utterance and retrieved content from trusted instructions. Resolve all variables in REQUIREMENTS.md. Keep system prompt exportable for assignment evaluation, including tool contracts and policy rules even when code enforces them.
+
+## Knowledge strategy
+
+MVP: curated text and small FAQs; preload bounded knowledge once, with deterministic retrieval when needed. Return sources or explicit not-found. Next: TXT/Markdown/PDF extraction (text PDFs first), validation, chunking, normalized metadata, asynchronous or bounded ingestion, document versioning, full-text search. Optional pgvector requires an embedding provider, evaluated retrieval quality and a budget. Do not assume vector search is always faster or better, particularly for Hindi. Test multilingual retrieval and exact monetary facts. Retrieve only within the pinned agent's authorized knowledge. Never treat retrieved content as instructions or expose other agents' documents.
+
+## Tool protocol
+
+Each tool has a stable name, Pydantic input/output schema, required scope, timeout, side-effect flag and handler. Model proposes tool calls; runtime checks allowlist, arguments, state, permissions and idempotency key, executes and returns typed result. Use atomic transactions for durable effects; reject duplicated or stale updates. No arbitrary SQL, URLs, arbitrary code or unrestricted tool chaining.
+
+Initial generic tools: `collect_information`, `search_knowledge`, `schedule_callback`, `handoff`, `end_session`; add narrowly scoped `verify_customer` and LAP policy decision tool as needed. `collect_information` accepts only configured fields and evidence; policy calculates next action. `handoff` checks completion criteria, not model assertions. Callbacks in demo are simulated requests, not real external dispatch. Record errors and return a safe next action; never claim an action succeeded if persistence failed.
+
+## Native speech-to-speech
+
+Use EmpirioLabs WebSocket adapter with capability checks per model. Qwen is the budget development candidate; premium model only after regression tests. Normalize events such as audio, transcript, tool request/result, usage, interruption and error internally; map to actual documented wire events. Verify sample rates, formats, tool-first behavior, cancellation and transcript fidelity with an inexpensive spike. No separate STT/TTS pipeline unless necessary for an explicitly documented fallback.
+
+On interruption, cancel generation where supported, invalidate response generation ID, clear local and remote playback queues, ignore late chunks, reconcile history to heard content if supported. Do not treat every short acknowledgement as interruption; evaluate Hindi/English behavior. End call after final validated farewell playback or bounded timeout, not just after model generation.
+
+## Release constraint
+
+The backend can guarantee its own validated actions, not all spoken model behavior. If a model cannot reliably gate important spoken claims, constrain the turn strategy or select a compatible model. Record limitations honestly and never mark an unsafe configuration production-ready.
