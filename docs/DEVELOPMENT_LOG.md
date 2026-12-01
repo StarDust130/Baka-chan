@@ -56,3 +56,9 @@ Human review (if performed):
 Remaining blockers:
 Next gate:
 ```
+
+## 2026-12-02 — Phase 02 offline core engine
+
+Implemented session ownership, pinned definitions, a typed tool registry, permission and revision checks, replay protection, deadlines and cancellation in the engine package. Added the LAP policy, version 1 prompt, bilingual controlled turns, a support example and a synthetic cap-remediation scenario.
+
+The full backend suite passed 36 tests against disposable PostgreSQL 16. Alembic found no schema changes and emitted the existing reflection warning. The Hindi scenario reached qualified at revision 5 after explicit cap acceptance. Tests exercise all eight missing-field handoff gates, disqualification boundaries, ambiguous answers, conflicting replay, rollback of invalid batches, permission denial and interrupted sessions. The offline checks validate proposed facts and outcomes. Live extraction, audio quality, restart recovery and external action delivery remain unverified.
