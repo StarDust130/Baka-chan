@@ -41,7 +41,23 @@ Suggested dependency direction: API/transports/providers/persistence depend on n
 
 Admin APIs create drafts, validate configuration and publish immutable versions. Demo links bind a published version and policy. Each session loads the version and allowed tool manifest, initializes one model connection, and owns its own audio queues, state, task group and cancellation token. The browser never sees upstream API secrets.
 
-Proposed REST contracts: `/api/v1/agents`, `/agents/{id}/versions`, `/agents/{id}/publish`, `/agents/{id}/demo-links`, `/sessions`, `/sessions/{id}`, `/sessions/{id}/events`; public `POST /api/v1/demo/{token}/sessions` returns a short-lived single-session credential; `WS /api/v1/sessions/{id}/audio` checks it. These are proposed routes, not implemented endpoints. Use a separate authenticated outbound call action and validated provider webhook. No public arbitrary dialing.
+Phase 01 implements draft, publication and version routes in the private `baka_chan` schema. Agents and versions use the verified Clerk organization ID as their tenant key. The migration preserves legacy user-owned records outside the organization API until a verified mapping is available.
+
+Clerk owns authentication, workspaces, membership, invitations, roles, permissions and sessions. FastAPI uses Clerk's official verification mechanism to resolve the user and active organization from verified claims, then checks membership and resource permissions before running organization-scoped queries. Frontend-provided organization IDs must be checked against that authorization context. Supabase provides PostgreSQL, full-text search, pgvector and private storage for documents and recordings. [Clerk session verification](https://clerk.com/docs/guides/sessions/manual-jwt-verification)
+
+Future routes cover demo links, sessions, events and audio. A public demo start would issue a short-lived credential scoped to one session, which the audio WebSocket would verify. Outbound calls require a separate authenticated action and a validated provider webhook.
+
+## Backend foundation
+
+- Typed Pydantic settings validate environment and enabled integrations at startup. Provide safe local defaults and documented `.env.example` placeholders. FastAPI lifespan owns shared HTTP and database resources and releases them on shutdown or cancellation.
+- Keep request middleware small. Correlate operations with request IDs, measure duration, log each HTTP completion once and configure explicit CORS. Keep liveness process-only and readiness dependency-aware. Public probes expose minimal status.
+- Centralize typed application errors and map them to safe REST responses and WebSocket error events with appropriate close behavior. Keep diagnostic context in internal logs.
+- Use async SQLAlchemy sessions with bounded pooling, connection and operation timeouts, explicit transactions, rollback and cleanup. Use Alembic, tenant-aware relationships, constraints and indexes.
+- Keep `main.py` as the composition point, `core/config.py` for settings, `api/dependencies.py` and `api/errors.py` for HTTP boundaries, and `persistence/database.py` for database resources. Extract focused `core/logging.py`, `exceptions.py`, `security.py`, `lifespan.py` or `middleware/request_id.py` and `request_logging.py` when their responsibilities justify separate files. Avoid generic utility modules and speculative wrappers.
+
+Use Structlog with readable development output and JSON in production. Include timestamp, level, event, component, duration and error type as relevant. Include request, organization, agent and session IDs only when relevant to the operation. Propagate correlation to async tasks. Log application startup/shutdown, request completion, database/auth failures and agent creation/publication. As runtime features land, log session lifecycle and cancellation, provider connections and failures, tool execution and budget limits. Use consistent event names such as `application.started`, `agent.created`, `provider.connection_failed` and `session.completed`. Keep high-frequency audio loops quiet.
+
+Map validation, auth, authorization, missing resources, conflicts, rate limits, database and provider outages, timeouts and session failures to suitable statuses or session events. The target HTTP envelope is `{"error":{"code":"AGENT_NOT_FOUND","message":"The requested agent does not exist.","request_id":"req_123"}}`. Return safe messages and exclude stack traces, credentials and raw provider responses.
 
 ## Session lifecycle and data flow
 
@@ -63,6 +79,7 @@ Proposed REST contracts: `/api/v1/agents`, `/agents/{id}/versions`, `/agents/{id
 - In-memory state is session-local, durable progress in PostgreSQL. For multiple dynos, shared quota and idempotency live in DB, not process memory. WS connections stay on the accepting process; do not promise transparent live migration. Add pub/sub only if cross-dyno live dashboard requires it.
 - Heroku filesystem is ephemeral. Stream or stage bounded temporary recordings and upload to private object storage; reconcile incomplete uploads. Heartbeats and proxy timeout behavior must be tested against current provider/hosting docs.
 - Measure active sessions, first-audio latency (end of customer turn to first audible response), tool p95, queue saturation, disconnects, token cost and outcome accuracy. Load test with fake providers before paid concurrency tests.
+- Start with structured logs, correlation IDs, health checks and basic operational metrics. Evaluate Sentry, OpenTelemetry and distributed tracing, Prometheus/Grafana, centralized logs and dashboards as operational needs emerge. Defer Redis, Kafka, Kubernetes, microservices and distributed workers until measurements justify them.
 
 ## Deployment intent
 
