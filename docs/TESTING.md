@@ -7,7 +7,7 @@ Test continuously in each phase, not just at submission. Separate deterministic 
 | Layer | Scope | Cost |
 | --- | --- | --- |
 | Unit | Pure policies, schemas, prompt composition, state transitions, limits | No paid API |
-| Integration | Postgres transactions, ownership, idempotency, demo auth, fake transport/provider events | No paid API |
+| Integration | PostgreSQL transactions, organization isolation, idempotency, demo auth, fake transport/provider events | No paid API |
 | Conversation evaluations | Realistic scripted customer turns, expected facts, allowed outcomes, missing questions; use fake provider for runtime tests and selected real model tests for prompt quality | Controlled |
 | Browser voice | Real microphone, Hindi/English, latency, interruptions, consent, recordings | Budgeted |
 | Phone voice | Verified consenting test calls, real phone audio, disconnect, status events | Conditional on Exotel |
@@ -26,6 +26,12 @@ Test continuously in each phase, not just at submission. Separate deterministic 
 | Model | Invalid/unauthorized tool, fabricated facts, premature handoff speech, missing tool call, prompt injection, retrieval injection, unexpected model events |
 | Runtime | Duplicate tool ID, stale revision, queue saturation, disconnect before final response, timeout, provider failure, playback clear, DB failure, recording upload failure |
 | Access | Expired/revoked link, session token reuse, concurrent quota races, budget exhaustion, cross-agent/session access, unauthorized dialing, secrets in logs |
+
+## Backend quality checks
+
+Phase 01 follow-up tests cover invalid, expired or wrong-issuer Clerk tokens, audience or authorized-party mismatches, missing active membership, insufficient permissions and all cross-organization read/write paths. Cover rollback, readiness during dependency failures, timeouts, cancellation cleanup and safe correlated errors. Public demo tests verify link expiry, revocation, rate, concurrency, budget and tool limits.
+
+Use committed lockfiles in GitHub Actions. Run Ruff formatting and lint checks, Pyright, and Pytest with pytest-asyncio and pytest-cov as appropriate. Add frontend lint and build checks when the frontend is runnable. Keep pre-commit fast with formatting, linting, whitespace, configuration, conflict-marker and secret checks. Use isolated infrastructure and simulated providers for CI.
 
 ## Evaluation case format
 
