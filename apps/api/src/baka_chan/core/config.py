@@ -20,6 +20,7 @@ class DatabaseSettings(BaseSettings):
     db_max_overflow: int = Field(default=0, ge=0, le=50)
     db_pool_timeout_seconds: int = Field(default=5, ge=1, le=60)
     db_connect_timeout_seconds: int = Field(default=5, ge=2, le=60)
+    db_readiness_timeout_seconds: int = Field(default=15, ge=1, le=120)
     db_statement_timeout_ms: int = Field(default=10_000, ge=100, le=120_000)
     db_lock_timeout_ms: int = Field(default=3_000, ge=100, le=120_000)
 
