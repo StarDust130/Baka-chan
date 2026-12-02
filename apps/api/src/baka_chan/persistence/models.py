@@ -1,6 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
@@ -70,3 +71,39 @@ class AgentVersion(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class KnowledgeRevision(Base):
+    __tablename__ = "knowledge_revisions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["organization_id", "agent_id"],
+            ["baka_chan.agents.organization_id", "baka_chan.agents.id"],
+            ondelete="RESTRICT",
+        ),
+    )
+    organization_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    agent_id: Mapped[UUID] = mapped_column(primary_key=True)
+    revision: Mapped[str] = mapped_column(String(64), primary_key=True)
+    content: Mapped[dict[str, object]] = mapped_column(JSONB)
+
+
+class KnowledgeChunk(Base):
+    __tablename__ = "knowledge_chunks"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["organization_id", "agent_id", "revision"],
+            [
+                "baka_chan.knowledge_revisions.organization_id",
+                "baka_chan.knowledge_revisions.agent_id",
+                "baka_chan.knowledge_revisions.revision",
+            ],
+        ),
+    )
+    organization_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    agent_id: Mapped[UUID] = mapped_column(primary_key=True)
+    revision: Mapped[str] = mapped_column(String(64), primary_key=True)
+    model: Mapped[str] = mapped_column(String(160), primary_key=True)
+    position: Mapped[int] = mapped_column(primary_key=True)
+    body: Mapped[str]
+    embedding: Mapped[list[float] | None] = mapped_column(Vector())
