@@ -182,3 +182,31 @@ async def test_scoped_knowledge_versions(client: httpx.AsyncClient):
     assert (
         await client.post(search, headers=BOB, json={"query": "amount"})
     ).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [
+        {"policy_key": "no-such-policy"},
+        {"policy_key": "aangan-lap-v1"},
+        {"completion_conditions": ["unregistered-field"]},
+        {"allowed_tools": ["unregistered-tool"]},
+    ],
+)
+async def test_publish_rejects_unrunnable_drafts(client: httpx.AsyncClient, definition):
+    url = f"{AGENTS}/{await create_agent(client)}"
+    changed = await client.put(
+        url,
+        headers=ALICE,
+        json={
+            "expected_revision": 1,
+            "definition": {**DEFINITION, **definition},
+        },
+    )
+    assert changed.status_code == 200
+    rejected = await client.post(
+        url + "/publish", headers=ALICE, json={"expected_revision": 2}
+    )
+    assert rejected.status_code == 422, rejected.text
+    versions = await client.get(url + "/versions", headers=ALICE)
+    assert versions.json() == []
