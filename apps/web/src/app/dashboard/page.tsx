@@ -180,7 +180,7 @@ export default async function DashboardPage() {
           <h2 id="aangan-demo-title">Aangan Loan Assistant</h2>
           <p>Preview the assistant; live voice is not connected yet.</p>
         </div>
-        <Link className="dashboard-demo__link" href="/demo/aangan">
+        <Link className="dashboard-demo__link" href="/demo/loan-agent">
           Try demo
           <ArrowUpRight aria-hidden="true" size={16} />
         </Link>
