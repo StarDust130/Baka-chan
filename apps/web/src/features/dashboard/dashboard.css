@@ -331,6 +331,18 @@
     visibility 0s linear 140ms;
 }
 
+.dashboard-navigation__external {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  color: var(--text-tertiary);
+}
+
+.dashboard-navigation__link:hover .dashboard-navigation__external,
+.dashboard-navigation__link:focus-visible .dashboard-navigation__external {
+  color: var(--accent);
+}
+
 .dashboard-navigation__soon {
   flex: 0 0 auto;
   margin-left: auto;
@@ -346,6 +358,7 @@
 
 .dashboard-sidebar--collapsed .dashboard-navigation__heading,
 .dashboard-sidebar--collapsed .dashboard-navigation__label,
+.dashboard-sidebar--collapsed .dashboard-navigation__external,
 .dashboard-sidebar--collapsed .dashboard-sidebar__bottom-label {
   max-width: 0;
   max-height: 0;
