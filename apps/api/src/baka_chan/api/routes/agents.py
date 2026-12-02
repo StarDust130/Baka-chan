@@ -1,9 +1,11 @@
+import asyncio
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Path, Query, Response
+from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 
 from baka_chan.agents.schemas import (
     AgentDefinition,
@@ -14,7 +16,15 @@ from baka_chan.agents.schemas import (
 )
 from baka_chan.api.dependencies import ManageAgents, Organization, Session
 from baka_chan.api.errors import ErrorResponse
-from baka_chan.persistence.models import Agent, AgentVersion
+from baka_chan.knowledge.files import MAX_BYTES, extract
+from baka_chan.knowledge.library import Index, Library, Search
+from baka_chan.knowledge.retrieval import hybrid, scope
+from baka_chan.persistence.models import (
+    Agent,
+    AgentVersion,
+    KnowledgeChunk,
+    KnowledgeRevision,
+)
 
 router = APIRouter(
     prefix="/agents",
@@ -128,6 +138,15 @@ async def publish(
     )
     if version is None:
         require_revision(agent, body.expected_revision)
+        pin = agent.draft.get("knowledge_revision")
+        if (
+            isinstance(pin, str)
+            and await session.get(
+                KnowledgeRevision, (access.organization_id, agent.id, pin)
+            )
+            is None
+        ):
+            raise HTTPException(422, "Knowledge revision not found for this agent")
         version = AgentVersion(
             agent_id=agent.id,
             organization_id=access.organization_id,
@@ -180,3 +199,140 @@ async def read_version(
     if snapshot is None:
         raise HTTPException(404, "Published version not found")
     return snapshot
+
+
+@router.post("/{agent_id}/knowledge", status_code=201)
+async def store_knowledge(
+    agent_id: UUID,
+    body: Library,
+    request: Request,
+    access: ManageAgents,
+    session: Session,
+) -> dict[str, str]:
+    await get_agent(session, access.organization_id, agent_id)
+    try:
+        index = Index.build(access.organization_id, agent_id, body)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    provider = request.app.state.embeddings
+    if (
+        await session.scalar(
+            select(KnowledgeChunk.position).where(*scope(index, provider.key)).limit(1)
+        )
+        is not None
+    ):
+        return {"revision": index.revision}
+    await session.rollback()
+    vectors = await provider.encode([p.text for p, _ in index.chunks])
+    await get_agent(session, access.organization_id, agent_id, lock=True)
+    await session.execute(
+        insert(KnowledgeRevision)
+        .values(
+            organization_id=access.organization_id,
+            agent_id=agent_id,
+            revision=index.revision,
+            content=body.model_dump(),
+        )
+        .on_conflict_do_nothing()
+    )
+    rows = [
+        dict(
+            organization_id=index.organization,
+            agent_id=agent_id,
+            revision=index.revision,
+            model=provider.key,
+            position=i,
+            body=p.text,
+            embedding=v,
+        )
+        for i, ((p, _), v) in enumerate(zip(index.chunks, vectors, strict=True))
+    ]
+    await session.execute(insert(KnowledgeChunk).values(rows).on_conflict_do_nothing())
+    await session.commit()
+    return {"revision": index.revision}
+
+
+@router.get("/{agent_id}/knowledge/{revision}", response_model=Library)
+async def read_knowledge(
+    agent_id: UUID, revision: str, access: Organization, session: Session
+) -> Library:
+    await get_agent(session, access.organization_id, agent_id)
+    row = await session.get(
+        KnowledgeRevision, (access.organization_id, agent_id, revision)
+    )
+    if row is None:
+        raise HTTPException(404, "Knowledge revision not found")
+    return Library.model_validate(row.content)
+
+
+@router.post("/{agent_id}/versions/{version}/knowledge/search")
+async def search_knowledge(
+    agent_id: UUID,
+    version: int,
+    body: Search,
+    request: Request,
+    access: Organization,
+    session: Session,
+):
+    snapshot = await read_version(agent_id, version, access, session)
+    pin = snapshot.definition.get("knowledge_revision")
+    if not isinstance(pin, str):
+        return {"status": "not_found", "revision": None, "sources": []}
+    library = await read_knowledge(agent_id, pin, access, session)
+    passages = await hybrid(
+        session,
+        Index.build(access.organization_id, agent_id, library),
+        body.query,
+        request.app.state.embeddings,
+    )
+    return {
+        "status": "found" if passages else "not_found",
+        "revision": pin,
+        "sources": passages,
+    }
+
+
+@router.get("/{agent_id}/knowledge")
+async def list_knowledge(
+    agent_id: UUID,
+    access: Organization,
+    session: Session,
+    limit: Limit = 25,
+    offset: Offset = 0,
+) -> list[str]:
+    await get_agent(session, access.organization_id, agent_id)
+    query = (
+        select(KnowledgeRevision.revision)
+        .where(
+            KnowledgeRevision.organization_id == access.organization_id,
+            KnowledgeRevision.agent_id == agent_id,
+        )
+        .order_by(KnowledgeRevision.revision)
+        .limit(limit)
+        .offset(offset)
+    )
+    return list(await session.scalars(query))
+
+
+@router.post("/{agent_id}/knowledge/files", status_code=201)
+async def upload_knowledge(
+    agent_id: UUID,
+    request: Request,
+    access: ManageAgents,
+    session: Session,
+    filename: Annotated[str, Query(min_length=1, max_length=120)],
+):
+    await get_agent(session, access.organization_id, agent_id)
+    await session.rollback()
+    data = bytearray()
+    async with asyncio.timeout(15):
+        async for block in request.stream():
+            if len(data) + len(block) > MAX_BYTES:
+                raise HTTPException(413, "File too large")
+            data.extend(block)
+    try:
+        async with request.app.state.file_parsers:
+            body = await extract(filename, bytes(data))
+    except ValueError:
+        raise HTTPException(422, "Invalid, unsupported or oversized document") from None
+    return await store_knowledge(agent_id, body, request, access, session)
