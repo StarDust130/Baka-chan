@@ -152,6 +152,31 @@ uv run --locked python -m baka_chan.engine.playground --language hi < ../../eval
 
 Expect `identify → offer → ask:property_type → confirm_cap → ready → qualified`. Remove the cap acceptance line and handoff is rejected. Use `--prompt` to inspect the instructions or `--agent support` to run the same engine with a single support topic.
 
+### Try Phase 3 knowledge search
+
+From `apps/api`, apply `uv run --locked alembic upgrade head` and start the API. In `/docs`, authorize with a development Clerk token and create an agent. Under `/api/v1/agents/{agent_id}`:
+
+1. POST to `/knowledge` as an agent manager with `{"documents":[{"source":"Offer FAQ","text":"The maximum loan amount is ₹75 lakh."}]}`. Copy the returned revision. Re-uploading identical content returns the same revision.
+2. PUT the draft with its current `expected_revision`, retaining the definition and setting `knowledge_revision` to that revision and including `search_knowledge` in `allowed_tools` for runtime access. Publish the new draft revision.
+3. POST `{"query":"maximum loan amount"}` to `/versions/{version}/knowledge/search`. Expect the exact passage, source name, passage number and revision. Try `interest rate` for an explicit `not_found`.
+4. Upload revised text. The old published version still returns its original source. List available revisions with GET `/knowledge` and read one with GET `/knowledge/{revision}`.
+
+The member search endpoint previews a published version. Session tool calls additionally require the agent allowlist and session grant.
+
+#### File ingestion and hybrid retrieval
+
+Migration `0004_retrieval` needs the PostgreSQL `vector` extension on the database search path. For local tests, use the same `pgvector/pgvector:pg16` image as CI. Upload a raw UTF-8 TXT or Markdown file, or a PDF with selectable text:
+
+```bash
+curl --fail-with-body -X POST   -H "Authorization: Bearer $SESSION_TOKEN"   -H "Content-Type: application/octet-stream"   --data-binary @offer.md   "$API_URL/api/v1/agents/$AGENT_ID/knowledge/files?filename=offer.md"
+```
+
+Each upload creates a revision from that file. Use the JSON ingestion endpoint to publish multiple named documents in one revision. Limits are 2 MiB per upload, 64 pages per PDF and 32,000 extracted characters per document. Scanned and encrypted PDFs are rejected.
+
+The default FastEmbed provider runs the multilingual MiniLM model locally. The first use downloads public model files. Set `EMBEDDING_MODEL_PATH` to a provisioned FastEmbed model directory for offline startup. For a few hundred passages per revision, the API uses PostgreSQL full-text ranking and exact pgvector cosine search with rank fusion. Semantic candidates below the configured similarity threshold are excluded. The default threshold of 0.45 was selected for the small English and Hindi regression fixture. Similarity identifies relevant passages and is no guarantee that a passage supports the requested fact.
+
+Set `EMBEDDING_PROVIDER=lexical` for PostgreSQL text search without weights, or `EMBEDDING_PROVIDER=ollama` and `EMBEDDING_MODEL` for a local Ollama embedding model. Keep weights fixed for a given provider and model identifier. Search falls back to the original word matching if a revision lacks search material for the current provider and model. Resubmit the same JSON or file to build search material for that existing revision without republishing.
+
 ### Agent API
 
 | Method | Path under `/api/v1` | Behavior |
@@ -192,7 +217,7 @@ The frontend currently has dependencies and a workspace manifest. Once its app a
 - [x] Phase 0 — Local repository and dependency foundation (author-reported)
 - [x] Phase 1 — Backend application and persistent agent definitions (verified locally)
 - [x] Phase 2 — Offline generic runtime, state, tools and LAP policy
-- [ ] Phase 3 — Knowledge and context builder
+- ✅ Phase 3 — Versioned text knowledge and bounded conversation context
 - [ ] Phase 4 — Realtime model integration and audio lifecycle
 - [ ] Phase 5 — Browser transport and secure shareable sessions
 - [ ] Phase 6 — Exotel outbound calling (conditional)
