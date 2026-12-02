@@ -20,7 +20,12 @@ PARTY = "http://localhost:3000"
 
 
 @pytest.fixture
-def app(request: pytest.FixtureRequest) -> FastAPI:
+def embedding_provider(request: pytest.FixtureRequest) -> str:
+    return getattr(request, "param", "lexical")
+
+
+@pytest.fixture
+def app(request: pytest.FixtureRequest, embedding_provider: str) -> FastAPI:
     database_url = None
     if request.node.get_closest_marker("postgres"):
         database_url = os.environ.get("TEST_DATABASE_URL")
@@ -30,6 +35,7 @@ def app(request: pytest.FixtureRequest) -> FastAPI:
         Settings.model_validate(
             {
                 "app_env": "test",
+                "embedding_provider": embedding_provider,
                 "database_url": database_url,
                 "clerk_secret_key": None,
                 "clerk_issuer": ISSUER,
