@@ -1,5 +1,7 @@
 """Small labeled end-to-end benchmark with a real multilingual encoder."""
 
+import asyncio
+
 import pytest
 
 from baka_chan.knowledge.files import extract
@@ -12,11 +14,16 @@ CASES = [
     ("What is the weather forecast?", None),
     ("How much does customer service cost?", None),
     ("क्रिकेट मैच किसने जीता?", None),
+    ("At what time does the help desk start taking calls?", "Hours"),
+    ("Do I need to book an appointment before I visit?", None),
+    ("What is the minimum property valuation?", None),
+    ("मुझे कितनी ब्याज दर मिलेगी?", None),
 ]
 
 
 @pytest.mark.asyncio
 @pytest.mark.postgres
+@pytest.mark.parametrize("embedding_provider", ["fastembed"], indirect=True)
 async def test_bilingual_retrieval(client):
     headers = {"Authorization": "Bearer alice"}
     definition = {"name": "Reference", "instructions": "Answer from the documents."}
@@ -77,6 +84,20 @@ async def test_bilingual_retrieval(client):
         assert (sources[0]["source"] if sources else None) == expected, (query, sources)
         assert all(s["source"] != "Private sports" for s in sources)
 
+    # These queries deliberately document a remaining precision limit. The first
+    # source is related, but lacks the fact needed to answer the question.
+    for query, source, missing in [
+        ("When does customer support open on Saturday?", "Hours", "Saturday"),
+        ("क्या संपत्ति के दस्तावेज ऑनलाइन जमा कर सकता हूँ?", "Checklist", "online"),
+    ]:
+        response = await client.post(
+            url + "/versions/2/knowledge/search", headers=headers, json={"query": query}
+        )
+        assert response.status_code == 200
+        candidates = response.json()["sources"]
+        assert candidates and candidates[0]["source"] == source
+        assert missing.casefold() not in candidates[0]["text"].casefold()
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["facts.md", "facts.txt"])
@@ -132,6 +153,16 @@ async def test_file_upload_and_database_full_text(client, app):
         url + "/knowledge/files?filename=bad.pdf", headers=headers, content=b"broken"
     )
     assert bad.status_code == 422
+    too_large = await client.post(
+        url + "/knowledge/files?filename=oversized.txt",
+        headers=headers,
+        content=b"x" * (2 * 1024 * 1024 + 1),
+    )
+    assert too_large.status_code == 413, too_large.text
+    empty = await client.post(
+        url + "/knowledge/files?filename=empty.md", headers=headers, content=b""
+    )
+    assert empty.status_code == 422
     assert (await client.get(url + "/knowledge", headers=headers)).json() == [
         uploaded.json()["revision"]
     ]
@@ -158,3 +189,40 @@ async def test_file_upload_and_database_full_text(client, app):
         json={"query": "original property papers"},
     )
     assert found.json()["sources"][0]["source"] == "checklist.md"
+
+
+@pytest.mark.asyncio
+@pytest.mark.postgres
+async def test_upload_failure_retry_and_concurrent_publishable_revision(
+    client, app, monkeypatch
+):
+    from baka_chan.core.exceptions import EmbeddingUnavailable
+
+    headers = {"Authorization": "Bearer alice"}
+    definition = {"name": "Files", "instructions": "Use the sources."}
+    created = await client.post("/api/v1/agents", headers=headers, json=definition)
+    assert created.status_code == 201
+    url = "/api/v1/agents/" + created.json()["id"]
+    payload = {"documents": [{"source": "FAQ", "text": "Only weekdays are supported."}]}
+    provider = app.state.embeddings
+    original = provider.encode
+
+    async def unavailable(*args, **kwargs):
+        raise EmbeddingUnavailable()
+
+    monkeypatch.setattr(provider, "encode", unavailable)
+    failed = await client.post(url + "/knowledge", headers=headers, json=payload)
+    assert failed.status_code == 503
+    assert (await client.get(url + "/knowledge", headers=headers)).json() == []
+    monkeypatch.setattr(provider, "encode", original)
+    first, second = await asyncio.gather(
+        *(
+            client.post(url + "/knowledge", headers=headers, json=payload)
+            for _ in range(2)
+        )
+    )
+    assert first.status_code == second.status_code == 201
+    assert first.json() == second.json()
+    assert (await client.get(url + "/knowledge", headers=headers)).json() == [
+        first.json()["revision"]
+    ]
