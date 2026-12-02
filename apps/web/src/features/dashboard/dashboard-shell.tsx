@@ -48,6 +48,7 @@ type NavigationItem = {
   label: string;
   href: string;
   icon: NavigationIcon;
+  comingSoon?: boolean;
 };
 
 type NavigationGroup = {
@@ -97,11 +98,13 @@ const navigationGroups: NavigationGroup[] = [
         label: "Phone numbers",
         href: "/dashboard/phone-numbers",
         icon: PhoneCall,
+        comingSoon: true,
       },
       {
         label: "Messaging",
         href: "/dashboard/messaging",
         icon: MessageSquareMore,
+        comingSoon: true,
       },
     ],
   },
@@ -112,11 +115,13 @@ const navigationGroups: NavigationGroup[] = [
         label: "Conversation logs",
         href: "/dashboard/conversations",
         icon: FileCheck,
+        comingSoon: true,
       },
       {
         label: "Analytics",
         href: "/dashboard/analytics",
         icon: ChartColumnIncreasing,
+        comingSoon: true,
       },
     ],
   },
@@ -185,7 +190,13 @@ function NavigationLink({
       <Link
         href={item.href}
         className={`dashboard-navigation__link${isActive ? " is-active" : ""}`}
-        aria-label={collapsed ? item.label : undefined}
+        aria-label={
+          item.comingSoon
+            ? `${item.label}, coming soon`
+            : collapsed
+              ? item.label
+              : undefined
+        }
         aria-current={isActive ? "page" : undefined}
         onPointerEnter={(event) => {
           if (event.pointerType !== "touch") {
@@ -213,6 +224,11 @@ function NavigationLink({
           size={18}
         />
         <span className="dashboard-navigation__label">{item.label}</span>
+        {item.comingSoon && (
+          <span className="dashboard-navigation__soon" aria-hidden="true">
+            Soon
+          </span>
+        )}
       </Link>
     </AnimateIcon>
   );
@@ -536,7 +552,7 @@ function Sidebar({
     if (!collapsed || isMobile) return;
     const bounds = target.getBoundingClientRect();
     setTooltip({
-      label: item.label,
+      label: item.comingSoon ? `${item.label} - Coming soon` : item.label,
       top: bounds.top + bounds.height / 2,
       left: bounds.right + 8,
     });
