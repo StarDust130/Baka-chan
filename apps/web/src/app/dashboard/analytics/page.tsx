@@ -1,10 +1,24 @@
-import { DashboardPlaceholder } from "../../../features/dashboard/dashboard-placeholder";
+import { ComingSoon } from "../../../features/dashboard/coming-soon";
 
 export default function AnalyticsPage() {
   return (
-    <DashboardPlaceholder
+    <ComingSoon
+      eyebrow="Monitor"
       title="Analytics"
-      description="Workspace analytics will be available here when reporting is implemented."
+      description="A focused view of conversation activity, response quality and operating costs, using recorded usage rather than estimates."
+      features={[
+        "Monitor conversation volume over time",
+        "Track response latency and completion rates",
+        "Review actual usage and costs",
+        "Compare trends by agent and channel",
+      ]}
+      artwork={{
+        src: "/gif/dashboard-gif/lead-qualification.gif",
+        staticSrc: "/static/lead-qualification.png",
+        width: 160,
+        height: 128,
+        scene: "analytics",
+      }}
     />
   );
 }
