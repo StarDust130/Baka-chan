@@ -17,9 +17,14 @@ export default async function DashboardLayout({
   const cookieStore = await cookies();
   const initialCollapsed =
     cookieStore.get("baka-dashboard-sidebar")?.value === "collapsed";
+  const initialHireMeDismissed =
+    cookieStore.get("baka-dashboard-hire-me-dismissed")?.value === "true";
 
   return (
-    <DashboardShell initialCollapsed={initialCollapsed}>
+    <DashboardShell
+      initialCollapsed={initialCollapsed}
+      initialHireMeDismissed={initialHireMeDismissed}
+    >
       {children}
     </DashboardShell>
   );
