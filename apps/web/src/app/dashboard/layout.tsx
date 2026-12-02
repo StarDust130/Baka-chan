@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { DashboardShell } from "../../features/dashboard/dashboard-shell";
@@ -13,5 +14,13 @@ export default async function DashboardLayout({
   if (!userId) redirect("/sign-in");
   if (!orgId) redirect("/onboarding");
 
-  return <DashboardShell>{children}</DashboardShell>;
+  const cookieStore = await cookies();
+  const initialCollapsed =
+    cookieStore.get("baka-dashboard-sidebar")?.value === "collapsed";
+
+  return (
+    <DashboardShell initialCollapsed={initialCollapsed}>
+      {children}
+    </DashboardShell>
+  );
 }

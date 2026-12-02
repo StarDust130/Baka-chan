@@ -59,7 +59,7 @@ export const viewport: Viewport = {
 const themeScript = `
 (function () {
   var root = document.documentElement;
-  var mode = "dark";
+  var mode = "system";
   try {
     var stored = window.localStorage.getItem("baka-theme-mode");
     if (!stored) stored = window.localStorage.getItem("baka-theme");
@@ -92,7 +92,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html
       lang="en"
       data-theme="dark"
-      data-theme-mode="dark"
+      data-theme-mode="system"
       className={`${geistSans.variable} ${geistMono.variable}`}
       suppressHydrationWarning
     >
