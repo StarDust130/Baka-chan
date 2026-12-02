@@ -21,6 +21,8 @@ from baka_chan.agents.schemas import (
     Name,
     VersionRead,
 )
+from baka_chan.knowledge.context import ConversationContext
+from baka_chan.knowledge.library import Index, Passage, Search
 
 type Value = str | bool | int | float
 type Outcome = Literal[
@@ -83,6 +85,8 @@ class State:
     stage: str = "start"
     outcome: Outcome | None = None
     facts: Mapping[str, Fact] = field(default_factory=lambda: MappingProxyType({}))
+    knowledge_status: Literal["unsearched", "found", "not_found"] = "unsearched"
+    sources: tuple[Passage, ...] = ()
     callback_time: str | None = None
 
 
@@ -185,6 +189,8 @@ class Session:
         permissions: frozenset[str],
         policies: Mapping[str, Callable[[AgentDefinition], Policy]],
         *,
+        knowledge: Index | None = None,
+        retrieve: Callable[[Index, str], Awaitable[tuple[Passage, ...]]] | None = None,
         clock: Callable[[], float] = monotonic,
     ):
         definition = version.definition.model_copy(deep=True)
@@ -192,7 +198,19 @@ class Session:
         if factory is None:
             raise Rejected("Unknown policy")
         self._policy = factory(definition)
-        if not set(definition.allowed_tools) <= self._policy.tools.keys():
+        if knowledge is not None and (
+            knowledge.organization,
+            knowledge.agent_id,
+            knowledge.revision,
+        ) != (organization, version.agent_id, definition.knowledge_revision):
+            raise Rejected("Knowledge scope mismatch")
+        if definition.knowledge_revision is not None and knowledge is None:
+            raise Rejected("Pinned knowledge unavailable")
+        self.context = ConversationContext(definition)
+        self._retrieve = retrieve
+        self._knowledge = knowledge
+        self._tools = {**self._policy.tools, "search_knowledge": Search}
+        if not set(definition.allowed_tools) <= self._tools.keys():
             raise Rejected("Unknown tool for policy")
         self._allowed = permissions.intersection(definition.allowed_tools)
         self.organization = organization
@@ -232,10 +250,33 @@ class Session:
             )
 
     def apply(self, event: Event) -> State:
+        return self._apply(event, None)
+
+    async def apply_async(self, event: Event) -> State:
+        # The reducer checks revision and deadline again after I/O.
+        if (
+            self._retrieve is not None
+            and self._knowledge is not None
+            and event.tool == "search_knowledge"
+            and event.tool in self._allowed
+            and event.call_id not in self._results
+            and self.state.revision == event.revision
+            and not self.end_reason
+            and len(self._results) < 256
+        ):
+            query = Search.model_validate(event.arguments).query
+            sources = await self._retrieve(self._knowledge, query)
+            permitted = {p for p, _ in self._knowledge.chunks}
+            if len(sources) > 3 or any(p not in permitted for p in sources):
+                raise Rejected("Invalid retrieval result for pinned knowledge")
+            return self._apply(event, sources)
+        return self.apply(event)
+
+    def _apply(self, event: Event, retrieved: tuple[Passage, ...] | None) -> State:
         current = self.state
         if event.tool not in self._allowed:
             raise Rejected("Tool permission denied")
-        args = self._policy.tools[event.tool].model_validate(event.arguments)
+        args = self._tools[event.tool].model_validate(event.arguments)
         payload = [
             event.revision,
             event.evidence_id,
@@ -253,9 +294,24 @@ class Session:
         if len(self._results) >= 256:
             self.close("limit")
             raise Rejected("Event limit reached")
-        updated = self._policy.apply(
-            current, event.tool, args, event.evidence_id or event.call_id
-        )
+        if isinstance(args, Search):
+            sources = (
+                retrieved
+                if retrieved is not None
+                else (self._knowledge.search(args.query) if self._knowledge else ())
+            )
+            updated = replace(
+                current,
+                sources=sources,
+                knowledge_status="found" if sources else "not_found",
+            )
+        else:
+            updated = self._policy.apply(
+                replace(current, sources=(), knowledge_status="unsearched"),
+                event.tool,
+                args,
+                event.evidence_id or event.call_id,
+            )
         self._state = replace(
             updated,
             revision=current.revision + 1,
@@ -281,7 +337,7 @@ class Session:
                         self.close("disconnect")
                         break
                     try:
-                        result = self.apply(event)
+                        result = await self.apply_async(event)
                     except (ValidationError, Rejected):
                         await respond(InvalidProposal(self.state.revision))
                     else:
