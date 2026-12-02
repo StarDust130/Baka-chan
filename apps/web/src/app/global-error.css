@@ -1,0 +1,102 @@
+.global-error-page {
+  --global-error-bg: var(--bg, #171717);
+  --global-error-fg: var(--fg, #f5f2e9);
+  --global-error-muted: var(--text-secondary, #b8b5ab);
+  --global-error-accent: var(--vermilion, #ed432b);
+  display: grid;
+  min-height: 100svh;
+  place-items: center;
+  margin: 0;
+  padding: 24px;
+  background: var(--global-error-bg);
+  color: var(--global-error-fg);
+  font-family: Arial, sans-serif;
+}
+
+.global-error-page__content {
+  width: min(100%, 440px);
+  text-align: center;
+}
+
+.global-error-page__robot {
+  width: 84px;
+  height: 84px;
+  margin: 0 auto 28px;
+  color: var(--global-error-accent);
+  animation: global-error-bob 2.4s ease-in-out infinite;
+}
+
+.global-error-page__eyebrow {
+  color: var(--global-error-accent);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.global-error-page h1 {
+  margin: 12px 0;
+  font-size: clamp(1.8rem, 6vw, 2.5rem);
+  letter-spacing: -0.05em;
+}
+
+.global-error-page p {
+  color: var(--global-error-muted);
+  line-height: 1.6;
+}
+
+.global-error-page button {
+  min-height: 42px;
+  margin-top: 24px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--global-error-accent);
+  color: #171717;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.global-error-page button:focus-visible {
+  outline: 2px solid var(--global-error-fg);
+  outline-offset: 3px;
+}
+
+.global-error-page a {
+  display: block;
+  width: fit-content;
+  margin: 14px auto 0;
+  color: var(--global-error-muted);
+  font-size: 0.875rem;
+  text-underline-offset: 3px;
+}
+
+.global-error-page a:hover {
+  color: var(--global-error-fg);
+}
+
+@media (prefers-color-scheme: light) {
+  .global-error-page {
+    --global-error-bg: var(--paper, #f5f2e9);
+    --global-error-fg: var(--ink, #171717);
+    --global-error-muted: color-mix(in oklab, var(--ink, #171717) 66%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .global-error-page__robot {
+    animation: none;
+  }
+}
+
+@keyframes global-error-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(-5px);
+  }
+}
