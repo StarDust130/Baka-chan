@@ -7,11 +7,11 @@ from pathlib import Path
 
 from baka_chan.knowledge.library import Document, Library
 
-MAX_BYTES = 2 * 1024 * 1024
+MAX_FILE_BYTES = 2 * 1024 * 1024
 
 
 async def extract(name: str, raw: bytes) -> Library:
-    if not raw or len(raw) > MAX_BYTES:
+    if not raw or len(raw) > MAX_FILE_BYTES:
         raise ValueError("Empty or oversized upload")
     ext = Path(name).suffix.lower()
     if ext == ".pdf":
