@@ -15,6 +15,7 @@ from baka_chan.api.errors import handle_failures, http_error, validation_error
 from baka_chan.api.routes import agents, health
 from baka_chan.core.config import Settings
 from baka_chan.core.logging import make_logger
+from baka_chan.knowledge.files import MAX_FILE_BYTES
 from baka_chan.knowledge.retrieval import Embeddings
 from baka_chan.middleware.request_context import RequestContextMiddleware
 from baka_chan.persistence.database import make_engine
@@ -23,6 +24,8 @@ from baka_chan.persistence.database import make_engine
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings if settings is not None else Settings()
     logger = make_logger(settings)
+
+    embeddings = Embeddings(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -35,6 +38,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             else None
         )
         try:
+            try:
+                async with asyncio.timeout(15):
+                    await embeddings.initialize()
+            except Exception as exc:
+                # Keep agent administration available when the optional model is missing.
+                logger.error("embeddings.startup_failed", error_type=type(exc).__name__)
             logger.info(
                 "application.started",
                 component="lifespan",
@@ -51,9 +60,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         description="Manage agent drafts and publish read-only configuration snapshots.",
         version=version("baka-chan-api"),
         lifespan=lifespan,
+        max_body_size=MAX_FILE_BYTES,
     )
     app.state.file_parsers = asyncio.Semaphore(2)
-    app.state.embeddings = Embeddings(settings)
+    app.state.embeddings = embeddings
     app.state.settings = settings
     app.state.logger = logger
     app.state.clerk_options = (
