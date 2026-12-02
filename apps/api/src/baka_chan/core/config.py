@@ -61,6 +61,7 @@ class Settings(DatabaseSettings):
         max_length=148,
     )
     embedding_model_path: str | None = None
+    embedding_cache_dir: str | None = None
     embedding_min_similarity: float = Field(default=0.45, ge=0.0, le=1.0)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     clerk_secret_key: SecretStr | None = None
