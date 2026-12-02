@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowDown, ArrowUpRight } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { HeroScene } from "./hero-scene";
 
 export function Hero() {
@@ -29,9 +29,9 @@ export function Hero() {
               Start building
               <ArrowUpRight aria-hidden="true" />
             </Link>
-            <Link className="btn btn--ghost" href="/demo/aangan">
+            <Link className="btn btn--ghost" href="/demo/loan-agent">
               Try live demo
-              <ArrowDown aria-hidden="true" />
+              <ArrowUpRight aria-hidden="true" />
             </Link>
           </div>
         </div>
