@@ -11,6 +11,7 @@ import {
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { ArrowUpRight } from "lucide-react";
 import {
   type AriaAttributes,
   type ComponentType,
@@ -49,6 +50,8 @@ type NavigationItem = {
   href: string;
   icon: NavigationIcon;
   comingSoon?: boolean;
+  external?: boolean;
+  tooltip?: string;
 };
 
 type NavigationGroup = {
@@ -72,7 +75,13 @@ const navigationGroups: NavigationGroup[] = [
     label: "Workspace",
     items: [
       { label: "Home", href: "/dashboard", icon: Home03 },
-      { label: "Live demo", href: "/dashboard/demo", icon: AudioLines },
+      {
+        label: "Live demo",
+        href: "/demo/loan-agent",
+        icon: AudioLines,
+        external: true,
+        tooltip: "Open the public Aangan Loan Assistant demo in a new tab",
+      },
     ],
   },
   {
@@ -189,13 +198,19 @@ function NavigationLink({
     <AnimateIcon animateOnHover animateOnTap asChild>
       <Link
         href={item.href}
+        target={item.external ? "_blank" : undefined}
+        rel={item.external ? "noopener noreferrer" : undefined}
         className={`dashboard-navigation__link${isActive ? " is-active" : ""}`}
         aria-label={
-          item.comingSoon
-            ? `${item.label}, coming soon`
-            : collapsed
-              ? item.label
-              : undefined
+          item.external
+            ? collapsed
+              ? item.tooltip
+              : `${item.label}, opens in a new tab`
+            : item.comingSoon
+              ? `${item.label}, coming soon`
+              : collapsed
+                ? item.label
+                : undefined
         }
         aria-current={isActive ? "page" : undefined}
         onPointerEnter={(event) => {
@@ -228,6 +243,13 @@ function NavigationLink({
           <span className="dashboard-navigation__soon" aria-hidden="true">
             Soon
           </span>
+        )}
+        {item.external && (
+          <ArrowUpRight
+            className="dashboard-navigation__external"
+            aria-hidden="true"
+            size={13}
+          />
         )}
       </Link>
     </AnimateIcon>
@@ -552,7 +574,9 @@ function Sidebar({
     if (!collapsed || isMobile) return;
     const bounds = target.getBoundingClientRect();
     setTooltip({
-      label: item.comingSoon ? `${item.label} - Coming soon` : item.label,
+      label: item.comingSoon
+        ? `${item.label} - Coming soon`
+        : (item.tooltip ?? item.label),
       top: bounds.top + bounds.height / 2,
       left: bounds.right + 8,
     });
