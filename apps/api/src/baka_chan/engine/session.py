@@ -163,13 +163,13 @@ class CollectionPolicy:
                 self.validate(key, answer.value)
                 prior = facts.get(key)
                 confirmed = answer.confirmed
-                if (
-                    prior
-                    and prior.confirmed
-                    and prior.value != answer.value
-                    and not answer.correction
-                ):
-                    confirmed = False
+                if prior and not answer.correction:
+                    if prior.value == answer.value:
+                        confirmed = prior.confirmed or (
+                            confirmed and prior.evidence != evidence
+                        )
+                    elif prior.confirmed or prior.evidence == evidence:
+                        confirmed = False
                 facts[key] = Fact(answer.value, confirmed, evidence, state.revision + 1)
             return replace(
                 state, facts=MappingProxyType(facts), stage=self.next_stage(facts)
@@ -177,6 +177,19 @@ class CollectionPolicy:
         if tool == "handoff" and state.stage == "ready":
             return replace(state, outcome="completed")
         raise Rejected("Action unavailable at this stage")
+
+
+def resolve_policy(
+    definition: AgentDefinition,
+    policies: Mapping[str, Callable[[AgentDefinition], Policy]],
+) -> Policy:
+    factory = policies.get(definition.policy_key or "collection")
+    if factory is None:
+        raise Rejected("Unknown policy")
+    policy = factory(definition)
+    if not set(definition.allowed_tools) <= policy.tools.keys() | {"search_knowledge"}:
+        raise Rejected("Unknown tool for policy")
+    return policy
 
 
 class Session:
@@ -194,10 +207,7 @@ class Session:
         clock: Callable[[], float] = monotonic,
     ):
         definition = version.definition.model_copy(deep=True)
-        factory = policies.get(definition.policy_key or "collection")
-        if factory is None:
-            raise Rejected("Unknown policy")
-        self._policy = factory(definition)
+        self._policy = resolve_policy(definition, policies)
         if knowledge is not None and (
             knowledge.organization,
             knowledge.agent_id,
@@ -210,8 +220,7 @@ class Session:
         self._retrieve = retrieve
         self._knowledge = knowledge
         self._tools = {**self._policy.tools, "search_knowledge": Search}
-        if not set(definition.allowed_tools) <= self._tools.keys():
-            raise Rejected("Unknown tool for policy")
+        self._async_lock = asyncio.Lock()
         self._allowed = permissions.intersection(definition.allowed_tools)
         self.organization = organization
         self.agent_id = version.agent_id
@@ -253,6 +262,17 @@ class Session:
         return self._apply(event, None)
 
     async def apply_async(self, event: Event) -> State:
+        deadline = asyncio.timeout(max(0, self._deadline - self._clock()))
+        try:
+            async with deadline, self._async_lock:
+                return await self._apply_async(event)
+        except TimeoutError:
+            if not deadline.expired():
+                raise
+            self.close("timeout")
+            raise Rejected("Session timed out") from None
+
+    async def _apply_async(self, event: Event) -> State:
         # The reducer checks revision and deadline again after I/O.
         if (
             self._retrieve is not None
