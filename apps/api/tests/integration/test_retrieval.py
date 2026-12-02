@@ -1,0 +1,160 @@
+"""Small labeled end-to-end benchmark with a real multilingual encoder."""
+
+import pytest
+
+from baka_chan.knowledge.files import extract
+
+CASES = [
+    ("What paperwork should I bring?", "Checklist"),
+    ("कौन से कागजात लाने होंगे?", "Checklist"),
+    ("When can I speak to customer support?", "Hours"),
+    ("सहायता केंद्र कब खुलता है?", "Hours"),
+    ("What is the weather forecast?", None),
+    ("How much does customer service cost?", None),
+    ("क्रिकेट मैच किसने जीता?", None),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.postgres
+async def test_bilingual_retrieval(client):
+    headers = {"Authorization": "Bearer alice"}
+    definition = {"name": "Reference", "instructions": "Answer from the documents."}
+
+    async def create():
+        return (
+            "/api/v1/agents/"
+            + (
+                await client.post("/api/v1/agents", headers=headers, json=definition)
+            ).json()["id"]
+        )
+
+    async def publish(url, docs):
+        r = await client.post(
+            url + "/knowledge", headers=headers, json={"documents": docs}
+        )
+        assert r.status_code == 201, r.text
+        pin = r.json()["revision"]
+        r = await client.put(
+            url,
+            headers=headers,
+            json={
+                "expected_revision": 1,
+                "definition": {**definition, "knowledge_revision": pin},
+            },
+        )
+        assert r.status_code == 200
+        assert (
+            await client.post(
+                url + "/publish", headers=headers, json={"expected_revision": 2}
+            )
+        ).status_code == 200
+
+    url = await create()
+    await publish(
+        url,
+        [
+            {
+                "source": "Checklist",
+                "text": "Required documents: bring your original property papers and proof of identity.",
+            },
+            {
+                "source": "Hours",
+                "text": "Customer service opening hours are Monday through Friday from 9 am to 5 pm.",
+            },
+        ],
+    )
+    other = await create()
+    await publish(
+        other, [{"source": "Private sports", "text": "क्रिकेट मैच भारत ने जीता।"}]
+    )
+    for query, expected in CASES:
+        r = await client.post(
+            url + "/versions/2/knowledge/search", headers=headers, json={"query": query}
+        )
+        assert r.status_code == 200, r.text
+        sources = r.json()["sources"]
+        assert (sources[0]["source"] if sources else None) == expected, (query, sources)
+        assert all(s["source"] != "Private sports" for s in sources)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["facts.md", "facts.txt"])
+async def test_text_files(name):
+    assert (await extract(name, "मूल कागजात".encode())).documents[0].text == "मूल कागजात"
+
+
+@pytest.mark.asyncio
+async def test_pdf_extraction():
+    # One-page PDF with a real text drawing operation and cross-reference table.
+    stream = b"BT /F1 12 Tf 10 10 Td (Original documents) Tj ET"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+    ]
+    data = b"%PDF-1.4\n"
+    offsets = []
+    for i, obj in enumerate(objects, 1):
+        offsets.append(len(data))
+        data += b"%d 0 obj\n" % i + obj + b"\nendobj\n"
+    start = len(data)
+    data += b"xref\n0 6\n0000000000 65535 f \n" + b"".join(
+        b"%010d 00000 n \n" % n for n in offsets
+    )
+    data += b"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % start
+    assert (await extract("facts.pdf", data)).documents[0].text == "Original documents"
+    with pytest.raises(ValueError):
+        await extract("bad.pdf", b"broken")
+
+
+@pytest.mark.asyncio
+@pytest.mark.postgres
+async def test_file_upload_and_database_full_text(client, app):
+    from baka_chan.core.config import Settings
+    from baka_chan.knowledge.retrieval import Embeddings
+
+    app.state.embeddings = Embeddings(Settings(embedding_provider="lexical"))
+    headers = {"Authorization": "Bearer alice"}
+    definition = {"name": "Files", "instructions": "Use the sources."}
+    created = await client.post("/api/v1/agents", headers=headers, json=definition)
+    assert created.status_code == 201
+    url = "/api/v1/agents/" + created.json()["id"]
+    uploaded = await client.post(
+        url + "/knowledge/files?filename=checklist.md",
+        headers=headers,
+        content=b"Bring the original property papers.",
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    bad = await client.post(
+        url + "/knowledge/files?filename=bad.pdf", headers=headers, content=b"broken"
+    )
+    assert bad.status_code == 422
+    assert (await client.get(url + "/knowledge", headers=headers)).json() == [
+        uploaded.json()["revision"]
+    ]
+    changed = await client.put(
+        url,
+        headers=headers,
+        json={
+            "expected_revision": 1,
+            "definition": {
+                **definition,
+                "knowledge_revision": uploaded.json()["revision"],
+            },
+        },
+    )
+    assert changed.status_code == 200
+    assert (
+        await client.post(
+            url + "/publish", headers=headers, json={"expected_revision": 2}
+        )
+    ).status_code == 200
+    found = await client.post(
+        url + "/versions/2/knowledge/search",
+        headers=headers,
+        json={"query": "original property papers"},
+    )
+    assert found.json()["sources"][0]["source"] == "checklist.md"
