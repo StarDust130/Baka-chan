@@ -59,3 +59,8 @@ capabilities. Do not add fake statistics or nonfunctional controls. Mark these
 routes with a small `Soon` navigation badge; collapsed-rail tooltips and
 accessible names should retain the status. Keep GIFs behind a
 `prefers-reduced-motion` static image source and disable decorative CSS motion.
+
+Settings should pair real Clerk account/workspace details with working
+appearance controls. Future voice, channel or notification preferences may be
+previewed with clear `Soon` status, but must not imply that unavailable values
+can be changed or saved.
