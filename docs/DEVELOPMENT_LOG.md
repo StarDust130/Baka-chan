@@ -76,3 +76,16 @@ Added bounded TXT, Markdown and text PDF uploads, local embeddings, and migratio
 The first evaluation missed both ways of asking about customer-service hours at the initial 0.52 cosine cutoff. The revised 0.45 cutoff returned the expected first source for all four answerable English/Hindi queries and no sources for all three unknown queries, including an unrelated question, a close topical distractor and a question covered by another agent's document. This is a small synthetic regression set with pinned multilingual MiniLM weights. Ollama request and error handling were tested with a mocked local endpoint.
 
 Against disposable PostgreSQL 16 with pgvector, `uv sync --locked`, Ruff lint and format, Pyright, Alembic upgrade and schema checks, and all pre-commit hooks passed. Pytest passed all 45 tests with 85% statement coverage. Alembic emitted the existing constraint reflection warning. Hosted CI and the development Supabase migration were not run.
+
+## Local frontend playground for Phases 1–3
+
+Added a Next.js page that uses Clerk sign-in and organization switching. It requests a fresh organization session token for each protected FastAPI call and clears the working view on organization changes. The page exposes agent drafts, publishing, revision uploads and retrieval, with response bodies, status, request IDs and browser timing. Phase 2 conversation testing uses the existing offline harness.
+
+The production build served the playground loading shell. Local API checks confirmed an allowed CORS preflight from localhost:3000 and a 401 response to anonymous agent access. Live Clerk sign-in and authenticated writes require an interactive development account.
+
+
+## 2026-12-02 — Phases 1–3 engineering audit
+
+Restored readiness validation for missing tables and columns. Moved FastEmbed loading into process startup with explicit weight provisioning. Added publish-time policy validation, tightened evidence and replay rules, bounded uploads, and reduced database statement round trips. The playground now distinguishes transport and session errors and requires saving editor changes before publishing.
+
+On disposable PostgreSQL, all 55 tests passed with 86% statement coverage. Local HTTP passed a 16-request signed fixture workflow. The first upload fell from 1,057.2 ms to 32.7 ms with weights on disk. See the [audit report](AUDIT_PHASES_1_3.md) for before and after measurements, tested failure paths and manual checks before Phase 4.
