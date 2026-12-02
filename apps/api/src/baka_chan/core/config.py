@@ -53,6 +53,14 @@ class DatabaseSettings(BaseSettings):
 
 
 class Settings(DatabaseSettings):
+    embedding_provider: Literal["fastembed", "ollama", "lexical"] = "fastembed"
+    embedding_model: str = Field(
+        default="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+        min_length=1,
+        max_length=148,
+    )
+    embedding_model_path: str | None = None
+    embedding_min_similarity: float = Field(default=0.45, ge=0.0, le=1.0)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     clerk_secret_key: SecretStr | None = None
     clerk_issuer: AnyHttpUrl | None = None
