@@ -1,16 +1,15 @@
 """Local embedding generation and exact, revision-scoped hybrid retrieval."""
 
 import asyncio
-from functools import cached_property
 from math import isfinite
 
 import httpx
 from fastembed import TextEmbedding
-from sqlalchemy import func, select
+from sqlalchemy import case, func, literal, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from baka_chan.core.config import Settings
-from baka_chan.core.exceptions import DependencyUnavailable
+from baka_chan.core.exceptions import EmbeddingUnavailable
 from baka_chan.knowledge.library import Index, Passage, terms
 from baka_chan.persistence.models import KnowledgeChunk
 
@@ -26,13 +25,22 @@ class Embeddings:
         self._slot = asyncio.Lock()
         self._local_job: asyncio.Task | None = None
 
-    @cached_property
-    def model(self):
-        return TextEmbedding(
-            model_name=self.settings.embedding_model,
-            threads=2,
-            specific_model_path=self.settings.embedding_model_path,
-        )
+        self.model: TextEmbedding | None = None
+
+    async def initialize(self) -> None:
+        """Load provisioned weights once, before accepting requests."""
+        if self.settings.embedding_provider != "fastembed":
+            return
+        async with self._slot:
+            if self.model is None:
+                self.model = await asyncio.to_thread(
+                    TextEmbedding,
+                    model_name=self.settings.embedding_model,
+                    threads=2,
+                    cache_dir=self.settings.embedding_cache_dir,
+                    specific_model_path=self.settings.embedding_model_path,
+                    local_files_only=True,
+                )
 
     async def encode(
         self, texts: list[str], *, query: bool = False
@@ -40,11 +48,16 @@ class Embeddings:
         if self.key == "lexical":
             return [None] * len(texts)
 
+        model = self.model
+        if self.settings.embedding_provider == "fastembed" and model is None:
+            raise EmbeddingUnavailable()
+
         def local_batch():
+            assert model is not None
             vectors = (
-                self.model.query_embed(texts)
+                model.query_embed(texts)
                 if query
-                else self.model.passage_embed(texts, batch_size=16)
+                else model.passage_embed(texts, batch_size=16)
             )
             return [v.tolist() for v in vectors]
 
@@ -70,7 +83,7 @@ class Embeddings:
                             vectors.extend(values)
                 else:
                     if self._local_job is not None and not self._local_job.done():
-                        raise DependencyUnavailable()
+                        raise EmbeddingUnavailable()
                     self._local_job = asyncio.create_task(
                         asyncio.to_thread(local_batch)
                     )
@@ -89,6 +102,7 @@ class Embeddings:
                     raise ValueError("Invalid embedding result")
                 return vectors
         except (
+            TimeoutError,
             ValueError,
             TypeError,
             KeyError,
@@ -96,7 +110,7 @@ class Embeddings:
             RuntimeError,
             httpx.HTTPError,
         ) as exc:
-            raise DependencyUnavailable() from exc
+            raise EmbeddingUnavailable() from exc
 
 
 def scope(index: Index, key: str):
@@ -125,29 +139,54 @@ async def hybrid(
     # On tiny, already scoped snapshots an exact scan avoids ANN filtering losses.
     document = func.to_tsvector("simple", KnowledgeChunk.body)
     tsquery = func.plainto_tsquery("simple", " ".join(sorted(words)))
-    lexical = list(
-        await session.scalars(
-            select(KnowledgeChunk.position)
-            .where(*scoped, document.op("@@")(tsquery))
-            .order_by(
-                func.ts_rank_cd(document, tsquery).desc(), KnowledgeChunk.position
+    rank = func.ts_rank_cd(document, tsquery)
+    lexical_query = (
+        select(
+            KnowledgeChunk.position,
+            literal("lexical").label("kind"),
+            rank.label("score"),
+        )
+        .where(*scoped, document.op("@@")(tsquery))
+        .order_by(rank.desc(), KnowledgeChunk.position)
+        .limit(8)
+    )
+    candidates = lexical_query
+    if vector is not None:
+        # Existing vectors can have different lengths after a provider model change.
+        distance = case(
+            (
+                func.vector_dims(KnowledgeChunk.embedding) == len(vector),
+                KnowledgeChunk.embedding.cosine_distance(vector),
+            ),
+            else_=None,
+        )
+        semantic_query = (
+            select(
+                KnowledgeChunk.position,
+                literal("semantic").label("kind"),
+                (-distance).label("score"),
             )
+            .where(*scoped, distance <= 1 - provider.settings.embedding_min_similarity)
+            .order_by(distance, KnowledgeChunk.position)
             .limit(8)
         )
-    )
-    semantic = []
-    if vector is not None:
-        distance = KnowledgeChunk.embedding.cosine_distance(vector)
-        semantic = list(
-            await session.scalars(
-                select(KnowledgeChunk.position)
-                .where(
-                    *scoped, distance <= 1 - provider.settings.embedding_min_similarity
-                )
-                .order_by(distance, KnowledgeChunk.position)
-                .limit(8)
-            )
+        combined = union_all(lexical_query, semantic_query).subquery()
+        candidates = select(combined.c.position, combined.c.kind, combined.c.score)
+    rows = (await session.execute(candidates)).all()
+    lexical = [
+        r.position
+        for r in sorted(
+            (r for r in rows if r.kind == "lexical"),
+            key=lambda r: (-r.score, r.position),
         )
+    ]
+    semantic = [
+        r.position
+        for r in sorted(
+            (r for r in rows if r.kind == "semantic"),
+            key=lambda r: (-r.score, r.position),
+        )
+    ]
     # Retain Unicode word matches when the PostgreSQL locale tokenizes differently.
     lexical_seen = set(lexical)
     lexical.extend(
