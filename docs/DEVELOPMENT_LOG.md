@@ -62,3 +62,17 @@ Next gate:
 Implemented session ownership, pinned definitions, a typed tool registry, permission and revision checks, replay protection, deadlines and cancellation in the engine package. Added the LAP policy, version 1 prompt, bilingual controlled turns, a support example and a synthetic cap-remediation scenario.
 
 The full backend suite passed 36 tests against disposable PostgreSQL 16. Alembic found no schema changes and emitted the existing reflection warning. The Hindi scenario reached qualified at revision 5 after explicit cap acceptance. Tests exercise all eight missing-field handoff gates, disqualification boundaries, ambiguous answers, conflicting replay, rollback of invalid batches, permission denial and interrupted sessions. The offline checks validate proposed facts and outcomes. Live extraction, audio quality, restart recovery and external action delivery remain unverified.
+
+## 2026-12-02 — Phase 03 curated knowledge and context
+
+Migration 0003 adds immutable organization- and agent-scoped knowledge snapshots. Managers ingest named sources and pin a revision in the draft. Published versions support member search previews. Runtime searches use bounded text passages, strict word matching and explicit unknown results. Per-session context separates instructions from customer text, history, facts and source passages.
+
+Verified migration and schema consistency against disposable PostgreSQL 16. Tests cover scoped publication and retrieval, version stability, Hindi word matching, missing answers, replay, history eviction and separation of document instructions. Embeddings, file parsing, semantic search and live model behavior remain outside the verified baseline.
+
+## 2026-12-02 — Phase 03 hybrid retrieval extension
+
+Added bounded TXT, Markdown and text PDF uploads, local embeddings, and migration 0004 for pgvector search material. PostgreSQL full-text rank and exact cosine rank are combined within the pinned organization, agent and knowledge revision. Existing revisions can be indexed by resubmitting identical content. The engine can use hybrid search through its async tool callback.
+
+The first evaluation missed both ways of asking about customer-service hours at the initial 0.52 cosine cutoff. The revised 0.45 cutoff returned the expected first source for all four answerable English/Hindi queries and no sources for all three unknown queries, including an unrelated question, a close topical distractor and a question covered by another agent's document. This is a small synthetic regression set with pinned multilingual MiniLM weights. Ollama request and error handling were tested with a mocked local endpoint.
+
+Against disposable PostgreSQL 16 with pgvector, `uv sync --locked`, Ruff lint and format, Pyright, Alembic upgrade and schema checks, and all pre-commit hooks passed. Pytest passed all 45 tests with 85% statement coverage. Alembic emitted the existing constraint reflection warning. Hosted CI and the development Supabase migration were not run.
