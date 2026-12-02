@@ -24,7 +24,7 @@ Baka-chan is being built incrementally, starting with a reliable, extensible con
 | 07 | 🛡️ Reliability & Deployment | ⏳ Upcoming |
 | — | 🎨 Baka-chan Studio | 🔜 Coming Soon |
 
-**Current focus:** Phase 01 review
+**Current focus:** Phases 1–3 engineering audit and review
 
 ---
 
