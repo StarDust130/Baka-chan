@@ -72,3 +72,8 @@ Use the shared `ComingSoon` component for planned dashboard features. State
 platform limitations clearly, list only planned capabilities, and avoid fake
 metrics or action controls. Provide static artwork for animated images when
 reduced motion is requested.
+
+Settings must read profile and active-organization details from Clerk, use
+Clerk's supported management surfaces for account actions, and reuse the shared
+theme controls. Mark unimplemented preferences as soon without presenting them
+as editable or saved settings.
