@@ -81,3 +81,18 @@ async def test_empty_dotenv_placeholders_are_optional(
     settings = Settings()
     assert settings.clerk_issuer is None
     assert settings.postgres_url() is None
+
+
+@pytest.mark.asyncio
+async def test_oversized_json_fails_before_parsing(client: httpx.AsyncClient) -> None:
+    async def chunks():
+        for _ in range(3):
+            yield b" " * (1024 * 1024)
+
+    result = await client.post(
+        "/api/v1/agents",
+        headers={"Content-Type": "application/json"},
+        content=chunks(),
+    )
+    assert result.status_code == 413, result.text
+    assert result.json()["error"]["request_id"] == result.headers["X-Request-ID"]
