@@ -1,87 +1,94 @@
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
+@layer theme, base, components, utilities;
 
-html {
-  scroll-behavior: smooth;
-  scroll-padding-top: calc(var(--header-height) + 24px);
-  -webkit-text-size-adjust: 100%;
-}
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
 
-body {
-  margin: 0;
-  overflow-x: clip;
-  background: var(--bg);
-  color: var(--fg);
-  font-family: var(--font-sans);
-  font-size: 16px;
-  line-height: 1.5;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-  transition:
-    background-color 0.4s ease,
-    color 0.4s ease;
-}
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
 
-body,
-button,
-input,
-textarea,
-select {
-  font-family: var(--font-sans);
-}
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: calc(var(--header-height) + 24px);
+    -webkit-text-size-adjust: 100%;
+  }
 
-h1,
-h2,
-h3,
-h4,
-p,
-figure,
-dl,
-dd,
-blockquote {
-  margin: 0;
-}
+  body {
+    margin: 0;
+    overflow-x: clip;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    transition:
+      background-color 0.4s ease,
+      color 0.4s ease;
+  }
 
-ul,
-ol {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
+  body,
+  button,
+  input,
+  textarea,
+  select {
+    font-family: var(--font-sans);
+  }
 
-a {
-  color: inherit;
-  text-decoration: none;
-}
+  h1,
+  h2,
+  h3,
+  h4,
+  p,
+  figure,
+  dl,
+  dd,
+  blockquote {
+    margin: 0;
+  }
 
-button {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
+  ul,
+  ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
 
-button:disabled {
-  cursor: not-allowed;
-}
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
 
-svg {
-  display: block;
-}
+  button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
 
-::selection {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
+  button:disabled {
+    cursor: not-allowed;
+  }
 
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
+  svg {
+    display: block;
+  }
+
+  ::selection {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+  }
 }
 
 .shell {
@@ -219,14 +226,358 @@ svg {
   transform: translate(2px, -2px);
 }
 
-/* disable image drag and select */
-
-img {
-  -webkit-user-drag: none;
-  -webkit-user-select: none;
-  user-select: none;
+@layer base {
+  img {
+    -webkit-user-drag: none;
+    -webkit-user-select: none;
+    user-select: none;
+    pointer-events: none;
+  }
 }
 
-img {
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@theme inline {
+  --color-canvas: var(--bg);
+  --color-ink: var(--fg);
+  --color-ink-muted: var(--text-tertiary);
+  --color-accent: var(--accent);
+  --color-accent-hover: color-mix(in oklab, var(--accent) 88%, white);
+  --color-call-ready: var(--call-ready);
+  --color-call-ready-hover: var(--call-ready-hover);
+
+  --animate-hint-fade: hint-fade 260ms ease-out;
+}
+
+:root {
+  --ld-sphere-size: 240px;
+}
+
+@media (max-width: 640px) {
+  :root {
+    --ld-sphere-size: 200px;
+  }
+}
+
+/* ---- Hint fade ---- */
+@keyframes hint-fade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ---- Status dot ---- */
+.status-dot {
+  background: var(--text-tertiary);
+  transition: background-color 260ms ease;
+}
+.status-dot[data-call-state="connecting"],
+.status-dot[data-call-state="interrupted"] {
+  background: #f59e0b;
+  animation: dot-pulse 1.3s ease-in-out infinite;
+}
+.status-dot[data-call-state="listening"] {
+  background: #22c55e;
+}
+.status-dot[data-call-state="speaking"] {
+  background: var(--accent);
+  animation: dot-pulse 1s ease-in-out infinite;
+}
+.status-dot[data-muted="true"] {
+  opacity: 0.55;
+  animation: none;
+}
+@keyframes dot-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+/* ---- Voice sphere ---- */
+.voice {
+  --level: 0;
+  --sphere-scale: 1;
+  --halo-scale: 0.9;
+  position: relative;
+  display: grid;
+  width: min(100%, calc(var(--ld-sphere-size) * 1.2));
+  aspect-ratio: 1;
+  place-items: center;
+  isolation: isolate;
+}
+
+.voice__halo,
+.voice__pulse {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+}
+
+.voice__halo {
+  background: radial-gradient(
+    circle at center,
+    rgba(237, 67, 43, 0.16) 0%,
+    rgba(237, 67, 43, 0.04) 40%,
+    transparent 68%
+  );
+  filter: blur(30px);
+  opacity: 0.68;
+  transform: scale(var(--halo-scale));
+  transition:
+    transform 120ms linear,
+    opacity 400ms ease;
   pointer-events: none;
+}
+
+.voice__pulse {
+  border: 1px solid rgba(237, 67, 43, 0.25);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.voice__sphere {
+  position: relative;
+  width: var(--ld-sphere-size);
+  height: var(--ld-sphere-size);
+  border-radius: 50%;
+  overflow: hidden;
+  isolation: isolate;
+  background: radial-gradient(
+    circle at 34% 28%,
+    #ff9368 0%,
+    #f2603d 32%,
+    var(--accent) 62%,
+    #8f2418 100%
+  );
+  box-shadow:
+    0 22px 60px -22px rgba(237, 67, 43, 0.55),
+    0 6px 20px -8px rgba(120, 20, 8, 0.35);
+  transform: scale(var(--sphere-scale));
+  transition:
+    transform 110ms linear,
+    filter 400ms ease,
+    opacity 400ms ease;
+  will-change: transform;
+}
+
+.voice__fluid {
+  position: absolute;
+  inset: -18%;
+  border-radius: 42% 58% 55% 45% / 55% 45% 60% 40%;
+  mix-blend-mode: screen;
+  filter: blur(16px);
+  opacity: 0.85;
+  will-change: transform, border-radius;
+}
+.voice__fluid--one {
+  background: radial-gradient(circle at 30% 26%, #ffbd82, transparent 60%);
+  opacity: 0.62;
+  animation: fluid-a 16s ease-in-out infinite;
+}
+.voice__fluid--two {
+  background: radial-gradient(circle at 70% 66%, #ff7f5c, transparent 64%);
+  opacity: 0.72;
+  animation: fluid-b 20s ease-in-out infinite reverse;
+}
+.voice__fluid--three {
+  background: radial-gradient(circle at 46% 82%, #ffb88c, transparent 64%);
+  opacity: 0.54;
+  animation: fluid-c 24s ease-in-out infinite;
+}
+.voice__fluid--shadow {
+  background: radial-gradient(circle at 72% 74%, #48130f, transparent 62%);
+  mix-blend-mode: multiply;
+  opacity: 0.4;
+  animation: fluid-b 28s ease-in-out infinite;
+}
+
+@keyframes fluid-a {
+  0%,
+  100% {
+    border-radius: 42% 58% 55% 45% / 55% 45% 60% 40%;
+    transform: rotate(0deg) scale(1);
+  }
+  33% {
+    border-radius: 58% 42% 40% 60% / 45% 55% 55% 45%;
+    transform: rotate(120deg) scale(1.06);
+  }
+  66% {
+    border-radius: 50% 50% 60% 40% / 60% 40% 50% 50%;
+    transform: rotate(240deg) scale(0.97);
+  }
+}
+@keyframes fluid-b {
+  0%,
+  100% {
+    border-radius: 55% 45% 40% 60% / 60% 40% 55% 45%;
+    transform: rotate(0deg) scale(1.02);
+  }
+  50% {
+    border-radius: 40% 60% 55% 45% / 45% 55% 40% 60%;
+    transform: rotate(180deg) scale(0.95);
+  }
+}
+@keyframes fluid-c {
+  0%,
+  100% {
+    border-radius: 50% 50% 45% 55% / 40% 60% 50% 50%;
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    border-radius: 60% 40% 55% 45% / 60% 40% 45% 55%;
+    transform: rotate(-160deg) scale(1.04);
+  }
+}
+
+.voice__shade {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 30% 22%,
+    transparent 24%,
+    rgba(0, 0, 0, 0.08) 46%,
+    rgba(0, 0, 0, 0.42) 100%
+  );
+  pointer-events: none;
+}
+
+.voice__grain {
+  position: absolute;
+  inset: 0;
+  opacity: 0.34;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.65 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
+  background-size: 180px 180px;
+  pointer-events: none;
+}
+
+.voice__dither {
+  position: absolute;
+  inset: 0;
+  opacity: 0.18;
+  mix-blend-mode: soft-light;
+  background-image: radial-gradient(
+    circle,
+    rgba(0, 0, 0, 0.55) 0.5px,
+    transparent 1px
+  );
+  background-size: 3px 3px;
+  pointer-events: none;
+}
+
+.voice__rim {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow:
+    inset 0 1px 3px rgba(255, 255, 255, 0.4),
+    inset 0 -3px 8px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+}
+
+/* ---- State modifiers ---- */
+.voice[data-state="idle"] .voice__sphere {
+  animation: sphere-idle 6s ease-in-out infinite;
+}
+.voice[data-state="connecting"] .voice__sphere {
+  animation: sphere-breathe 2s ease-in-out infinite;
+}
+.voice[data-state="connecting"] .voice__pulse {
+  animation: sphere-pulse 1.8s ease-out infinite;
+}
+.voice[data-state="listening"] .voice__sphere {
+  filter: saturate(1.05);
+}
+.voice[data-state="listening"] .voice__fluid {
+  animation-duration: 12s;
+}
+.voice[data-state="speaking"] .voice__sphere {
+  filter: saturate(1.2) brightness(1.04);
+}
+.voice[data-state="speaking"] .voice__fluid {
+  animation-duration: 6s;
+}
+.voice[data-state="interrupted"] .voice__sphere {
+  filter: saturate(0.85) brightness(0.98);
+  opacity: 0.9;
+}
+.voice[data-state="interrupted"] .voice__fluid {
+  animation-duration: 18s;
+}
+.voice[data-state="ended"] .voice__sphere,
+.voice[data-state="disconnected"] .voice__sphere,
+.voice[data-state="idle"] .voice__sphere {
+  filter: saturate(0.88);
+  opacity: 0.92;
+}
+.voice[data-state="ended"] .voice__fluid,
+.voice[data-state="disconnected"] .voice__fluid {
+  animation-duration: 24s;
+}
+.voice[data-muted="true"] .voice__sphere {
+  filter: saturate(0.68) brightness(0.96);
+  opacity: 0.82;
+}
+.voice[data-muted="true"] .voice__fluid {
+  animation-duration: 28s;
+  opacity: 0.5;
+}
+.voice[data-state="ended"] .voice__halo,
+.voice[data-state="disconnected"] .voice__halo,
+.voice[data-state="idle"] .voice__halo {
+  opacity: 0.55;
+}
+
+@keyframes sphere-idle {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.018);
+  }
+}
+@keyframes sphere-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.04);
+  }
+}
+@keyframes sphere-pulse {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice__fluid,
+  .voice__pulse,
+  .voice__sphere,
+  .voice__halo,
+  .status-dot {
+    animation: none !important;
+  }
+  .voice__sphere,
+  .voice__halo {
+    transform: none !important;
+    transition: none !important;
+  }
 }
