@@ -218,3 +218,15 @@ svg {
 .text-link:hover svg {
   transform: translate(2px, -2px);
 }
+
+/* disable image drag and select */
+
+img {
+  -webkit-user-drag: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+img {
+  pointer-events: none;
+}
