@@ -13,7 +13,7 @@ jobs:
         working-directory: apps/api
     services:
       postgres:
-        image: postgres:16-alpine
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_PASSWORD: ci-only # pragma: allowlist secret
           POSTGRES_DB: baka_chan_test
@@ -37,6 +37,14 @@ jobs:
       - run: uv run --locked pyright
       - run: uv run --locked alembic upgrade head
       - run: uv run --locked alembic check
+      - name: Provision reproducible multilingual evaluation weights
+        run: |
+          mkdir -p "$RUNNER_TEMP/baka-embedding"
+          base=https://huggingface.co/Qdrant/paraphrase-multilingual-MiniLM-L12-v2-onnx-Q/resolve/faf4aa4225822f3bc6376869cb1164e8e3feedd0
+          for file in config.json model_optimized.onnx special_tokens_map.json tokenizer.json tokenizer_config.json; do
+            curl --fail --silent --show-error --location --retry 3 --max-time 300 "$base/$file" -o "$RUNNER_TEMP/baka-embedding/$file"
+          done
+          echo "EMBEDDING_MODEL_PATH=$RUNNER_TEMP/baka-embedding" >> "$GITHUB_ENV"
       - run: uv run --locked pytest --cov=baka_chan --cov-report=term-missing
         env:
           TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
