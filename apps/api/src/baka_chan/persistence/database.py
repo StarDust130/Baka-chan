@@ -1,4 +1,4 @@
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.engine import URL, Connection
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
@@ -18,11 +18,15 @@ def make_engine(url: URL, settings: DatabaseSettings) -> AsyncEngine:
 
     @event.listens_for(engine.sync_engine, "begin")
     def set_transaction_timeouts(connection: Connection) -> None:
-        connection.exec_driver_sql(
-            f"SET LOCAL statement_timeout = {settings.db_statement_timeout_ms}"
-        )
-        connection.exec_driver_sql(
-            f"SET LOCAL lock_timeout = {settings.db_lock_timeout_ms}"
+        connection.execute(
+            text(
+                "SELECT set_config('statement_timeout', :statement, true), "
+                "set_config('lock_timeout', :lock, true)"
+            ),
+            {
+                "statement": f"{settings.db_statement_timeout_ms}ms",
+                "lock": f"{settings.db_lock_timeout_ms}ms",
+            },
         )
 
     return engine
