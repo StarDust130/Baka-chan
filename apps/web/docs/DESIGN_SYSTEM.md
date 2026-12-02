@@ -77,3 +77,9 @@ Settings must read profile and active-organization details from Clerk, use
 Clerk's supported management surfaces for account actions, and reuse the shared
 theme controls. Mark unimplemented preferences as soon without presenting them
 as editable or saved settings.
+
+The public Aangan demo uses a textured voice sphere with shared brand/theme
+controls. Any UI-only control preview must stay explicitly disconnected and
+must not request microphone access or animate from fabricated audio. Call
+status, duration and audio-reactive artwork are driven by a real session. Only
+render a `tel:` action for a verified, configured public demo number.
