@@ -8,6 +8,18 @@ Read README.md, docs/PRD.md, docs/REQUIREMENTS.md, docs/ARCHITECTURE.md, docs/RO
 
 Work on one requested phase at a time. Explain the problem, proposed design, trade-offs and files to change before implementation. Pause at phase boundaries for human review. Keep changes small and understandable; do not introduce new frameworks or modify accepted requirements without documenting why. Do not delete existing work or push commits unless authorized. Do not claim tests ran or a human reviewed work unless they actually did.
 
+## Local resource constraints
+
+The development machine has only 8 GB RAM.
+
+- Avoid running multiple test processes concurrently.
+- Run targeted tests during development.
+- Run the full test suite after completing changes.
+- Avoid starting unnecessary background processes.
+- Stop temporary servers when finished.
+- Investigate excessive test memory consumption.
+- Never skip required tests simply to save memory.
+
 ## Architecture rules
 
 - Core engine is independent of FastAPI, provider wire protocols, transport details and LAP-specific business rules.
