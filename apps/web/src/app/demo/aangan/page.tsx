@@ -1,11 +1,5 @@
-import { PublicAgentPage } from "../../../features/demo/public-agent-page";
+import { redirect } from "next/navigation";
 
 export default function AanganDemoPage() {
-  return (
-    <PublicAgentPage
-      name="Aangan loan assistant"
-      description="A public preview of Aangan's loan conversation experience."
-      status="Voice demo coming soon"
-    />
-  );
+  redirect("/demo/loan-agent");
 }
