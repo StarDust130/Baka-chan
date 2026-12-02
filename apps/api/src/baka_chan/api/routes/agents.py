@@ -16,7 +16,8 @@ from baka_chan.agents.schemas import (
 )
 from baka_chan.api.dependencies import ManageAgents, Organization, Session
 from baka_chan.api.errors import ErrorResponse
-from baka_chan.knowledge.files import MAX_BYTES, extract
+from baka_chan.engine.session import Rejected, resolve_policy
+from baka_chan.knowledge.files import extract
 from baka_chan.knowledge.library import Index, Library, Search
 from baka_chan.knowledge.retrieval import hybrid, scope
 from baka_chan.persistence.models import (
@@ -25,6 +26,7 @@ from baka_chan.persistence.models import (
     KnowledgeChunk,
     KnowledgeRevision,
 )
+from baka_chan.policies.registry import POLICIES
 
 router = APIRouter(
     prefix="/agents",
@@ -138,9 +140,14 @@ async def publish(
     )
     if version is None:
         require_revision(agent, body.expected_revision)
-        pin = agent.draft.get("knowledge_revision")
+        definition = AgentDefinition.model_validate(agent.draft)
+        try:
+            resolve_policy(definition, POLICIES)
+        except Rejected as exc:
+            raise HTTPException(422, str(exc)) from exc
+        pin = definition.knowledge_revision
         if (
-            isinstance(pin, str)
+            pin is not None
             and await session.get(
                 KnowledgeRevision, (access.organization_id, agent.id, pin)
             )
@@ -188,9 +195,12 @@ async def read_version(
     access: Organization,
     session: Session,
 ) -> AgentVersion:
-    await get_agent(session, access.organization_id, agent_id)
     snapshot = await session.scalar(
-        select(AgentVersion).where(
+        select(AgentVersion)
+        .join(Agent, Agent.id == AgentVersion.agent_id)
+        .where(
+            Agent.organization_id == access.organization_id,
+            Agent.archived_at.is_(None),
             AgentVersion.agent_id == agent_id,
             AgentVersion.version == version,
             AgentVersion.organization_id == access.organization_id,
@@ -278,7 +288,10 @@ async def search_knowledge(
     pin = snapshot.definition.get("knowledge_revision")
     if not isinstance(pin, str):
         return {"status": "not_found", "revision": None, "sources": []}
-    library = await read_knowledge(agent_id, pin, access, session)
+    row = await session.get(KnowledgeRevision, (access.organization_id, agent_id, pin))
+    if row is None:
+        raise HTTPException(404, "Knowledge revision not found")
+    library = Library.model_validate(row.content)
     passages = await hybrid(
         session,
         Index.build(access.organization_id, agent_id, library),
@@ -324,15 +337,9 @@ async def upload_knowledge(
 ):
     await get_agent(session, access.organization_id, agent_id)
     await session.rollback()
-    data = bytearray()
-    async with asyncio.timeout(15):
-        async for block in request.stream():
-            if len(data) + len(block) > MAX_BYTES:
-                raise HTTPException(413, "File too large")
-            data.extend(block)
     try:
-        async with request.app.state.file_parsers:
-            body = await extract(filename, bytes(data))
+        async with asyncio.timeout(15), request.app.state.file_parsers:
+            body = await extract(filename, await request.body())
     except ValueError:
         raise HTTPException(422, "Invalid, unsupported or oversized document") from None
     return await store_knowledge(agent_id, body, request, access, session)
