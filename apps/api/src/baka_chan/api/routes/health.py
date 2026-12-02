@@ -3,14 +3,31 @@ from typing import Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
-from sqlalchemy import text
+from sqlalchemy import select, true
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from baka_chan.api.errors import ErrorResponse
 from baka_chan.core.exceptions import DatabaseUnavailable
+from baka_chan.persistence.models import (
+    Agent,
+    AgentVersion,
+    KnowledgeChunk,
+    KnowledgeRevision,
+)
 
 router = APIRouter(tags=["health"])
+
+# PostgreSQL resolves the columns and checks access, but reads no table rows.
+schema_probe = (
+    select(Agent, AgentVersion, KnowledgeRevision, KnowledgeChunk)
+    .select_from(
+        Agent.__table__.join(AgentVersion.__table__, true())
+        .join(KnowledgeRevision.__table__, true())
+        .join(KnowledgeChunk.__table__, true())
+    )
+    .limit(0)
+)
 
 
 class HealthStatus(BaseModel):
@@ -35,14 +52,7 @@ async def readiness(request: Request) -> HealthStatus:
             asyncio.timeout(request.app.state.settings.db_readiness_timeout_seconds),
             engine.connect() as connection,
         ):
-            await connection.execute(
-                text("""
-                SELECT to_regclass('baka_chan.agents'),
-                       to_regclass('baka_chan.agent_versions'),
-                       to_regclass('baka_chan.knowledge_revisions'),
-                       to_regclass('baka_chan.knowledge_chunks')
-            """)
-            )
+            await connection.execute(schema_probe)
     except (SQLAlchemyError, TimeoutError) as exc:
         request.app.state.logger.warning(
             "database.readiness_failed",
