@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from importlib.metadata import version
@@ -14,6 +15,7 @@ from baka_chan.api.errors import handle_failures, http_error, validation_error
 from baka_chan.api.routes import agents, health
 from baka_chan.core.config import Settings
 from baka_chan.core.logging import make_logger
+from baka_chan.knowledge.retrieval import Embeddings
 from baka_chan.middleware.request_context import RequestContextMiddleware
 from baka_chan.persistence.database import make_engine
 
@@ -50,6 +52,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version=version("baka-chan-api"),
         lifespan=lifespan,
     )
+    app.state.file_parsers = asyncio.Semaphore(2)
+    app.state.embeddings = Embeddings(settings)
     app.state.settings = settings
     app.state.logger = logger
     app.state.clerk_options = (
