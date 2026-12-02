@@ -20,6 +20,25 @@ The development machine has only 8 GB RAM.
 - Investigate excessive test memory consumption.
 - Never skip required tests simply to save memory.
 
+## Usage Allowance Optimization
+
+Preserve my 5-hour and weekly Codex usage allowance.
+
+- Reserve Astra for complex architecture, critical decisions,
+  difficult debugging and high-risk reviews.
+- Delegate substantial routine implementation to Sol.
+- Delegate simple, bounded tasks to Luna.
+- Explicitly select cheaper subagent models when supported.
+- Do not let subagents inherit Astra unnecessarily.
+- Use the lowest sufficient reasoning effort.
+- Avoid redundant delegation, analysis, file reads and reviews.
+- Keep coordination overhead and subagent output minimal.
+- Never compromise correctness, security or essential testing.
+- If model-specific delegation is unavailable, state that limitation.
+
+Optimize total usage across the main agent and all subagents,
+not merely the main agent's token count.
+
 ## Architecture rules
 
 - Core engine is independent of FastAPI, provider wire protocols, transport details and LAP-specific business rules.
