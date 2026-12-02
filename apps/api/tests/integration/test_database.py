@@ -50,3 +50,37 @@ async def test_pool_bounds_timeouts_and_recovers_after_cancellation() -> None:
             assert await session.scalar(text("SELECT 1")) == 1
     finally:
         await engine.dispose()
+
+
+async def test_readiness_requires_columns_and_tables(client, app):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    engine = app.state.engine
+    url = "/api/v1/ready"
+    assert (await client.get(url)).status_code == 200
+
+    async with engine.connect() as conn:
+
+        @asynccontextmanager
+        async def checkout():
+            yield conn
+
+        # The disposable transaction hides the model column only from this connection.
+        app.state.engine = SimpleNamespace(connect=checkout)
+        try:
+            await conn.execute(
+                text("ALTER TABLE baka_chan.agents RENAME COLUMN draft TO hidden_draft")
+            )
+            response = await client.get(url)
+            assert response.status_code == 503, response.text
+            await conn.rollback()
+            await conn.execute(
+                text("ALTER TABLE baka_chan.knowledge_chunks RENAME TO hidden_chunks")
+            )
+            response = await client.get(url)
+            assert response.status_code == 503, response.text
+        finally:
+            app.state.engine = engine
+            await conn.rollback()
+    assert (await client.get(url)).status_code == 200
