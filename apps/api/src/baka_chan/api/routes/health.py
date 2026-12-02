@@ -3,18 +3,12 @@ from typing import Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from baka_chan.api.errors import ErrorResponse
 from baka_chan.core.exceptions import DatabaseUnavailable
-from baka_chan.persistence.models import (
-    Agent,
-    AgentVersion,
-    KnowledgeChunk,
-    KnowledgeRevision,
-)
 
 router = APIRouter(tags=["health"])
 
@@ -37,11 +31,18 @@ async def readiness(request: Request) -> HealthStatus:
     if engine is None:
         raise DatabaseUnavailable()
     try:
-        async with asyncio.timeout(3), engine.connect() as connection:
-            await connection.execute(select(Agent).limit(0))
-            await connection.execute(select(AgentVersion).limit(0))
-            await connection.execute(select(KnowledgeRevision).limit(0))
-            await connection.execute(select(KnowledgeChunk).limit(0))
+        async with (
+            asyncio.timeout(request.app.state.settings.db_readiness_timeout_seconds),
+            engine.connect() as connection,
+        ):
+            await connection.execute(
+                text("""
+                SELECT to_regclass('baka_chan.agents'),
+                       to_regclass('baka_chan.agent_versions'),
+                       to_regclass('baka_chan.knowledge_revisions'),
+                       to_regclass('baka_chan.knowledge_chunks')
+            """)
+            )
     except (SQLAlchemyError, TimeoutError) as exc:
         request.app.state.logger.warning(
             "database.readiness_failed",
