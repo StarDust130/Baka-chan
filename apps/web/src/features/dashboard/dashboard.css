@@ -317,6 +317,8 @@
 }
 
 .dashboard-navigation__label {
+  min-width: 0;
+  flex: 1 1 auto;
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -329,6 +331,19 @@
     visibility 0s linear 140ms;
 }
 
+.dashboard-navigation__soon {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--dashboard-hover-surface);
+  color: var(--text-tertiary);
+  font-size: 0.59rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
 .dashboard-sidebar--collapsed .dashboard-navigation__heading,
 .dashboard-sidebar--collapsed .dashboard-navigation__label,
 .dashboard-sidebar--collapsed .dashboard-sidebar__bottom-label {
@@ -339,6 +354,10 @@
   opacity: 0;
   visibility: hidden;
   transform: translateX(-4px);
+}
+
+.dashboard-sidebar--collapsed .dashboard-navigation__soon {
+  display: none;
 }
 
 .dashboard-sidebar--collapsed .dashboard-navigation {
@@ -1063,6 +1082,287 @@ html[data-theme="light"] .dashboard-theme-toggle__moon {
   margin-top: 0;
 }
 
+.dashboard-coming-soon {
+  padding-top: clamp(20px, 3vw, 32px);
+}
+
+.dashboard-coming-soon__inner {
+  width: min(100%, 1080px);
+  margin-inline: auto;
+}
+
+.dashboard-coming-soon__hero {
+  display: grid;
+  min-height: 340px;
+  grid-template-columns: minmax(0, 1.1fr) minmax(260px, 0.9fr);
+  align-items: center;
+  gap: clamp(24px, 5vw, 56px);
+  padding: clamp(24px, 4vw, 48px);
+  border-radius: 14px;
+  background: var(--dashboard-card-surface);
+  box-shadow: inset 0 0 0 1px var(--dashboard-line);
+}
+
+.dashboard-coming-soon__copy {
+  min-width: 0;
+}
+
+.dashboard-coming-soon__eyebrow {
+  margin-bottom: 14px;
+  color: var(--accent-text);
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.dashboard-coming-soon__status {
+  display: inline-flex;
+  min-height: 27px;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: color-mix(
+    in oklab,
+    var(--accent) 12%,
+    var(--dashboard-card-surface)
+  );
+  color: var(--accent-text);
+  font-size: 0.7rem;
+  font-weight: 650;
+  letter-spacing: 0.015em;
+}
+
+.dashboard-coming-soon__status > span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.dashboard-coming-soon__copy h1 {
+  margin-top: 15px;
+  font-size: clamp(2rem, 4.2vw, 3rem);
+  font-weight: 620;
+  letter-spacing: -0.05em;
+  line-height: 1.08;
+}
+
+.dashboard-coming-soon__description {
+  max-width: 54ch;
+  margin-top: 14px;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  line-height: 1.65;
+}
+
+.dashboard-coming-soon__scene {
+  position: relative;
+  display: grid;
+  width: min(100%, 320px);
+  aspect-ratio: 1.15;
+  justify-self: center;
+  place-items: center;
+  isolation: isolate;
+}
+
+.dashboard-coming-soon__scene::before {
+  position: absolute;
+  z-index: -1;
+  top: 50%;
+  left: 50%;
+  width: 76%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: color-mix(
+    in oklab,
+    var(--dashboard-hover-surface) 74%,
+    transparent
+  );
+  transform: translate(-50%, -50%);
+  content: "";
+}
+
+.dashboard-coming-soon__scene::after {
+  position: absolute;
+  z-index: 2;
+  content: "";
+}
+
+.dashboard-coming-soon__artwork {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  width: min(68%, 200px);
+  aspect-ratio: 1;
+  place-items: center;
+}
+
+.dashboard-coming-soon__artwork-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
+.dashboard-coming-soon__scene--phone::after {
+  top: 50%;
+  left: 50%;
+  width: 77%;
+  aspect-ratio: 1;
+  border: 1px solid color-mix(in oklab, var(--accent) 28%, transparent);
+  border-radius: 50%;
+  animation: dashboard-coming-soon-signal 3s ease-in-out infinite;
+}
+
+.dashboard-coming-soon__scene--messaging::after {
+  top: 17%;
+  right: 12%;
+  width: 48px;
+  height: 36px;
+  border-radius: 12px 12px 3px 12px;
+  background-color: color-mix(
+    in oklab,
+    var(--accent) 14%,
+    var(--dashboard-card-surface)
+  );
+  background-image: radial-gradient(
+    circle,
+    var(--accent) 1.5px,
+    transparent 1.8px
+  );
+  background-position: 12px 13px;
+  background-size: 9px 9px;
+  animation: dashboard-coming-soon-float 3.8s ease-in-out infinite;
+}
+
+.dashboard-coming-soon__scene--conversations::after {
+  bottom: 14%;
+  left: 10%;
+  width: 58px;
+  height: 74px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 8px;
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      transparent 0 11px,
+      var(--dashboard-line) 11px 12px
+    ),
+    var(--dashboard-card-surface);
+  box-shadow: 0 8px 22px color-mix(in oklab, var(--ink) 16%, transparent);
+  animation: dashboard-coming-soon-float 4.2s ease-in-out infinite;
+}
+
+.dashboard-coming-soon__scene--analytics::after {
+  right: 9%;
+  bottom: 16%;
+  width: 66px;
+  height: 58px;
+  border-bottom: 1px solid var(--dashboard-line);
+  background:
+    linear-gradient(
+        to top,
+        color-mix(in oklab, var(--accent) 55%, transparent) 38%,
+        transparent 38%
+      )
+      4px bottom / 8px 100% no-repeat,
+    linear-gradient(
+        to top,
+        color-mix(in oklab, var(--accent) 55%, transparent) 65%,
+        transparent 65%
+      )
+      19px bottom / 8px 100% no-repeat,
+    linear-gradient(
+        to top,
+        color-mix(in oklab, var(--accent) 55%, transparent) 48%,
+        transparent 48%
+      )
+      34px bottom / 8px 100% no-repeat,
+    linear-gradient(
+        to top,
+        color-mix(in oklab, var(--accent) 55%, transparent) 82%,
+        transparent 82%
+      )
+      49px bottom / 8px 100% no-repeat;
+  transform-origin: center bottom;
+  animation: dashboard-coming-soon-chart 2.8s ease-in-out infinite alternate;
+}
+
+@keyframes dashboard-coming-soon-signal {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) scale(0.94);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.04);
+    opacity: 0.9;
+  }
+}
+
+@keyframes dashboard-coming-soon-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes dashboard-coming-soon-chart {
+  from {
+    transform: scaleY(0.88);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+.dashboard-coming-soon__planned {
+  margin-top: clamp(28px, 4vw, 42px);
+}
+
+.dashboard-coming-soon__planned h2 {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+}
+
+.dashboard-coming-soon__planned ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 clamp(24px, 5vw, 56px);
+  margin-top: 8px;
+}
+
+.dashboard-coming-soon__planned li {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--dashboard-line);
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.dashboard-coming-soon__planned li::before {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  margin-top: 0.48em;
+  border-radius: 2px;
+  background: var(--accent);
+  content: "";
+}
+
 .dashboard-home {
   padding-top: 32px;
 }
@@ -1658,6 +1958,25 @@ html[data-theme="light"] .dashboard-theme-toggle__moon {
     min-height: 44px;
     justify-self: stretch;
   }
+
+  .dashboard-coming-soon__hero {
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 24px 20px 14px;
+  }
+
+  .dashboard-coming-soon__scene {
+    width: min(100%, 250px);
+  }
+
+  .dashboard-coming-soon__artwork {
+    width: min(68%, 176px);
+  }
+
+  .dashboard-coming-soon__planned ul {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 380px) {
@@ -1728,5 +2047,9 @@ html[data-theme="light"] .dashboard-theme-toggle__moon {
   .dashboard-template:active {
     transform: none;
     box-shadow: none;
+  }
+
+  .dashboard-coming-soon__scene::after {
+    animation: none;
   }
 }
