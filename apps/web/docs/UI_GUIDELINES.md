@@ -52,3 +52,10 @@ and active organization together in one Clerk-backed account control; in the
 collapsed rail, show only the user avatar while keeping its popover accessible.
 Collapsed sidebar space may expand the rail, but navigation and account
 controls must remain independent interactive targets.
+
+Use the shared `ComingSoon` page for unfinished dashboard routes: a clear status,
+short explanation, relevant original artwork, and three or four planned
+capabilities. Do not add fake statistics or nonfunctional controls. Mark these
+routes with a small `Soon` navigation badge; collapsed-rail tooltips and
+accessible names should retain the status. Keep GIFs behind a
+`prefers-reduced-motion` static image source and disable decorative CSS motion.
