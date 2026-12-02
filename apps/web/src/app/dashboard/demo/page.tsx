@@ -12,7 +12,7 @@ export default function LiveDemoPage() {
         height: 1222,
       }}
       action={
-        <Link className="btn btn--ghost" href="/demo/aangan">
+        <Link className="btn btn--ghost" href="/demo/loan-agent">
           View public preview
         </Link>
       }
