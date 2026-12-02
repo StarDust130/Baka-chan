@@ -120,7 +120,7 @@ uv run --locked alembic upgrade head
 uv run --locked uvicorn baka_chan.main:create_app --factory --reload --no-access-log
 ```
 
-The API exposes `/docs` for interactive documentation, `/api/v1/health` for process liveness, and `/api/v1/ready` for database readiness. Health can run with no credentials. Readiness returns `503` if PostgreSQL or the migrated agent tables are unavailable.
+The API exposes `/docs` for interactive documentation, `/api/v1/health` for process liveness, and `/api/v1/ready` for database readiness. Health can run with no credentials. Readiness returns `503` if PostgreSQL or any required agent or knowledge table or column is unavailable. Its total deadline defaults to 15 seconds and is configurable with `DB_READINESS_TIMEOUT_SECONDS`.
 
 ```bash
 curl -i http://127.0.0.1:8000/api/v1/health
@@ -173,7 +173,16 @@ curl --fail-with-body -X POST   -H "Authorization: Bearer $SESSION_TOKEN"   -H "
 
 Each upload creates a revision from that file. Use the JSON ingestion endpoint to publish multiple named documents in one revision. Limits are 2 MiB per upload, 64 pages per PDF and 32,000 extracted characters per document. Scanned and encrypted PDFs are rejected.
 
-The default FastEmbed provider runs the multilingual MiniLM model locally. The first use downloads public model files. Set `EMBEDDING_MODEL_PATH` to a provisioned FastEmbed model directory for offline startup. For a few hundred passages per revision, the API uses PostgreSQL full-text ranking and exact pgvector cosine search with rank fusion. Semantic candidates below the configured similarity threshold are excluded. The default threshold of 0.45 was selected for the small English and Hindi regression fixture. Similarity identifies relevant passages and is no guarantee that a passage supports the requested fact.
+The default FastEmbed provider runs the multilingual MiniLM model locally. From `apps/api`, provision it once before running the API:
+
+```bash
+export EMBEDDING_CACHE_DIR="$HOME/.cache/baka-chan/embeddings"
+uv run --locked python -m baka_chan.knowledge.provision
+```
+
+Use the same `EMBEDDING_CACHE_DIR` at startup (it can also go in `.env`). In deployments with ephemeral filesystems, download during the build and include the cache in the runtime image, or mount a persistent model directory and set `EMBEDDING_MODEL_PATH` to it. Each process loads local weights during startup. If weights are missing or loading fails, agent administration stays available and embedding operations return `503`. After fixing the model files, restart the API.
+
+For a few hundred passages per revision, the API uses PostgreSQL full-text ranking and exact pgvector cosine search with rank fusion. Semantic candidates below the configured similarity threshold are excluded. The default threshold of 0.45 was selected for the small English and Hindi regression fixture. Similarity identifies relevant passages and is no guarantee that a passage supports the requested fact.
 
 Set `EMBEDDING_PROVIDER=lexical` for PostgreSQL text search without weights, or `EMBEDDING_PROVIDER=ollama` and `EMBEDDING_MODEL` for a local Ollama embedding model. Keep weights fixed for a given provider and model identifier. Search falls back to the original word matching if a revision lacks search material for the current provider and model. Resubmit the same JSON or file to build search material for that existing revision without republishing.
 
@@ -210,7 +219,25 @@ uv run --project apps/api --locked pre-commit run --all-files
 
 The hooks lint and check formatting, validate JSON, TOML and YAML, and check whitespace, conflict markers, private keys and likely secrets. Secret detection runs locally without network verification. CI runs the same hooks, then runs Pyright, Alembic and pytest against disposable PostgreSQL.
 
-The frontend currently has dependencies and a workspace manifest. Once its app and scripts exist, start it from the root with `pnpm --filter @baka-chan/web dev`.
+### Frontend development playground
+
+Set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` in `apps/web/.env.local` to the publishable key from the same Clerk development instance used by the API. Copy the variable names from `apps/web/.env.example`. Set `NEXT_PUBLIC_BAKA_API_URL` if the API runs somewhere other than `http://127.0.0.1:8000`. The frontend uses the publishable key only.
+
+Start the migrated API as shown above. Add the exact frontend origin, normally `http://localhost:3000`, to both `ALLOWED_ORIGINS` and `CLERK_AUTHORIZED_PARTIES` in `apps/api/.env`, then restart the API. From the repository root:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm --filter @baka-chan/web dev
+```
+
+Open `http://localhost:3000`, sign in, and select a Clerk organization.
+
+1. In **Connection & access**, try **Health**, **Readiness**, and **Current access**. The access response shows which organization and permissions FastAPI verified.
+2. In **Agent draft**, create an agent, list or load its draft, edit the JSON and save. Publish the saved revision. Use a disposable agent to test archiving.
+3. In **Knowledge**, upload the sample JSON or a supported file, then choose **Pin in draft editor**. Save the draft and publish it again. In **Published versions & retrieval**, select that version and search for `office opens`, then try an unrelated question. Read an earlier version to check its pinned revision.
+4. Copy the agent ID, switch to another organization, and try loading that ID. The API should return `404`. A user without agent management permission should get `403` on writes.
+
+The response panel shows status, response body, request ID and elapsed browser time, excluding Clerk token acquisition. The browser refreshes the organization session token before each protected request. The Phase 2 conversation engine can be exercised using the offline playground described above. The browser playground uses the existing HTTP API.
 
 ## 🗺️ Roadmap
 
