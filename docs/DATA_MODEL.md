@@ -34,3 +34,5 @@ Use an atomic transaction for policy-approved state updates, tool results and ca
 ## MVP sequence
 
 Start with agent/version, session/state, event/tool execution, demo link, and callback tables. Add documents and recording metadata when implemented. Do not generate all tables before requirements. Use Postgres integration tests for Postgres-specific behavior; SQLite is optional for simple isolated tests, not a substitute for concurrency/RLS validation. Supabase DB driver, migration credentials and connection pooling must be configured and verified.
+
+Phase 3 adds immutable `knowledge_revisions` keyed by organization, agent and content digest. Published definitions pin a digest. `knowledge_chunks` holds derived passage text and optional pgvector embeddings under the same composite scope plus provider/model and passage position. The composite foreign key prevents chunks from pointing into another agent's revision. Search uses that scope before ranking, and the original JSON revision can be used to rebuild derived data after a model change.
