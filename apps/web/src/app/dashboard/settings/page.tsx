@@ -1,10 +1,5 @@
-import { DashboardPlaceholder } from "../../../features/dashboard/dashboard-placeholder";
+import { SettingsPanel } from "../../../features/dashboard/settings-panel";
 
 export default function SettingsPage() {
-  return (
-    <DashboardPlaceholder
-      title="Settings"
-      description="Workspace settings are not available yet."
-    />
-  );
+  return <SettingsPanel />;
 }
