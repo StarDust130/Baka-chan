@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from baka_chan.agents.schemas import AgentDefinition, StructuredField, VersionRead
 from baka_chan.engine.session import CollectionPolicy, Event, Rejected, Session
 from baka_chan.policies.lap import LapPolicy, lap_definition
-from baka_chan.policies.prompt import lap_turn, prompt_context
+from baka_chan.policies.prompt import lap_turn
 
 
 def main() -> None:
@@ -39,10 +39,8 @@ def main() -> None:
         frozenset(definition.allowed_tools),
         {"collection": CollectionPolicy, "aangan-lap-v1": LapPolicy},
     )
-    if options.prompt and options.agent == "lap":
-        print(
-            *prompt_context(definition, session.state, "Demo Customer", now), sep="\n"
-        )
+    if options.prompt:
+        print(*session.context.build(session.state, "Demo Customer", "", now), sep="\n")
     print("Stage:", session.state.stage, flush=True)
     if options.agent == "lap":
         print(lap_turn(session.state, options.language, "Demo Customer"), flush=True)
