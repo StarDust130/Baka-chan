@@ -3,6 +3,8 @@
   --paper: #f5f2e9;
   --vermilion: #ed432b;
   --stone: #b8b5ab;
+  --call-ready: #168653;
+  --call-ready-hover: #0f7146;
 
   --font-sans:
     var(--font-geist-sans, "Helvetica Neue"), "Helvetica Neue", Arial,
