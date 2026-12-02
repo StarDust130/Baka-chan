@@ -49,3 +49,7 @@ Each case contains ID, policy/prompt/agent version, language, synthetic inputs o
 ## Submission evidence
 
 Save exact system prompt and variable mapping; test dataset/version; actual recordings and transcript links (synthetic, consented, explicitly approved for public sharing); before/after prompt changes, observed failures and retest results. Verify links in a logged-out browser. Include the live demo link if available, state any blocked phone integration and avoid presenting browser audio as a PSTN call. Do not invent scores, timings, customer data or test results.
+
+## Phase 3 retrieval regression
+
+Run `uv run --locked pytest -q tests/integration/test_retrieval.py` from `apps/api` with `TEST_DATABASE_URL` pointing to a disposable pgvector-enabled PostgreSQL database migrated to head. Use the default FastEmbed model or set `EMBEDDING_MODEL_PATH` to the corresponding local weights. The labeled regression expects the correct top source for four paraphrase or cross-language queries. Three other queries must return no source, including a close topical distractor and a question answered in a different agent's document. A separate lexical-only test exercises file upload through publication and PostgreSQL search. These cases measure regression coverage on a small synthetic corpus.
