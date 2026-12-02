@@ -41,6 +41,10 @@ from the complete interactive row, keep them one-shot and short, and use
 `animateOnTap` for touch. The icon source notice and license are in
 [`src/components/animate-ui/LICENSE.md`](../src/components/animate-ui/LICENSE.md).
 
+Mark unimplemented dashboard routes with a subtle `Soon` badge in expanded
+navigation. In the collapsed rail, move that status into the tooltip and
+accessible link name.
+
 ## 🧩 Buttons and reusable components
 
 Use links for navigation and actions that change routes; use buttons for
@@ -63,3 +67,8 @@ these actions; do not duplicate or fake organization state.
 The dashboard content area is the single main scroll container. Keep its
 scrollbar at the workspace edge, theme-aware and thin. Sidebar navigation may
 scroll independently only when it exceeds the available viewport height.
+
+Use the shared `ComingSoon` component for planned dashboard features. State
+platform limitations clearly, list only planned capabilities, and avoid fake
+metrics or action controls. Provide static artwork for animated images when
+reduced motion is requested.
