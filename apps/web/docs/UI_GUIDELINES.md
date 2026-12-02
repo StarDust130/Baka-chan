@@ -64,3 +64,10 @@ Settings should pair real Clerk account/workspace details with working
 appearance controls. Future voice, channel or notification preferences may be
 previewed with clear `Soon` status, but must not imply that unavailable values
 can be changed or saved.
+
+Public voice demos should stay focused on the call surface and work without
+authentication. A local UI-only control preview is acceptable when clearly
+labelled disconnected; it must not imply a live session. Never simulate a
+successful conversation, request microphone access without a real transport,
+or show made-up phone details. Bind timers and audio-reactive visuals to actual
+connection/audio events, and honor reduced-motion preferences.
