@@ -9,7 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from baka_chan.api.errors import ErrorResponse
 from baka_chan.core.exceptions import DatabaseUnavailable
-from baka_chan.persistence.models import Agent, AgentVersion
+from baka_chan.persistence.models import (
+    Agent,
+    AgentVersion,
+    KnowledgeChunk,
+    KnowledgeRevision,
+)
 
 router = APIRouter(tags=["health"])
 
@@ -35,6 +40,8 @@ async def readiness(request: Request) -> HealthStatus:
         async with asyncio.timeout(3), engine.connect() as connection:
             await connection.execute(select(Agent).limit(0))
             await connection.execute(select(AgentVersion).limit(0))
+            await connection.execute(select(KnowledgeRevision).limit(0))
+            await connection.execute(select(KnowledgeChunk).limit(0))
     except (SQLAlchemyError, TimeoutError) as exc:
         request.app.state.logger.warning(
             "database.readiness_failed",
