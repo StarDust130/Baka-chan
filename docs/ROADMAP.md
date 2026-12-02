@@ -8,16 +8,16 @@ Baka-chan is being built incrementally, starting with a reliable, extensible con
 
 ## 📊 Development Progress
 
-**Backend — 3/8 phases**
+**Backend — 4/8 phases**
 
-`██████░░░░░░░░░░` 37.5%
+`████████░░░░░░░░` 50%
 
 | Phase | Milestone | Status |
 |---|---|---|
 | 00 | 🏗️ Project Foundation | ✅ Completed |
 | 01 | ⚙️ Backend Foundation | ✅ Completed |
 | 02 | 🧠 Core Agent Engine | ✅ Completed (offline) |
-| 03 | 📚 Knowledge & Context Engine | ⏳ Upcoming |
+| 03 | 📚 Knowledge & Context Engine | ✅ Completed (hybrid retrieval) |
 | 04 | 🎙️ Realtime Voice Engine | ⏳ Upcoming |
 | 05 | 🌐 Browser & Shareable Agents | ⏳ Upcoming |
 | 06 | 📞 Telephony Integration | ⏳ Upcoming |
@@ -161,29 +161,29 @@ The core engine can execute complete conversations independently of voice infras
 
 ### Must have
 
-- [ ] Dynamic system prompt builder
-- [ ] Agent identity and personality context
-- [ ] Session-specific customer context
-- [ ] Structured conversation memory
-- [ ] Conversation history management
-- [ ] Context size management
-- [ ] Knowledge base creation and management
-- [ ] Text-based knowledge ingestion
-- [ ] Agent-scoped knowledge retrieval
-- [ ] Knowledge search tool
-- [ ] Source metadata tracking
-- [ ] Version-pinned knowledge
-- [ ] Unknown-answer handling
-- [ ] Protection against untrusted document instructions
+- ✅ Dynamic system prompt builder
+- ✅ Agent identity and personality context
+- ✅ Session-specific customer context
+- ✅ Structured conversation memory
+- ✅ Conversation history management
+- ✅ Context size management
+- ✅ Knowledge base creation and management
+- ✅ Text-based knowledge ingestion
+- ✅ Agent-scoped knowledge retrieval
+- ✅ Knowledge search tool
+- ✅ Source metadata tracking
+- ✅ Version-pinned knowledge
+- ✅ Unknown-answer handling
+- ✅ Protection against untrusted document instructions
 
 ### Good to have
 
-- [ ] PDF, Markdown and TXT ingestion
-- [ ] Document chunking
-- [ ] Embedding generation
-- [ ] PostgreSQL full-text search
-- [ ] pgvector semantic search
-- [ ] Hybrid retrieval
+- ✅ PDF, Markdown and TXT ingestion
+- ✅ Document chunking
+- ✅ Embedding generation
+- ✅ PostgreSQL full-text search
+- ✅ pgvector semantic search
+- ✅ Hybrid retrieval
 - [ ] Retrieval caching
 - [ ] Conversation summarization
 
@@ -192,7 +192,7 @@ The core engine can execute complete conversations independently of voice infras
 - [ ] Website knowledge ingestion
 - [ ] Retrieval reranking
 - [ ] Cross-session customer memory
-- [ ] Knowledge retrieval evaluations
+- ✅ Knowledge retrieval evaluations
 - [ ] Automated knowledge synchronization
 
 ### Completion criteria
@@ -226,7 +226,7 @@ Agents retrieve accurate, relevant information from their own knowledge bases, m
 - [ ] Connection heartbeat
 - [ ] Session timeout and cleanup
 - [ ] Usage and cost tracking
-- [ ] Hindi and English voice testing
+- [ ] Hindi, Hinglish and English voice testing
 
 ### Good to have
 
