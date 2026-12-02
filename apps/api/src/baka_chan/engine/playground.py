@@ -10,8 +10,9 @@ from pydantic import ValidationError
 
 from baka_chan.agents.schemas import AgentDefinition, StructuredField, VersionRead
 from baka_chan.engine.session import CollectionPolicy, Event, Rejected, Session
-from baka_chan.policies.lap import LapPolicy, lap_definition
+from baka_chan.policies.lap import lap_definition
 from baka_chan.policies.prompt import lap_turn
+from baka_chan.policies.registry import POLICIES
 
 
 def main() -> None:
@@ -37,7 +38,7 @@ def main() -> None:
         "local-demo",
         VersionRead(agent_id=uuid4(), version=1, created_at=now, definition=definition),
         frozenset(definition.allowed_tools),
-        {"collection": CollectionPolicy, "aangan-lap-v1": LapPolicy},
+        POLICIES,
     )
     if options.prompt:
         print(*session.context.build(session.state, "Demo Customer", "", now), sep="\n")
