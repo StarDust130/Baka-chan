@@ -136,3 +136,49 @@ async def test_database_rejects_mutation_and_keeps_snapshot_after_archive(
         )
     assert snapshot is not None
     assert snapshot["name"] == "Example"
+
+
+async def test_scoped_knowledge_versions(client: httpx.AsyncClient):
+    url = f"{AGENTS}/{await create_agent(client)}"
+    other = f"{AGENTS}/{await create_agent(client)}"
+    body = {"documents": [{"source": "FAQ", "text": "Maximum amount ₹75 lakh."}]}
+    response = await client.post(url + "/knowledge", headers=ALICE, json=body)
+    assert response.status_code == 201, response.text
+    pin = response.json()["revision"]
+    assert (await client.get(url + "/knowledge", headers=ALICE)).json() == [pin]
+    member = {"Authorization": "Bearer member"}
+    assert (
+        await client.post(url + "/knowledge", headers=member, json=body)
+    ).status_code == 403
+    assert (await client.get(url + "/knowledge/" + pin, headers=member)).json() == body
+    assert (
+        await client.get(other + "/knowledge/" + pin, headers=ALICE)
+    ).status_code == 404
+    draft = {
+        "definition": {**DEFINITION, "knowledge_revision": pin},
+        "expected_revision": 1,
+    }
+    for path in [url, other]:
+        assert (await client.put(path, headers=ALICE, json=draft)).status_code == 200
+    for path, expected in [(url, 200), (other, 422)]:
+        assert (
+            await client.post(
+                path + "/publish", headers=ALICE, json={"expected_revision": 2}
+            )
+        ).status_code == expected
+    newer = {"documents": [{"source": "FAQ", "text": "Updated private notes."}]}
+    await client.post(url + "/knowledge", headers=ALICE, json=newer)
+    search = url + "/versions/2/knowledge/search"
+    data = (
+        await client.post(search, headers=ALICE, json={"query": "maximum amount"})
+    ).json()
+    assert (
+        data["revision"] == pin
+        and data["sources"][0]["text"] == "Maximum amount ₹75 lakh."
+    )
+    assert (
+        await client.post(search, headers=ALICE, json={"query": "interest rate"})
+    ).json()["status"] == "not_found"
+    assert (
+        await client.post(search, headers=BOB, json={"query": "amount"})
+    ).status_code == 404
