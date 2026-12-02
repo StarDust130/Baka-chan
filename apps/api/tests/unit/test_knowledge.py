@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -89,6 +90,7 @@ async def test_runtime_hybrid_callback_checks_scope_and_replays():
     async def retrieve(scoped, query):
         assert scoped is index
         calls.append(query)
+        await asyncio.sleep(0)
         return (index.chunks[0][0],)
 
     session = Session(
@@ -105,9 +107,11 @@ async def test_runtime_hybrid_callback_checks_scope_and_replays():
         tool="search_knowledge",
         arguments={"query": "When can I visit?"},
     )
-    result = await session.apply_async(event)
+    result, duplicate = await asyncio.gather(
+        session.apply_async(event), session.apply_async(event)
+    )
     assert result.sources[0].source == "Hours"
-    assert await session.apply_async(event) == result
+    assert duplicate == result
     assert calls == ["When can I visit?"]
 
 
@@ -144,3 +148,66 @@ async def test_ollama_embedding_contract(monkeypatch):
     values.clear()
     with pytest.raises(DependencyUnavailable):
         await provider.encode(["source"])
+
+
+@pytest.mark.asyncio
+async def test_fastembed_requires_preload_and_initializes_once(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from baka_chan.core.config import Settings
+    from baka_chan.core.exceptions import DependencyUnavailable
+    from baka_chan.knowledge import retrieval
+
+    builds = []
+
+    def fake_model(**options):
+        builds.append(options)
+        return SimpleNamespace(
+            query_embed=lambda texts: [
+                SimpleNamespace(tolist=lambda: [1.0, 0.0]) for _ in texts
+            ]
+        )
+
+    monkeypatch.setattr(retrieval, "TextEmbedding", fake_model)
+    provider = retrieval.Embeddings(
+        Settings(embedding_provider="fastembed", embedding_model_path=str(tmp_path))
+    )
+    with pytest.raises(DependencyUnavailable):
+        await provider.encode(["query"], query=True)
+    assert not builds
+    await asyncio.gather(provider.initialize(), provider.initialize())
+    assert len(builds) == 1 and builds[0]["local_files_only"]
+    assert await provider.encode(["query"], query=True) == [[1.0, 0.0]]
+
+
+@pytest.mark.asyncio
+async def test_missing_fastembed_model_keeps_health_available(monkeypatch, tmp_path):
+    import httpx
+
+    from baka_chan.core.config import Settings
+    from baka_chan.core.exceptions import EmbeddingUnavailable
+    from baka_chan.knowledge import retrieval
+    from baka_chan.main import create_app
+
+    def missing_model(**options):
+        assert options["local_files_only"] is True
+        raise FileNotFoundError("Fixture missing weights")
+
+    monkeypatch.setattr(retrieval, "TextEmbedding", missing_model)
+    app = create_app(
+        Settings(
+            app_env="test",
+            database_url=None,
+            embedding_provider="fastembed",
+            embedding_model_path=str(tmp_path / "missing"),
+        )
+    )
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client,
+    ):
+        assert (await client.get("/api/v1/health")).status_code == 200
+        with pytest.raises(EmbeddingUnavailable):
+            await app.state.embeddings.encode(["source"])
