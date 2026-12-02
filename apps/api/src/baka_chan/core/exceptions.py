@@ -17,6 +17,10 @@ class DatabaseUnavailable(DependencyUnavailable):
     message = "Database is unavailable or needs migrations"
 
 
+class EmbeddingUnavailable(DependencyUnavailable):
+    message = "Knowledge embeddings are unavailable"
+
+
 class OperationTimedOut(ApplicationError):
     code = "operation_timeout"
     message = "The operation timed out"
