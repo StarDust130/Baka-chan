@@ -4,8 +4,12 @@
   --vermilion: #ed432b;
   --stone: #b8b5ab;
 
-  --font-sans: var(--font-geist-sans, "Helvetica Neue"), "Helvetica Neue", Arial, sans-serif;
-  --font-mono: var(--font-geist-mono, ui-monospace), ui-monospace, "SFMono-Regular", monospace;
+  --font-sans:
+    var(--font-geist-sans, "Helvetica Neue"), "Helvetica Neue", Arial,
+    sans-serif;
+  --font-mono:
+    var(--font-geist-mono, ui-monospace), ui-monospace, "SFMono-Regular",
+    monospace;
 
   --page-max: 1440px;
   --page-gutter: clamp(20px, 4.2vw, 64px);
@@ -40,6 +44,16 @@
   --scene-crystal-facet: color-mix(in oklab, var(--paper) 18%, transparent);
   --scene-signal: color-mix(in oklab, var(--vermilion) 72%, var(--paper));
   --scene-shadow: color-mix(in oklab, var(--ink) 62%, transparent);
+  --dashboard-shell-surface: #141414;
+  --dashboard-workspace-surface: #141414;
+  --dashboard-sidebar-surface: #191919;
+  --dashboard-drawer-surface: #191919;
+  --dashboard-card-surface: #1e1e1e;
+  --dashboard-card-hover: #242424;
+  --dashboard-control-surface: #1e1e1e;
+  --dashboard-hover-surface: #232323;
+  --dashboard-line: color-mix(in oklab, var(--stone) 12%, transparent);
+  --dashboard-shimmer: color-mix(in oklab, var(--vermilion) 16%, transparent);
   color-scheme: dark;
 }
 
@@ -68,5 +82,15 @@
   --scene-crystal-facet: color-mix(in oklab, var(--paper) 72%, transparent);
   --scene-signal: color-mix(in oklab, var(--vermilion) 68%, var(--ink));
   --scene-shadow: color-mix(in oklab, var(--stone) 54%, transparent);
+  --dashboard-shell-surface: var(--surface);
+  --dashboard-workspace-surface: var(--bg);
+  --dashboard-sidebar-surface: transparent;
+  --dashboard-drawer-surface: var(--bg);
+  --dashboard-card-surface: var(--surface);
+  --dashboard-card-hover: var(--surface-raised);
+  --dashboard-control-surface: var(--bg);
+  --dashboard-hover-surface: var(--surface-raised);
+  --dashboard-line: var(--line);
+  --dashboard-shimmer: color-mix(in oklab, var(--vermilion) 12%, transparent);
   color-scheme: light;
 }
