@@ -218,3 +218,24 @@ async def test_cancel_disconnect_timeout():
     assert (
         await s.run(silent, respond)
     ).outcome == "incomplete" and s.end_reason == "timeout"
+
+
+def test_conflicting_answer_needs_independent_evidence():
+    s = interested()
+    collect(s, **VALID)
+
+    def propose(evidence):
+        return s.apply(
+            event(
+                s,
+                "collect_information",
+                answers={"tenure": {"value": 5, "confirmed": True}},
+            ).model_copy(update={"evidence_id": evidence})
+        )
+
+    assert propose("turn-1").stage == "ask:tenure"
+    assert propose("turn-1").stage == "ask:tenure"
+    with pytest.raises(Rejected):
+        act(s, "handoff")
+    assert propose("turn-2").stage == "ready"
+    assert act(s, "handoff").outcome == "qualified"
