@@ -1,0 +1,98 @@
+:root {
+  --ink: #171717;
+  --paper: #f5f2e9;
+  --vermilion: #ed432b;
+  --stone: #b8b5ab;
+  --call-ready: #168653;
+  --call-ready-hover: #0f7146;
+
+  --font-sans:
+    var(--font-geist-sans, "Helvetica Neue"), "Helvetica Neue", Arial,
+    sans-serif;
+  --font-mono:
+    var(--font-geist-mono, ui-monospace), ui-monospace, "SFMono-Regular",
+    monospace;
+
+  --page-max: 1440px;
+  --page-gutter: clamp(20px, 4.2vw, 64px);
+  --header-height: 68px;
+  --section-space: clamp(88px, 9vw, 136px);
+  --radius: 8px;
+  --radius-sm: 5px;
+
+  --bg: var(--ink);
+  --fg: var(--paper);
+  --text-secondary: color-mix(in oklab, var(--paper) 68%, var(--ink));
+  --text-tertiary: color-mix(in oklab, var(--paper) 54%, var(--ink));
+  --surface: color-mix(in oklab, var(--ink) 92%, var(--paper));
+  --surface-raised: color-mix(in oklab, var(--ink) 86%, var(--paper));
+  --line: color-mix(in oklab, var(--stone) 22%, transparent);
+  --line-strong: color-mix(in oklab, var(--stone) 40%, transparent);
+  --grid-line: color-mix(in oklab, var(--stone) 12%, transparent);
+  --accent: var(--vermilion);
+  --accent-text: var(--vermilion);
+  --accent-ink: var(--ink);
+  --invert-bg: var(--paper);
+  --invert-fg: var(--ink);
+  --button-bg: var(--paper);
+  --button-fg: var(--ink);
+  --scene-sun: var(--vermilion);
+  --scene-sun-opacity: 0.86;
+  --scene-cloud: color-mix(in oklab, var(--stone) 58%, transparent);
+  --scene-cloud-opacity: 0.42;
+  --scene-star: color-mix(in oklab, var(--paper) 52%, transparent);
+  --scene-data: var(--vermilion);
+  --scene-crystal: var(--vermilion);
+  --scene-crystal-facet: color-mix(in oklab, var(--paper) 18%, transparent);
+  --scene-signal: color-mix(in oklab, var(--vermilion) 72%, var(--paper));
+  --scene-shadow: color-mix(in oklab, var(--ink) 62%, transparent);
+  --dashboard-shell-surface: #141414;
+  --dashboard-workspace-surface: #141414;
+  --dashboard-sidebar-surface: #191919;
+  --dashboard-drawer-surface: #191919;
+  --dashboard-card-surface: #1e1e1e;
+  --dashboard-card-hover: #242424;
+  --dashboard-control-surface: #1e1e1e;
+  --dashboard-hover-surface: #232323;
+  --dashboard-line: color-mix(in oklab, var(--stone) 12%, transparent);
+  --dashboard-shimmer: color-mix(in oklab, var(--vermilion) 16%, transparent);
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --bg: var(--paper);
+  --fg: var(--ink);
+  --text-secondary: color-mix(in oklab, var(--ink) 68%, var(--paper));
+  --text-tertiary: color-mix(in oklab, var(--ink) 58%, var(--paper));
+  --surface: color-mix(in oklab, var(--paper) 90%, var(--stone));
+  --surface-raised: color-mix(in oklab, var(--paper) 82%, var(--stone));
+  --line: color-mix(in oklab, var(--stone) 44%, transparent);
+  --line-strong: color-mix(in oklab, var(--stone) 68%, transparent);
+  --grid-line: color-mix(in oklab, var(--stone) 30%, transparent);
+  --accent-text: color-mix(in oklab, var(--vermilion) 66%, var(--ink));
+  --invert-bg: var(--ink);
+  --invert-fg: var(--paper);
+  --button-bg: var(--ink);
+  --button-fg: var(--paper);
+  --scene-sun: color-mix(in oklab, var(--vermilion) 72%, var(--paper));
+  --scene-sun-opacity: 0.24;
+  --scene-cloud: color-mix(in oklab, var(--stone) 74%, transparent);
+  --scene-cloud-opacity: 0.72;
+  --scene-star: color-mix(in oklab, var(--ink) 34%, transparent);
+  --scene-data: color-mix(in oklab, var(--vermilion) 82%, var(--ink));
+  --scene-crystal: color-mix(in oklab, var(--vermilion) 78%, var(--ink));
+  --scene-crystal-facet: color-mix(in oklab, var(--paper) 72%, transparent);
+  --scene-signal: color-mix(in oklab, var(--vermilion) 68%, var(--ink));
+  --scene-shadow: color-mix(in oklab, var(--stone) 54%, transparent);
+  --dashboard-shell-surface: var(--surface);
+  --dashboard-workspace-surface: var(--bg);
+  --dashboard-sidebar-surface: transparent;
+  --dashboard-drawer-surface: var(--bg);
+  --dashboard-card-surface: var(--surface);
+  --dashboard-card-hover: var(--surface-raised);
+  --dashboard-control-surface: var(--bg);
+  --dashboard-hover-surface: var(--surface-raised);
+  --dashboard-line: var(--line);
+  --dashboard-shimmer: color-mix(in oklab, var(--vermilion) 12%, transparent);
+  color-scheme: light;
+}

@@ -1,0 +1,43 @@
+.theme-switcher {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+}
+
+.theme-switcher__option {
+  display: inline-flex;
+  height: 30px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  border-radius: 4px;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 500;
+  transition:
+    background-color 0.22s ease,
+    color 0.22s ease;
+}
+
+.theme-switcher__option svg {
+  width: 13px;
+  height: 13px;
+}
+
+.theme-switcher__option:hover {
+  background: var(--surface-raised);
+  color: var(--fg);
+}
+
+html[data-theme-mode="light"]
+  .theme-switcher__option[data-theme-choice="light"],
+html[data-theme-mode="dark"]
+  .theme-switcher__option[data-theme-choice="dark"],
+html[data-theme-mode="system"]
+  .theme-switcher__option[data-theme-choice="system"] {
+  background: var(--fg);
+  color: var(--bg);
+}
