@@ -53,3 +53,28 @@ Save exact system prompt and variable mapping; test dataset/version; actual reco
 ## Phase 3 retrieval regression
 
 Run `uv run --locked pytest -q tests/integration/test_retrieval.py` from `apps/api` with `TEST_DATABASE_URL` pointing to a disposable pgvector-enabled PostgreSQL database migrated to head. Use the default FastEmbed model or set `EMBEDDING_MODEL_PATH` to the corresponding local weights. The labeled regression expects the correct top source for four paraphrase or cross-language queries. Three other queries must return no source, including a close topical distractor and a question answered in a different agent's document. A separate lexical-only test exercises file upload through publication and PostgreSQL search. These cases measure regression coverage on a small synthetic corpus.
+
+## Browser playback continuity
+
+Run `pnpm --filter @baka-chan/web test:browser` after installing Chromium through Playwright. The continuity regression sends ten distinct 30 ms PCM16 chunks over the simulated voice socket. A probe connected to the speaker output gain checks sample order, duration and gaps. The fixture includes one deliberate 75 ms pause followed by a catch-up burst. Chromium runs the same stream with recording off, active and unavailable. The recorder and playback share the production audio graph.
+
+Run the comparison commands from `apps/web`. The historical versions come from Git without changing the checkout. Run the browser invocations sequentially.
+
+```bash
+VOICE_PLAYBACK_BASELINE='c424c6f^' node --test-name-pattern='renders jittered' --test tests/voice-browser.test.mjs
+VOICE_PLAYBACK_BASELINE=c424c6f node --test-name-pattern='renders jittered' --test tests/voice-browser.test.mjs
+VOICE_PLAYBACK_BASELINE=c424c6f VOICE_PLAYBACK_RECORDING=true node --test-name-pattern='renders jittered' --test tests/voice-browser.test.mjs
+VOICE_PLAYBACK_BENCHMARK=1 node --test-name-pattern='renders jittered' --test tests/voice-browser.test.mjs
+```
+
+The comparison reports render time on the audio clock and estimates audible latency from the browser's output-latency properties. Chromium's task duration and JavaScript heap deltas describe the renderer main thread and are sensitive to scheduling and garbage collection. Check physical playback, acoustic echo cancellation and provider timing in an authorized live call.
+
+### Live regression acceptance
+
+Restart the API with migration `0005_conversations` applied, the configured private `call-recordings` bucket, and the pinned multilingual model path from [the setup guide](../README.md). Confirm `GET /api/v1/ready` reports `embeddings: ready`. Use a test Clerk account and synthetic information only.
+
+1. In the same browser and with the same microphone, open the loan demo and start a signed-in call after reading the recording notice. Confirm the recording indicator appears as soon as capture starts.
+2. Listen to the greeting, speak short turns in Hindi and English, and explicitly interrupt one response. Use headphones for the first pass, then repeat with speakers and moderate volume to check for echo-triggered barge-in. Keep one call active long enough to observe a Clerk renewal.
+3. Compare `voice.first_audio`, `voice.response_done`, and `voice.event_loop_lag` for the same session with the browser's playback diagnostics. Inspect response origin, first audio for each turn, chunk arrival gaps, and queue underruns before changing VAD or buffering. Provider-to-server and browser receive-to-render clocks are separate.
+4. End the call and keep the tab open until recording status resolves. Confirm an actual successful PUT in the Network panel. Fetch the conversation and recording endpoints as the owner, then play the signed URL and verify both speakers and the interruption. Compare recording MIME, size and duration against the stored row and object. Check that a second account cannot access either endpoint.
+5. Repeat signed out and confirm the demo still plays without a saved conversation or recording. Treat simulated audio continuity, private bucket reachability and live acoustic quality as separate checks.
