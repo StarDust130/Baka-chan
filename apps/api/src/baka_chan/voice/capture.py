@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from time import monotonic
@@ -23,6 +24,7 @@ from baka_chan.policies.voice import redact
 
 MAX_TRANSCRIPTS = 256
 MAX_EVENTS = 256
+MAX_RESPONSE_OBSERVATIONS = 512
 FLUSH_SECONDS = 5
 MAX_PROGRESS_BACKOFF_SECONDS = 30
 FINAL_ATTEMPTS = 3
@@ -73,6 +75,8 @@ class ConversationCapture:
         self.first_audio_ms: int | None = None
         self.latency_sum = 0
         self.latency_count = 0
+        self.response_observations: list[dict[str, object]] = []
+        self.persistence_failed_attempts = 0
         self.ended_reason: str | None = None
         self.truncated = False
         self.dirty = True
@@ -160,6 +164,18 @@ class ConversationCapture:
                 if data.get("has_turn"):
                     self.latency_sum += latency
                     self.latency_count += 1
+            if len(self.response_observations) < MAX_RESPONSE_OBSERVATIONS:
+                observation: dict[str, object] = {}
+                if data.get("has_turn") and type(latency) is int:
+                    observation["response_latency_ms"] = latency
+                    turn_number = data.get("turn_number")
+                    if type(turn_number) is int:
+                        observation["turn_number"] = turn_number
+                forwarding = data.get("audio_ingress_to_send_ms")
+                if data.get("has_ingress") and type(forwarding) is int:
+                    observation["audio_forwarding_ms"] = forwarding
+                if observation:
+                    self.response_observations.append(observation)
         elif kind not in {
             "tool",
             "capture_tool",
@@ -274,6 +290,7 @@ class ConversationCapture:
                 enter_phase("release")
         except Exception as exc:
             self.dirty = True
+            self.persistence_failed_attempts += 1
             failed_phase = phase
             enter_phase("failed")
             self.logger.warning(
@@ -369,6 +386,8 @@ class ConversationCapture:
                 self.latency_sum / self.latency_count
             )
             metrics["response_latency_samples"] = self.latency_count
+        if self.response_observations:
+            metrics["response_observations"] = self.response_observations
         end = ConversationEnd(ended_at, status, reason, facts, outcome, metrics)
         transcript_complete = (
             status == "completed"
@@ -384,9 +403,16 @@ class ConversationCapture:
             )
         )
         for attempt in range(1, FINAL_ATTEMPTS + 1):
+            snapshot = replace(
+                end,
+                metrics={
+                    **metrics,
+                    "persistence_failed_attempts": self.persistence_failed_attempts,
+                },
+            )
             try:
                 await self.flush(
-                    attempt, end=end, transcript_complete=transcript_complete
+                    attempt, end=snapshot, transcript_complete=transcript_complete
                 )
                 return
             except Exception as exc:
