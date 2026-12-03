@@ -218,7 +218,13 @@ def normalize_event(
         if not item:
             return None
         text = _string(event.get("transcript"), 2048)
-        return Transcript(item, text.strip(), True)
+        return Transcript(
+            item,
+            text.strip(),
+            True,
+            kind == "conversation.item.input_audio_transcription.failed",
+            _string(event.get("language"), 24) or None,
+        )
     response = _object(event.get("response"))
     response_id = _string(event.get("response_id")) or _string(response.get("id"))
     if kind == "response.created":
@@ -332,6 +338,19 @@ class EmpirioRealtime:
                 "Voice provider did not enable the requested native audio settings.",
             )
         if self._log is not None:
+            returned_tools = updated.get("tools")
+            requested_names = {
+                name for tool in tools if isinstance(name := tool.get("name"), str)
+            }
+            acknowledged_names = (
+                {
+                    name
+                    for tool in returned_tools
+                    if isinstance(name := _object(tool).get("name"), str)
+                }
+                if isinstance(returned_tools, list)
+                else None
+            )
             self._log.info(
                 "voice.provider_configured",
                 protocol="realtime=v1",
@@ -347,6 +366,33 @@ class EmpirioRealtime:
                 else None,
                 automatic_response=True,
                 transcription_model=self._caps.transcription,
+                instructions_acknowledged=(
+                    updated["instructions"] == instructions
+                    if isinstance(updated.get("instructions"), str)
+                    else None
+                ),
+                requested_tool_count=len(requested_names),
+                acknowledged_tool_count=(
+                    len(acknowledged_names) if acknowledged_names is not None else None
+                ),
+                tools_acknowledged=(
+                    acknowledged_names == requested_names
+                    if acknowledged_names is not None
+                    else None
+                ),
+                tool_choice_requested="auto" if tools else "none",
+                tool_choice_acknowledged=(
+                    updated.get("tool_choice") == ("auto" if tools else "none")
+                    if isinstance(updated.get("tool_choice"), str)
+                    else None
+                ),
+                transcription_hint=transcription.get("language"),
+                transcription_hint_acknowledged=(
+                    _object(updated.get("input_audio_transcription")).get("language")
+                    == transcription["language"]
+                    if "language" in transcription
+                    else None
+                ),
             )
 
     async def _send(self, payload: Mapping[str, object]) -> None:
