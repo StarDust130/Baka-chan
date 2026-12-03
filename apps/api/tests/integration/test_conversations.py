@@ -104,6 +104,42 @@ async def test_history_scopes_conversations_and_finalization_is_idempotent(
 
 @pytest.mark.postgres
 @pytest.mark.asyncio
+async def test_review_filters_and_analytics_use_verified_owner(
+    app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    call = await start(app, consent=False)
+    filters = {
+        "q": str(call.id),
+        "recording": "unavailable",
+        "started_from": (call.started_at - timedelta(seconds=1)).isoformat(),
+        "started_before": (call.started_at + timedelta(seconds=1)).isoformat(),
+    }
+    history = await client.get(API, headers=OWNER, params=filters)
+    assert history.status_code == 200, history.text
+    assert [item["id"] for item in history.json()["items"]] == [str(call.id)]
+    assert "db_init;dur=" in history.headers["server-timing"]
+    other = await client.get(API, headers=OTHER, params=filters)
+    assert other.json()["items"] == []
+    ranges = {"start": filters["started_from"], "end": filters["started_before"]}
+    analytics = await client.get(f"{API}/analytics", headers=OWNER, params=ranges)
+    assert analytics.status_code == 200, analytics.text
+    entry = next(
+        item for item in analytics.json()["calls"] if item["id"] == str(call.id)
+    )
+    assert "metrics" in entry
+    assert "transcripts" not in entry
+    assert analytics.headers["cache-control"] == "private, no-store"
+    other = await client.get(f"{API}/analytics", headers=OTHER, params=ranges)
+    assert other.json()["calls"] == []
+    assert (
+        await client.get(f"{API}/{call.id}/save-state", headers=OTHER)
+    ).status_code == 404
+    state = await client.get(f"{API}/{call.id}/save-state", headers=OWNER)
+    assert state.json() == {"ended_at": None, "recording_status": "unavailable"}
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
 async def test_stale_conversations_are_marked_incomplete(
     app: FastAPI, client: httpx.AsyncClient
 ) -> None:
