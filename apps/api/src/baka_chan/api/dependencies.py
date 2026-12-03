@@ -1,6 +1,8 @@
 import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from math import isfinite
+from time import time
 from typing import Annotated
 
 import httpx
@@ -10,6 +12,7 @@ from clerk_backend_api.security.types import (
     TokenVerificationErrorReason,
 )
 from fastapi import Depends, HTTPException, Request
+from fastapi.requests import HTTPConnection
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from structlog.contextvars import bind_contextvars, reset_contextvars
@@ -28,6 +31,20 @@ class OrganizationAccess:
     can_manage_agents: bool
 
 
+@dataclass(frozen=True)
+class ClerkSession:
+    access: OrganizationAccess
+    session_id: str
+    expires_at: float
+
+    def same_principal(self, other: "ClerkSession") -> bool:
+        return (
+            self.session_id == other.session_id
+            and self.access.user_id == other.access.user_id
+            and self.access.organization_id == other.access.organization_id
+        )
+
+
 def unauthorized() -> HTTPException:
     return HTTPException(
         401,
@@ -36,23 +53,22 @@ def unauthorized() -> HTTPException:
     )
 
 
-async def get_organization(
-    request: Request,
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-) -> AsyncIterator[OrganizationAccess]:
-    if credentials is None or len(credentials.credentials) > 8192:
+async def verify_clerk_session(connection: HTTPConnection, token: str) -> ClerkSession:
+    if not token or len(token) > 8192 or not token.isascii() or not token.isprintable():
         raise unauthorized()
-    options: AuthenticateRequestOptions | None = request.app.state.clerk_options
-    settings: Settings = request.app.state.settings
+    options: AuthenticateRequestOptions | None = connection.app.state.clerk_options
+    settings: Settings = connection.app.state.settings
     if options is None or settings.clerk_issuer is None:
         raise HTTPException(503, "Authentication is unavailable")
+    url = connection.url
+    scheme = {"ws": "http", "wss": "https"}.get(url.scheme, url.scheme)
     try:
         async with asyncio.timeout(5):
             result = await authenticate_request_async(
                 httpx.Request(
                     "GET",
-                    str(request.url),
-                    headers={"Authorization": f"Bearer {credentials.credentials}"},
+                    str(url.replace(scheme=scheme)),
+                    headers={"Authorization": f"Bearer {token}"},
                 ),
                 options,
             )
@@ -64,11 +80,14 @@ async def get_organization(
     }:
         raise HTTPException(503, "Authentication is unavailable")
     claims = result.payload or {}
+    expires_at = claims.get("exp")
     if (
         not result.is_signed_in
         or claims.get("v") != 2
         or claims.get("iss") != str(settings.clerk_issuer).rstrip("/")
-        or not isinstance(claims.get("exp"), (int, float))
+        or not isinstance(expires_at, (int, float))
+        or not isfinite(expires_at)
+        or expires_at <= time()
         or not isinstance(claims.get("sub"), str)
         or not claims["sub"].startswith("user_")
         or not isinstance(claims.get("sid"), str)
@@ -91,9 +110,23 @@ async def get_organization(
     can_manage = role in {"admin", "org:admin"} or (
         isinstance(permissions, list) and "org:agents:manage" in permissions
     )
-    tokens = bind_contextvars(organization_id=org)
+    return ClerkSession(
+        OrganizationAccess(claims["sub"], org, role, can_manage),
+        claims["sid"],
+        expires_at,
+    )
+
+
+async def get_organization(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> AsyncIterator[OrganizationAccess]:
+    if credentials is None:
+        raise unauthorized()
+    access = (await verify_clerk_session(request, credentials.credentials)).access
+    tokens = bind_contextvars(organization_id=access.organization_id)
     try:
-        yield OrganizationAccess(claims["sub"], org, role, can_manage)
+        yield access
     finally:
         reset_contextvars(**tokens)
 
