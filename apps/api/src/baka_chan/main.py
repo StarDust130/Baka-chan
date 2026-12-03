@@ -93,7 +93,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_origins=[str(origin).rstrip("/") for origin in settings.allowed_origins],
         allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
-        expose_headers=["X-Request-ID"],
+        expose_headers=["X-Request-ID", "Server-Timing"],
     )
     app.add_middleware(RequestContextMiddleware, logger=logger)
     api = APIRouter(prefix="/api/v1")
