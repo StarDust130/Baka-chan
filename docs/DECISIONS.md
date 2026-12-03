@@ -71,3 +71,6 @@ The public maximum includes a short closing period. The server enforces the sess
 ### Authenticated loan demo name fallback (2026-12-03)
 
 Clerk accounts may have no usable display name, and the Clerk user lookup may fail. The authenticated demo uses “the account holder” in that case rather than trusting a browser-supplied identity or inventing a name. The existing anonymous public voice API remains separate from the authenticated demo page; whether it should be retired is a later product decision.
+# Demo call admission clarification (2026-12-04)
+
+The owner requested Clerk sign-in before starting the Aangan demo call, while keeping the demo page public. This differs from the original anonymous-call requirement, which remains recorded in the PRD. The existing authenticated demo route verifies the user before connecting to the provider and binds the session to that user; this does not change the planned public share-link policy for other demos.
