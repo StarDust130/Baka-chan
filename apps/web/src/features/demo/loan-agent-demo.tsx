@@ -532,7 +532,13 @@ function PhoneCallOption({ phone }: { phone: LoanDemoPhone }) {
 type LoanAgentDemoProps = {
   phone: LoanDemoPhone | null;
   apiBase: string;
+  authEnabled: boolean;
   showDiagnostics?: boolean;
+};
+
+type LoanAgentAuth = {
+  isSignedIn: boolean | undefined;
+  getToken?: ReturnType<typeof useAuth>["getToken"];
 };
 
 const START_CALL_CLASS =
@@ -618,14 +624,28 @@ function publicCallError(code: unknown) {
   }
 }
 
-export function LoanAgentDemo({
+export function LoanAgentDemo(props: LoanAgentDemoProps) {
+  if (!props.authEnabled) {
+    return <LoanAgentDemoContent {...props} isSignedIn={false} />;
+  }
+
+  return <ClerkLoanAgentDemo {...props} />;
+}
+
+function ClerkLoanAgentDemo(props: LoanAgentDemoProps) {
+  const { isSignedIn, getToken } = useAuth();
+  return <LoanAgentDemoContent {...props} isSignedIn={isSignedIn} getToken={getToken} />;
+}
+
+function LoanAgentDemoContent({
   phone,
   apiBase,
   showDiagnostics: diagnosticsRequested = false,
-}: LoanAgentDemoProps) {
+  isSignedIn,
+  getToken,
+}: LoanAgentDemoProps & LoanAgentAuth) {
   const showDiagnostics =
     diagnosticsRequested && process.env.NODE_ENV === "development";
-  const { isSignedIn, getToken } = useAuth();
   const connection = useRef<VoiceConnection | null>(null);
   const callSounds = useCallSounds();
   const pendingStart = useRef<symbol | null>(null);
@@ -905,7 +925,7 @@ export function LoanAgentDemo({
       },
     });
     connection.current = session;
-    const tokenProvider = isSignedIn
+    const tokenProvider = isSignedIn && getToken
       ? (options: { skipCache: true }) => getToken(options)
       : undefined;
     void session.start(
