@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from starlette.websockets import WebSocketDisconnect
 
 from baka_chan.agents.schemas import AgentDefinition
-from baka_chan.engine.session import Event, Rejected, Session, State
+from baka_chan.engine.session import Event, Rejected, Session, State, Value
 from baka_chan.policies.prompt import (
     next_voice_step,
     opening_instructions,
@@ -40,6 +40,7 @@ from baka_chan.voice.protocol import (
     SpeechStarted,
     SpeechStopped,
     ToolCall,
+    ToolsFinished,
     Transcript,
     VoiceError,
     VoiceEvent,
@@ -59,10 +60,11 @@ MAX_EMPTY_RETRIES = 2
 MAX_PLAYBACK_LEAD_SECONDS = 0.35
 MAX_OUTPUT_CHUNK = 9600  # 200 ms of mono PCM16 at 24 kHz
 OUTPUT_BYTES_PER_SECOND = 48_000
-DEFAULT_INFERENCE_TOKEN_LIMIT = 150_000
+MAX_QUEUED_AUDIO_CHUNKS = 1024
+MAX_QUEUED_AUDIO_BYTES = 24 * OUTPUT_BYTES_PER_SECOND
 AUDIO_REPORT_SECONDS = 5
 TERMINAL_WATCHDOG_SECONDS = 12
-FIRST_AUDIO_TIMEOUT_SECONDS = 12
+REPLY_PROGRESS_TIMEOUT_SECONDS = 12
 FOLLOW_UP_SILENCE_SECONDS = 6
 SILENCE_FOLLOW_UP = (
     "The caller paused after your last reply. Offer one short, natural follow-up "
@@ -122,8 +124,8 @@ class ToolRun:
     name: str
     arguments: str
     turn: Turn | None
-    task: asyncio.Task[None] | None = None
     result: dict[str, object] | None = None
+    result_sent: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 @dataclass
@@ -134,6 +136,7 @@ class Response:
     provider_started_at: float | None = None
     allow_tools: bool = True
     audio_started: bool = False
+    audio_sent: bool = False
     audio_finished: bool = False
     done: bool = False
     success: bool = False
@@ -163,6 +166,11 @@ class Conversation:
         self.definition = definition
         self.realtime = realtime
         self.events: asyncio.Queue[VoiceEvent] = asyncio.Queue(maxsize=32)
+        self.audio_output: asyncio.Queue[tuple[Response, AudioFrame | None]] = (
+            asyncio.Queue(maxsize=MAX_QUEUED_AUDIO_CHUNKS)
+        )
+        self.queued_audio_bytes = 0
+        self.playback_reset = asyncio.Event()
         self.write_lock = asyncio.Lock()
         self.tool_lock = asyncio.Lock()
         self.tasks: set[asyncio.Task[None]] = set()
@@ -171,7 +179,6 @@ class Conversation:
         self.speech_active = False
         self.responses: dict[str, Response] = {}
         self.active_responses: set[str] = set()
-        self.seen_responses: set[str] = set()
         self.seen_calls: set[str] = set()
         self.billed_responses: set[str] = set()
         self.expected_manual: deque[str] = deque()
@@ -214,11 +221,12 @@ class Conversation:
     async def run(self) -> None:
         self.spawn(self.read_browser())
         self.spawn(self.read_provider())
+        self.spawn(self.send_audio())
         if self.public_demo:
             self.spawn(self.demo_deadlines())
         try:
             self.expected_manual.append("none")
-            self.expect_first_audio()
+            self.expect_reply_progress()
             try:
                 await self.realtime.create_response(
                     instructions=opening_instructions(self.definition),
@@ -234,13 +242,13 @@ class Conversation:
                 if isinstance(event, ReplyDeadline):
                     if event.generation == self.reply_generation:
                         self.log.warning(
-                            "voice.first_audio_timeout",
+                            "voice.reply_progress_timeout",
                             turn_id=self.turn_id(self.current_turn),
                             pending_responses=len(self.active_responses),
                         )
                         raise VoiceError(
                             "provider_timeout",
-                            "The voice provider did not respond in time.",
+                            "The voice provider did not complete its reply in time.",
                         )
                     continue
                 if isinstance(event, PlaybackDrained):
@@ -278,15 +286,27 @@ class Conversation:
                     self.terminating = True
                     break
                 if isinstance(event, InferenceLimit):
-                    self.delivery_limited = True
                     self.engine.close("limit")
+                    response = self.responses.get(event.response)
+                    if (
+                        response
+                        and response.audio_started
+                        and not response.done
+                        and not response.stale
+                    ):
+                        self.enqueue_output(response, None)
+                    await self.emit(
+                        "notice",
+                        code="voice_budget_reached",
+                        message="This call has reached its usage limit. Ending after playback.",
+                    )
                     await self.emit(
                         "metrics",
                         phase="usage_limit",
                         inference_tokens=self.inference_tokens,
                     )
-                    self.terminating = True
-                    break
+                    self.spawn(self.finish_after_playback())
+                    continue
                 if isinstance(event, PlaybackDone):
                     self.terminating = True
                     break
@@ -303,7 +323,7 @@ class Conversation:
                     await self.response_started(event)
                     continue
                 if isinstance(event, AudioFrame):
-                    await self.output_audio(event)
+                    await self.queue_audio(event)
                     continue
                 if isinstance(event, AssistantTranscript):
                     await self.assistant_transcript(event)
@@ -313,6 +333,9 @@ class Conversation:
                     continue
                 if isinstance(event, ResponseDone):
                     await self.response_done(event)
+                    continue
+                if isinstance(event, ToolsFinished):
+                    await self.finish_after_tools(self.responses[event.response])
         finally:
             await self.stop_tasks()
             self.report_audio(final=True)
@@ -381,7 +404,7 @@ class Conversation:
                     self.input_bytes += len(pcm)
                 if self.output_blocked:
                     return
-                if self.demo_ending:
+                if self.demo_ending or self.delivery_limited:
                     continue
                 if not 0 < len(pcm) <= MAX_INPUT_FRAME or len(pcm) % 2:
                     raise VoiceError(
@@ -420,8 +443,7 @@ class Conversation:
                     await self.emit("pong", id=command["id"])
                 continue
             if (
-                self.public_demo
-                and isinstance(command, dict)
+                isinstance(command, dict)
                 and command.keys() == {"type", "id"}
                 and command["type"] == "playback_drained"
                 and type(command["id"]) is int
@@ -441,8 +463,8 @@ class Conversation:
         async with aclosing(self.realtime.events()) as events:
             async for event in events:
                 if isinstance(event, ResponseDone) and self.account_usage(event):
-                    self.output_blocked = True
-                    await self.events.put(InferenceLimit())
+                    self.delivery_limited = True
+                    await self.events.put(InferenceLimit(event.id))
                     return
                 await self.events.put(event)
         raise VoiceError(
@@ -455,13 +477,13 @@ class Conversation:
             self.reply_timer.cancel()
             self.reply_timer = None
 
-    def expect_first_audio(self) -> None:
+    def expect_reply_progress(self) -> None:
         self.clear_reply_wait()
         if not self.demo_ending and self.engine.end_reason is None:
             self.reply_timer = self.spawn(self.expire_reply(self.reply_generation))
 
     async def expire_reply(self, generation: int) -> None:
-        await asyncio.sleep(FIRST_AUDIO_TIMEOUT_SECONDS)
+        await asyncio.sleep(REPLY_PROGRESS_TIMEOUT_SECONDS)
         await self.events.put(ReplyDeadline(generation))
 
     def clear_silence(self) -> None:
@@ -489,8 +511,9 @@ class Conversation:
             return
         self.silence_followed_up = True
         self.expected_manual.append("none")
+        self.expect_reply_progress()
         await self.realtime.create_response(
-            instructions=SILENCE_FOLLOW_UP, tool_choice="none"
+            instructions=self.state_continuation(SILENCE_FOLLOW_UP), tool_choice="none"
         )
 
     async def demo_deadlines(self) -> None:
@@ -521,7 +544,7 @@ class Conversation:
         return _identifier("speech-", turn.item) if turn else None
 
     async def interrupt(self, event: SpeechStarted | BrowserInterrupt) -> None:
-        if self.demo_ending:
+        if self.demo_ending and isinstance(event, SpeechStarted):
             return
         if isinstance(event, SpeechStarted):
             if event.item in self.turns:
@@ -539,34 +562,49 @@ class Conversation:
             self.silence_followed_up = False
             self.speech_active = True
             self.expected_manual.clear()
-            await self.emit("speech_started")
         else:
             self.clear_silence()
             self.clear_reply_wait()
-            await self.emit("interrupted")
+            if self.expected_manual:
+                if not self.demo_ending:
+                    self.expected_manual[0] = "stale"
 
-        # The provider stops generation when it hears speech. Locally, every
-        # response that was playing is now stale and its late audio is dropped.
-        for response_id in tuple(self.active_responses):
-            response = self.responses.get(response_id)
-            if response is None:
+        retired = []
+        for response in self.responses.values():
+            if response.stale or (response.finalized and response.audio_finished):
                 continue
             response.stale = True
-            if response.audio_started and not response.audio_finished:
-                response.audio_finished = True
-                await self.emit("output_finished", turn_id=self.turn_id(response.turn))
+            if response.audio_sent and not response.audio_finished:
+                retired.append(response)
+            response.audio_finished = True
+        while not self.audio_output.empty():
+            self.audio_output.get_nowait()
+            self.audio_output.task_done()
+        self.queued_audio_bytes = 0
         self.playback_end = monotonic()
+        self.playback_reset.set()
+        self.playback_reset = asyncio.Event()
+        await self.emit(
+            "speech_started" if isinstance(event, SpeechStarted) else "interrupted"
+        )
+        for response in retired:
+            await self.emit("output_finished", turn_id=self.turn_id(response.turn))
         if self.diagnostics:
             self.log.info(
                 "voice.interruption",
                 source="speech" if isinstance(event, SpeechStarted) else "browser",
                 response_count=len(self.active_responses),
             )
-        if isinstance(event, BrowserInterrupt):
-            for response_id in tuple(self.active_responses):
-                await self.realtime.cancel(response_id)
 
     async def speech_stopped(self, event: SpeechStopped) -> None:
+        if event.item not in self.turns and not self.demo_ending:
+            if self.speech_active:
+                return
+            self.log.info(
+                "voice.speech_start_recovered",
+                turn_id=_identifier("speech-", event.item),
+            )
+            await self.interrupt(SpeechStarted(event.item))
         turn = self.current_turn
         if turn is None or event.item != turn.item or turn.stopped_at is not None:
             return
@@ -574,7 +612,7 @@ class Conversation:
             event.received_at if event.received_at is not None else monotonic()
         )
         self.speech_active = False
-        self.expect_first_audio()
+        self.expect_reply_progress()
         await self.emit("speech_stopped")
 
     async def customer_transcript(self, event: Transcript) -> None:
@@ -594,17 +632,13 @@ class Conversation:
         )
 
     async def response_started(self, event: ResponseStarted) -> None:
-        if event.id in self.seen_responses or self.terminating or self.finishing:
+        if event.id in self.responses or self.terminating or self.finishing:
             return
-        if event.id in self.responses:
-            self.seen_responses.add(event.id)
-            return
-        if len(self.seen_responses) >= MAX_RESPONSES:
+        if len(self.responses) >= MAX_RESPONSES:
             self.engine.close("limit")
             self.terminating = True
             return
         self.clear_silence()
-        self.seen_responses.add(event.id)
         manual = self.expected_manual.popleft() if self.expected_manual else None
         if manual == "farewell":
             self.farewell_id = event.id
@@ -613,7 +647,8 @@ class Conversation:
             self.current_turn,
             monotonic(),
             provider_started_at=event.received_at,
-            allow_tools=manual not in {"none", "farewell"},
+            allow_tools=manual not in {"none", "farewell", "stale"},
+            stale=self.speech_active or manual == "stale",
         )
         self.responses[event.id] = response
         self.active_responses.add(event.id)
@@ -631,80 +666,115 @@ class Conversation:
         await self.response_started(ResponseStarted(response_id))
         return self.responses.get(response_id)
 
-    async def output_audio(self, event: AudioFrame) -> None:
-        response = self.responses.get(event.id)
-        if response is None:
-            response = await self.ensure_response(event.id)
+    def enqueue_output(self, response: Response, frame: AudioFrame | None) -> None:
+        size = len(frame.pcm) if frame is not None else 0
+        if (
+            self.audio_output.full()
+            or self.queued_audio_bytes + size > MAX_QUEUED_AUDIO_BYTES
+        ):
+            raise VoiceError(
+                "playback_backpressure", "Voice playback could not keep up."
+            )
+        self.audio_output.put_nowait((response, frame))
+        self.queued_audio_bytes += size
+
+    async def queue_audio(self, event: AudioFrame) -> None:
+        response = await self.ensure_response(event.id)
         if (
             response is None
             or response.stale
+            or response.done
             or self.output_blocked
             or (self.farewell_id is not None and event.id != self.farewell_id)
         ):
             return
-        if response.audio_finished:
-            return
-        first_audio = not response.audio_started
-        ingress = event.received_at if event.received_at is not None else monotonic()
-        if first_audio:
-            self.clear_reply_wait()
-            response.audio_started = True
-            self.empty_retries = 0
-            await self.emit("output_started", turn_id=self.turn_id(response.turn))
+        response.audio_started = True
+        self.empty_retries = 0
+        self.expect_reply_progress()
         for offset in range(0, len(event.pcm), MAX_OUTPUT_CHUNK):
-            if response.stale or self.output_blocked or response.audio_finished:
+            self.enqueue_output(
+                response,
+                AudioFrame(
+                    event.id,
+                    event.pcm[offset : offset + MAX_OUTPUT_CHUNK],
+                    event.received_at,
+                ),
+            )
+
+    async def send_audio(self) -> None:
+        while True:
+            response, frame = await self.audio_output.get()
+            if frame is not None:
+                self.queued_audio_bytes -= len(frame.pcm)
+            try:
+                if response.stale or self.output_blocked:
+                    continue
+                if frame is None:
+                    await self.finish_audio(response)
+                else:
+                    await self.send_audio_chunk(response, frame)
+            finally:
+                self.audio_output.task_done()
+
+    async def send_audio_chunk(self, response: Response, frame: AudioFrame) -> None:
+        delay = self.playback_end - MAX_PLAYBACK_LEAD_SECONDS - monotonic()
+        if delay > 0:
+            try:
+                await asyncio.wait_for(self.playback_reset.wait(), delay)
+            except TimeoutError:
+                pass
+        first_audio = not response.audio_sent
+        async with self.write_lock, asyncio.timeout(SOCKET_TIMEOUT):
+            if response.stale or self.output_blocked:
                 return
-            pcm = event.pcm[offset : offset + MAX_OUTPUT_CHUNK]
-            chunk_seconds = len(pcm) / OUTPUT_BYTES_PER_SECOND
-            send_at = max(monotonic(), self.playback_end - MAX_PLAYBACK_LEAD_SECONDS)
-            if send_at > monotonic():
-                await asyncio.sleep(send_at - monotonic())
-            if response.stale or self.output_blocked or response.audio_finished:
-                return
-            async with self.write_lock, asyncio.timeout(SOCKET_TIMEOUT):
-                await self.ws.send_bytes(pcm)
-            if self.diagnostics:
-                self.output_frames += 1
-                self.output_bytes += len(pcm)
-                self.report_audio()
-            sent_at = monotonic()
-            self.playback_end = max(self.playback_end, sent_at) + chunk_seconds
             if first_audio:
-                first_audio = False
-                stopped_at = response.turn.stopped_at if response.turn else None
-                metrics = {
-                    "native_audio_ready_ms": _milliseconds(
-                        response.created_at, ingress
-                    ),
-                    "first_audio_ms": _milliseconds(
-                        stopped_at if stopped_at is not None else response.created_at,
-                        sent_at,
-                    ),
-                    "audio_ingress_to_send_ms": _milliseconds(ingress, sent_at),
-                }
-                if stopped_at is not None:
-                    metrics["speech_stop_to_provider_audio_ms"] = _milliseconds(
-                        stopped_at, ingress
-                    )
-                if (
-                    response.provider_started_at is not None
-                    and event.received_at is not None
-                ):
-                    metrics["provider_generation_ms"] = _milliseconds(
-                        response.provider_started_at, ingress
-                    )
-                if self.diagnostics:
-                    self.log.info(
-                        "voice.first_audio",
-                        response_id=_identifier("response-", event.id),
-                        turn_id=self.turn_id(response.turn),
-                        **metrics,
-                    )
-                await self.emit("metrics", phase="first_audio", **metrics)
+                response.audio_sent = True
+                await self.ws.send_json(
+                    {"type": "output_started", "turn_id": self.turn_id(response.turn)}
+                )
+                if response.stale or self.output_blocked:
+                    return
+            await self.ws.send_bytes(frame.pcm)
+            sent_at = monotonic()
+            if not response.stale:
+                self.playback_end = max(self.playback_end, sent_at) + (
+                    len(frame.pcm) / OUTPUT_BYTES_PER_SECOND
+                )
+        if self.diagnostics:
+            self.output_frames += 1
+            self.output_bytes += len(frame.pcm)
+            self.report_audio()
+        if not first_audio or response.stale or self.output_blocked:
+            return
+        ingress = frame.received_at if frame.received_at is not None else sent_at
+        stopped_at = response.turn.stopped_at if response.turn else None
+        metrics = {
+            "native_audio_ready_ms": _milliseconds(response.created_at, ingress),
+            "first_audio_ms": _milliseconds(
+                stopped_at if stopped_at is not None else response.created_at, sent_at
+            ),
+            "audio_ingress_to_send_ms": _milliseconds(ingress, sent_at),
+        }
+        if stopped_at is not None:
+            metrics["speech_stop_to_provider_audio_ms"] = _milliseconds(
+                stopped_at, ingress
+            )
+        if response.provider_started_at is not None and frame.received_at is not None:
+            metrics["provider_generation_ms"] = _milliseconds(
+                response.provider_started_at, ingress
+            )
+        if self.diagnostics:
+            self.log.info(
+                "voice.first_audio",
+                response_id=_identifier("response-", response.id),
+                turn_id=self.turn_id(response.turn),
+                **metrics,
+            )
+        await self.emit("metrics", phase="first_audio", **metrics)
 
     async def assistant_transcript(self, event: AssistantTranscript) -> None:
         response = self.responses.get(event.id)
-        if response is not None and response.stale:
+        if self.speech_active or (response is not None and response.stale):
             return
         text = event.text.strip()
         if not text:
@@ -726,7 +796,7 @@ class Conversation:
         response = self.responses.get(event.response)
         if response is None:
             response = await self.ensure_response(event.response)
-        if response is None or len(response.tools) >= 4:
+        if response is None or response.done or len(response.tools) >= 4:
             return
         self.seen_calls.add(event.id)
         run = ToolRun(
@@ -740,10 +810,10 @@ class Conversation:
         if (
             not response.stale
             and response.turn is self.current_turn
-            and not response.audio_started
+            and len(response.tools) == 1
         ):
-            self.expect_first_audio()
-        run.task = self.spawn(self.execute_tool(run))
+            self.expect_reply_progress()
+        self.spawn(self.execute_tool(run))
 
     async def response_done(self, event: ResponseDone) -> None:
         response = self.responses.get(event.id)
@@ -765,29 +835,8 @@ class Conversation:
             and not any(not self.responses[key].stale for key in self.active_responses)
         ):
             self.clear_reply_wait()
-        if response.audio_started and not response.audio_finished:
-            response.audio_finished = True
-            receipt = {}
-            if (
-                self.public_demo
-                and response.success
-                and not response.stale
-                and not response.tools
-                and not self.speech_active
-                and not self.silence_followed_up
-                and not self.expected_manual
-                and not any(
-                    not self.responses[key].stale for key in self.active_responses
-                )
-                and not self.demo_ending
-                and self.engine.end_reason is None
-            ):
-                self.playback_sequence += 1
-                self.playback_receipt = self.playback_sequence
-                receipt["playback_id"] = self.playback_receipt
-            await self.emit(
-                "output_finished", turn_id=self.turn_id(response.turn), **receipt
-            )
+        if response.audio_started and not response.stale:
+            self.enqueue_output(response, None)
         if self.diagnostics:
             self.log.info(
                 "voice.response_done",
@@ -811,9 +860,39 @@ class Conversation:
                 await self.maybe_start_farewell()
             return
         if response.tools:
-            self.spawn(self.finish_after_tools(response))
+            self.spawn(self.wait_for_tools(response))
         else:
             await self.finalize_response(response)
+
+    async def finish_audio(self, response: Response) -> None:
+        async with self.write_lock, asyncio.timeout(SOCKET_TIMEOUT):
+            if response.stale or self.output_blocked:
+                return
+            response.audio_finished = True
+            receipt = {}
+            if (
+                response.success
+                and self.audio_output.empty()
+                and not response.tools
+                and not self.speech_active
+                and not self.silence_followed_up
+                and not self.expected_manual
+                and not any(
+                    not self.responses[key].stale for key in self.active_responses
+                )
+                and not self.demo_ending
+                and self.engine.end_reason is None
+            ):
+                self.playback_sequence += 1
+                self.playback_receipt = self.playback_sequence
+                receipt["playback_id"] = self.playback_receipt
+            await self.ws.send_json(
+                {
+                    "type": "output_finished",
+                    "turn_id": self.turn_id(response.turn),
+                    **receipt,
+                }
+            )
 
     async def finalize_response(self, response: Response) -> None:
         if response.finalized or response.stale or self.terminating:
@@ -826,8 +905,6 @@ class Conversation:
             await self.recover_empty_reply(response)
             return
         if not response.audio_started:
-            if self.silence_followed_up:
-                return
             if response.turn is not None and response.turn is not self.current_turn:
                 return
             if self.speech_active or self.terminating:
@@ -836,8 +913,17 @@ class Conversation:
                 await self.fail_audio()
                 return
             self.empty_retries += 1
-            await self.create_follow_up(response, tool_choice="none")
-            return
+            await self.create_follow_up(
+                response,
+                tool_choice="none",
+                instructions=(
+                    self.state_continuation(SILENCE_FOLLOW_UP)
+                    if self.silence_followed_up
+                    else opening_instructions(self.definition)
+                    if response.turn is None
+                    else None
+                ),
+            )
 
     async def recover_empty_reply(self, response: Response) -> None:
         turn = response.turn
@@ -906,17 +992,17 @@ class Conversation:
             return
         self.spawn(self.finish_after_playback())
 
+    async def wait_for_tools(self, response: Response) -> None:
+        await asyncio.gather(*(run.result_sent.wait() for run in response.tools))
+        await self.events.put(ToolsFinished(response.id))
+
     async def finish_after_tools(self, response: Response) -> None:
-        tasks = tuple(run.task for run in response.tools if run.task is not None)
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
         if self.terminating or self.output_blocked:
             return
         if self.demo_ending:
             return
         if self.engine.end_reason == "limit":
             self.terminating = True
-            await self.events.put(PlaybackDone())
             return
         turn = response.turn
         if self.engine.end_reason == "policy":
@@ -955,8 +1041,11 @@ class Conversation:
 
     def state_continuation(self, guidance: str = "") -> str:
         state = self.engine.state
+        confirmed = ", ".join(self.confirmed_facts(state)) or "none"
         return (
-            f"{guidance} Validated stage: {state.stage}. "
+            f"{guidance} Validated stage: {state.stage}. Revision: {state.revision}. "
+            f"Confirmed fields: {confirmed}. Skip confirmed questions and keep the "
+            "context of the latest caller answer. Do not restart the introduction. "
             f"Validated outcome: {state.outcome or 'pending'}. "
             f"{next_voice_step(self.definition, state)} "
             "Keep the established language, including any preference the caller requested or confirmed. Reply briefly."
@@ -976,15 +1065,20 @@ class Conversation:
     async def create_follow_up(
         self, response: Response, *, tool_choice: str, instructions: str | None = None
     ) -> None:
-        if response.followed_up:
+        if (
+            response.followed_up
+            or self.expected_manual
+            or self.delivery_limited
+            or any(not self.responses[key].stale for key in self.active_responses)
+        ):
             return
         response.followed_up = True
         self.expected_manual.append(tool_choice)
-        if not self.silence_followed_up:
-            self.expect_first_audio()
+        self.expect_reply_progress()
         try:
             await self.realtime.create_response(
-                tool_choice=tool_choice, instructions=instructions
+                tool_choice=tool_choice,
+                instructions=instructions or self.state_continuation(),
             )
         except Exception:
             self.expected_manual.clear()
@@ -1001,6 +1095,7 @@ class Conversation:
         self.finishing = True
         self.clear_reply_wait()
         self.clear_silence()
+        await self.audio_output.join()
         await asyncio.sleep(max(0.0, self.playback_end - monotonic()) + 0.05)
         if self.terminating:
             return
@@ -1013,7 +1108,7 @@ class Conversation:
         turn = run.turn
         async with self.tool_lock:
             response = self.responses[run.response]
-            if self.terminating or self.output_blocked:
+            if self.terminating or self.output_blocked or self.delivery_limited:
                 return
             if (
                 self.demo_ending
@@ -1026,48 +1121,55 @@ class Conversation:
             elif turn is None or turn.stopped_at is None or self.speech_active:
                 payload = self.tool_payload(run.name, None, "no_completed_turn")
             else:
-                payload = await self.apply_tool(
-                    run.name, run.call_id, run.arguments, turn
-                )
-            await self.realtime.result(run.call_id, payload)
-            run.result = payload
-            if self.diagnostics:
-                self.log.info(
-                    "voice.tool_result_sent",
-                    response_id=_identifier("response-", run.response),
-                    turn_id=self.turn_id(turn),
-                    accepted=payload["accepted"],
-                    elapsed_ms=_milliseconds(started),
-                )
+                await self.apply_tool(run, turn, started)
+                return
+            await self.send_tool_result(run, payload, started)
 
-    async def apply_tool(
-        self,
-        name: str,
-        call_id: str,
-        argument_text: str,
-        turn: Turn,
-    ) -> dict[str, object]:
-        started = monotonic()
+    async def send_tool_result(
+        self, run: ToolRun, payload: dict[str, object], started: float
+    ) -> None:
+        if self.delivery_limited:
+            return
+        await self.realtime.result(run.call_id, payload)
+        run.result = payload
+        run.result_sent.set()
+        if self.diagnostics:
+            self.log.info(
+                "voice.tool_result_sent",
+                response_id=_identifier("response-", run.response),
+                turn_id=self.turn_id(run.turn),
+                accepted=payload["accepted"],
+                elapsed_ms=_milliseconds(started),
+            )
+
+    async def apply_tool(self, run: ToolRun, turn: Turn, started: float) -> None:
+        name = run.name
         arguments: dict[str, object] = {}
         resulting_state = None
         failure = "invalid_proposal"
         detail = None
         if name not in self.allowed:
-            return self.tool_payload(name, None, "tool_unavailable")
+            await self.send_tool_result(
+                run, self.tool_payload(name, None, "tool_unavailable"), started
+            )
+            return
         rejection = voice_tool_rejection(
             self.definition, name, turn.stage, self.engine.state.stage
         )
         if rejection is not None:
-            return self.tool_payload(name, None, rejection)
+            await self.send_tool_result(
+                run, self.tool_payload(name, None, rejection), started
+            )
+            return
         try:
-            candidate = json.loads(argument_text)
+            candidate = json.loads(run.arguments)
             if not isinstance(candidate, dict):
                 raise ValueError("Invalid arguments")
             arguments = candidate
             async with asyncio.timeout(TOOL_TIMEOUT_SECONDS):
                 resulting_state = await self.engine.apply_async(
                     Event(
-                        call_id=_identifier("call-", call_id),
+                        call_id=_identifier("call-", run.call_id),
                         revision=self.engine.state.revision,
                         evidence_id=_identifier("speech-", turn.item),
                         tool=name,
@@ -1103,6 +1205,7 @@ class Conversation:
                         "Some proposed fields remain unconfirmed. Clarify the outstanding details before advancing."
                     )
 
+        await self.send_tool_result(run, payload, started)
         await self.emit(
             "tool",
             name=name if name in self.allowed else "unknown",
@@ -1142,7 +1245,18 @@ class Conversation:
                 failure=None if accepted else failure,
                 elapsed_ms=_milliseconds(started),
             )
-        return payload
+
+    def confirmed_facts(self, state: State) -> dict[str, Value]:
+        return {
+            key: fact.value
+            for key, fact in state.facts.items()
+            if fact.confirmed
+            and not (
+                self.definition.policy_key == "aangan-lap-v1"
+                and key == "income_mode"
+                and fact.value == "mixed"
+            )
+        }
 
     def tool_payload(
         self,
@@ -1152,16 +1266,7 @@ class Conversation:
         detail: str | None = None,
     ) -> dict[str, object]:
         current = state or self.engine.state
-        confirmed = {
-            key: fact.value
-            for key, fact in current.facts.items()
-            if fact.confirmed
-            and not (
-                self.definition.policy_key == "aangan-lap-v1"
-                and key == "income_mode"
-                and fact.value == "mixed"
-            )
-        }
+        confirmed = self.confirmed_facts(current)
         missing = [
             field.key
             for field in self.definition.structured_fields
@@ -1287,7 +1392,7 @@ async def run_conversation(
     model: str,
     voice: str,
     connect_ms: int,
-    max_inference_tokens: int = DEFAULT_INFERENCE_TOKEN_LIMIT,
+    max_inference_tokens: int,
     diagnostics: bool = False,
     trace_synthetic: bool = False,
     public_demo: bool = False,
