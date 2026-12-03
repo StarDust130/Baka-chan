@@ -124,13 +124,11 @@ const navigationGroups: NavigationGroup[] = [
         label: "Conversation logs",
         href: "/dashboard/conversations",
         icon: FileCheck,
-        comingSoon: true,
       },
       {
         label: "Analytics",
         href: "/dashboard/analytics",
         icon: ChartColumnIncreasing,
-        comingSoon: true,
       },
     ],
   },
