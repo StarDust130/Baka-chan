@@ -7,6 +7,7 @@ import "./demo.css";
 import type { RecordingStatus } from "../../app/call-recording";
 import {
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -634,8 +635,8 @@ export function LoanAgentDemo(props: LoanAgentDemoProps) {
 }
 
 function ClerkLoanAgentDemo(props: LoanAgentDemoProps) {
-  const { isLoaded, isSignedIn, getToken } = useAuth();
-  return <LoanAgentDemoContent {...props} isSignedIn={isLoaded ? isSignedIn : undefined} getToken={getToken} />;
+  const { isLoaded, isSignedIn, getToken, userId, orgId } = useAuth();
+  return <LoanAgentDemoContent key={JSON.stringify([userId, orgId])} {...props} isSignedIn={isLoaded ? isSignedIn : undefined} getToken={getToken} />;
 }
 
 function LoanAgentDemoContent({
@@ -652,6 +653,9 @@ function LoanAgentDemoContent({
   const callSounds = useCallSounds();
   const pendingStart = useRef<symbol | null>(null);
   const recordingAttempt = useRef<symbol | null>(null);
+  const [finishedConversation, setFinishedConversation] = useState<string | null>(null);
+  const [savedConversation, setSavedConversation] = useState<{ id: string; recording: string } | null>(null);
+  const [saveUnconfirmed, setSaveUnconfirmed] = useState(false);
   const [recordingStatus, setRecordingStatus] = useState<RecordingStatus | null>(null);
   const [showRecordingNotice, setShowRecordingNotice] = useState(false);
   const orbLevelSink = useRef<((microphone: number, speaker: number) => void) | null>(null);
@@ -698,6 +702,47 @@ function LoanAgentDemoContent({
     return () => clearTimeout(timer);
   }, [showRecordingNotice]);
 
+  const refreshSaveToken = useEffectEvent(() => getToken?.());
+  useEffect(() => {
+    if (!finishedConversation) return;
+    const id = finishedConversation;
+    const request = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const stopAt = Date.now() + 45_000;
+    async function check() {
+      try {
+        const token = await refreshSaveToken();
+        if (request.signal.aborted) return;
+        if (!token) {
+          setSaveUnconfirmed(true);
+          return;
+        }
+        const response = await fetch(
+          `${apiBase.replace(/\/+$/, "")}/api/v1/conversations/${encodeURIComponent(id)}/save-state`,
+          { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: AbortSignal.any([request.signal, AbortSignal.timeout(5_000)]) },
+        );
+        if (request.signal.aborted) return;
+        if (response.ok) {
+          const result = await response.json() as { ended_at: string | null; recording_status: string };
+          if (request.signal.aborted) return;
+          if (result.ended_at) {
+            setSavedConversation({ id, recording: result.recording_status });
+            if (result.recording_status !== "pending") return;
+          }
+        } else if (response.status === 401 || response.status === 403) {
+          setSaveUnconfirmed(true);
+          return;
+        }
+      } catch {
+        if (request.signal.aborted) return;
+      }
+      if (Date.now() < stopAt) timer = setTimeout(() => void check(), 1_500);
+      else setSaveUnconfirmed(true);
+    }
+    void check();
+    return () => { request.abort(); clearTimeout(timer); };
+  }, [apiBase, finishedConversation]);
+
   async function startCall() {
     if (isSignedIn === undefined || connection.current || pendingStart.current) return;
     if (!isSignedIn || !getToken) {
@@ -708,6 +753,9 @@ function LoanAgentDemoContent({
     pendingStart.current = attempt;
     recordingAttempt.current = attempt;
     const recordThisCall = isSignedIn === true;
+    setFinishedConversation(null);
+    setSavedConversation(null);
+    setSaveUnconfirmed(false);
     setRecordingStatus(null);
     setShowRecordingNotice(false);
     setCallState("connecting");
@@ -737,6 +785,7 @@ function LoanAgentDemoContent({
     let waitingForReply = false;
     let lastLevelReport = -Infinity;
     let terminalNotice: string | null = null;
+    let conversationId: string | null = null;
     const session = new VoiceConnection({
       recordingStatus: (status) => {
         if (recordingAttempt.current !== attempt) return;
@@ -765,6 +814,7 @@ function LoanAgentDemoContent({
             setDemoTimeNotice(null);
             setCallNotice(terminalNotice);
             setCallState(failed ? "disconnected" : "ended");
+            if (conversationId) setFinishedConversation(conversationId);
             break;
         }
       },
@@ -797,6 +847,9 @@ function LoanAgentDemoContent({
       },
       event: (event) => {
         if (connection.current !== session) return;
+        if (event.type === "ready" && typeof event.conversation_id === "string") {
+          conversationId = event.conversation_id;
+        }
         if (event.type === "output_started") callSounds.stop();
         if (event.type === "interrupted") setCallState("interrupted");
         if (event.type === "speech_started") {
@@ -809,6 +862,8 @@ function LoanAgentDemoContent({
         } else if (event.type === "notice" && event.code === "demo_ending") {
           setCallNotice(null);
           setDemoTimeNotice("The demo is ending.");
+        } else if (event.type === "notice" && event.code === "closing_audio_unconfirmed") {
+          terminalNotice = "The call ended before Asha’s goodbye could be confirmed.";
         } else if (event.type === "notice") {
           setCallNotice(
             [
@@ -1111,6 +1166,26 @@ function LoanAgentDemoContent({
             )}
             {phone && !inCall ? <PhoneCallOption phone={phone} /> : null}
           </div>
+
+          {finishedConversation && (
+            <aside className="loan-saved-note" aria-label="Call history">
+              <div role="status">
+                <strong>{savedConversation ? "Your conversation is saved" : saveUnconfirmed ? "Conversation save could not be confirmed" : "Saving your conversation…"}</strong>
+                {savedConversation && <p>{savedConversation.recording === "available" || savedConversation.recording === "partial"
+                  ? "Review your transcript, listen to your recording and explore call insights."
+                  : savedConversation.recording === "pending"
+                    ? saveUnconfirmed ? "Recording upload could not be confirmed." : "Your recording is still processing."
+                    : "Review your available transcript in call logs. No recording is available."}</p>}
+              </div>
+              <div className="loan-saved-note__actions">
+                {savedConversation && <>
+                  <Link href={`/dashboard/conversations?conversation=${encodeURIComponent(savedConversation.id)}`}>View call logs</Link>
+                  <Link href={`/dashboard/analytics?conversation=${encodeURIComponent(savedConversation.id)}`}>View analytics</Link>
+                </>}
+                <button type="button" onClick={() => { setFinishedConversation(null); setSavedConversation(null); }}>Dismiss</button>
+              </div>
+            </aside>
+          )}
 
           {showRecordingNotice && (
             <div className="loan-recording-toast" role="status">
