@@ -100,6 +100,45 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+.loan-experience .loan-recording-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.loan-experience .loan-recording-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: #dc4b3e;
+}
+.loan-experience .loan-recording-toast {
+  position: fixed;
+  z-index: 20;
+  inset-inline: 0;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: calc(100% - 32px);
+  margin-inline: auto;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 6px 24px rgb(0 0 0 / .15);
+  font-size: 12px;
+  text-align: left;
+  pointer-events: none;
+}
+.loan-experience .loan-recording-disclosure {
+  max-width: 340px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.loan-experience .loan-recording-disclosure a { text-decoration: underline; }
 /* Organic, elastic orb: separate audio scale, liquid morph and pointer translation. */
 .loan-experience .loan-call-stage {
   --ld-sphere-size: clamp(156px, min(60vw, 33dvh), 296px);
