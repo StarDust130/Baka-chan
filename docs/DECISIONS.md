@@ -46,6 +46,8 @@ Do not resolve ambiguous policy silently. Distinguish proposed defaults, confirm
 
 Phase 2 uses integer rupees and whole years. Mixed income requires clarification. A confirmed above-cap request requires a separate cap decision; declining ends the simulation. The adapter must present a clear existing-loan or EMI-reduction intent as a transfer request before submitting other facts from the same utterance. These are provisional demonstration rules pending business review.
 
+The LAP demo records explicitly confirmed unemployment as `occupation=unemployed` and explicitly confirmed absence of current income as `income_mode=no_income`. Either ends preliminary screening as `ineligible`. No salaried job can mean self-employment, and no bank payment or salary can mean income from another source. Clarify those answers and leave eligibility open until the underlying fact is confirmed. Explicit refusal is `declined`. A screening that cannot continue without a confirmed disqualifying fact or refusal is `incomplete`. This interpretation adds no minimum loan amount, income, or property value.
+
 ## Phase 4 speech control
 
 ### Earlier gated prototype (superseded)
