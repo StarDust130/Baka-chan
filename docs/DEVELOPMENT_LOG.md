@@ -211,3 +211,13 @@ All 14 Chromium browser fixtures passed with the installed headless Chromium sel
 ## 2026-12-03 — Refusal guidance
 
 Aligned the voice prompt on calling end_session for a clear refusal or request to end at any stage. Added guidance for unrealistic loan amounts and questions about an unknown minimum. Simulated end_session calls at identity, offer and screening stages were accepted and closed after goodbye audio. The reported rejection payload was unavailable, so its exact cause remains unverified. Focused voice tests passed 48 and the full backend suite passed 137 against disposable PostgreSQL. Real microphone acceptance remains pending.
+
+### 2026-12-03 — Authenticated loan demo
+
+The loan demo page remains public, but Start Call now sends signed-out users through Clerk and returns them to the demo. The authenticated demo WebSocket verifies a Clerk user and session before provider setup, applies the existing demo limits, and retains the verified user ID in memory. It obtains a display name from verified claims or a bounded Clerk user lookup; when no safe name is available it uses “the account holder”. No session persistence was added. Token renewal cannot switch users or sessions. The anonymous public voice endpoint remains available for existing integrations; restricting that separate endpoint is outside this change.
+
+Checks: API `pytest -q`: 131 passed, 14 skipped (PostgreSQL not configured); Ruff passed; Pyright passed. Web typecheck passed. Browser tests using installed Brave: 12 passed, 2 failed; demo fixtures still target the previous anonymous UI and lack the new Clerk client fixture. Web lint reports two existing orb ref-mutation errors in the unfinished UI. No live Clerk or paid provider calls were made.
+
+### 2026-12-03 — Demo sign-in confirmation
+
+Signed-out callers now see a lock on Start call and a mascot confirmation dialog before the existing Clerk redirect. Signed-in calls use the existing voice path. A temporary simulated-browser check passed both dialog confirmation/Escape and authenticated connection (2 passed). Web typecheck passed. API full suite: 131 passed, 14 skipped without PostgreSQL. The existing full browser suite retains two failures in fixtures for the older anonymous demo UI.
