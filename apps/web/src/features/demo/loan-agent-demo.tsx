@@ -395,23 +395,32 @@ function diagnosticCode(value: unknown) {
 function publicCallError(code: unknown) {
   switch (code) {
     case "microphone_denied":
-      return "Allow microphone access in your browser and try again.";
     case "microphone_unavailable":
-      return "Open this demo on HTTPS or localhost and check that a microphone is connected.";
     case "microphone_device_unavailable":
-      return "Choose an available microphone or System default and try again.";
     case "microphone_lost":
-      return "Check that your microphone is connected and try again.";
+      return "We can't access your microphone.";
     case "startup_timeout":
-      return "The call took too long to connect. Check browser microphone permissions and your network, then try again.";
+      return "The call took too long to connect. Try starting a new call.";
     case "capture_backpressure":
     case "playback_backpressure":
     case "audio_processor_error":
       return "Browser audio stopped keeping up. Close other audio-heavy tabs and try again.";
+    case "browser_offline":
+      return "Your internet connection was lost.";
     case "upload_backpressure":
-    case "socket_error":
-    case "connection_interrupted":
-      return "The voice connection was interrupted. Check your network and try again.";
+      return "Your connection is unstable.";
+    case "provider_usage_limit":
+      return "The voice service reached its usage limit.";
+    case "audio_unavailable":
+      return "Asha’s audio could not play. Try starting a new call.";
+    case "provider_disconnected":
+      return "The voice service disconnected. Please try again.";
+    case "provider_timeout":
+    case "provider_error":
+    case "provider_response_failed":
+    case "provider_protocol":
+    case "provider_unavailable":
+      return "The voice service was interrupted. Try starting a new call.";
     case "demo_busy":
       return "Asha is on another call. Try again shortly.";
     case "demo_rate_limit":
@@ -433,6 +442,7 @@ export function LoanAgentDemo({
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [connectedAt, setConnectedAt] = useState<number | null>(null);
   const [endedAt, setEndedAt] = useState<number | null>(null);
+  const [demoTimeNotice, setDemoTimeNotice] = useState<string | null>(null);
   const [callNotice, setCallNotice] = useState<string | null>(null);
   const [callError, setCallError] = useState<string | null>(null);
   const [microphoneMuted, setMicrophoneMuted] = useState(false);
@@ -542,6 +552,7 @@ export function LoanAgentDemo({
     setConnectedAt(null);
     setEndedAt(null);
     setCallNotice(null);
+    setDemoTimeNotice(null);
     setCallError(null);
     setMicrophoneMuted(false);
     setSpeakerMuted(false);
@@ -551,6 +562,7 @@ export function LoanAgentDemo({
 
     let failed = false;
     let waitingForReply = false;
+    let terminalNotice: string | null = null;
     const session = new VoiceConnection({
       status: (status) => {
         if (connection.current !== session) return;
@@ -566,6 +578,8 @@ export function LoanAgentDemo({
           case "ended":
             connection.current = null;
             setEndedAt(Date.now());
+            setDemoTimeNotice(null);
+            setCallNotice(terminalNotice);
             setCallState(failed ? "disconnected" : "ended");
             break;
         }
@@ -593,7 +607,12 @@ export function LoanAgentDemo({
           setCallState("listening");
           setCallNotice(null);
         }
-        if (event.type === "notice") {
+        if (event.type === "notice" && event.code === "demo_time_remaining") {
+          setDemoTimeNotice("About 1 minute left in this demo.");
+        } else if (event.type === "notice" && event.code === "demo_ending") {
+          setCallNotice(null);
+          setDemoTimeNotice("The demo is ending.");
+        } else if (event.type === "notice") {
           setCallNotice(
             [
               "native_audio_unverified",
@@ -606,20 +625,30 @@ export function LoanAgentDemo({
                 : "Please repeat your answer.",
           );
         }
-        if (
-          event.type === "ended" &&
-          (event.reason === "timeout" || event.reason === "limit")
-        ) {
-          setCallNotice(
-            "The call reached its limit. You can start a new call.",
-          );
+        if (event.type === "ended") {
+          setCallNotice(null);
+        }
+        if (event.type === "ended" && event.reason === "timeout") {
+          terminalNotice = "Your free demo session has ended.";
+        }
+        if (event.type === "ended" && event.reason === "limit") {
+          terminalNotice =
+            "The call reached its turn limit. You can start a new call.";
+        }
+        if (event.type === "ended" && event.reason === "usage_limit") {
+          terminalNotice =
+            "The call reached its voice usage limit. You can start a new call.";
         }
         if (event.type === "ended" && event.reason === "silence") {
-          setCallNotice("The call ended after a pause. You can call again.");
+          terminalNotice = "The call ended after a pause. You can call again.";
         }
         if (event.type === "error") {
           failed = true;
           setCallError(publicCallError(event.code));
+        }
+        if (event.type === "ended" && event.reason === "failure" && !failed) {
+          failed = true;
+          setCallError(publicCallError("audio_unavailable"));
         }
         if (
           event.type === "browser_ended" &&
@@ -807,13 +836,17 @@ export function LoanAgentDemo({
           </div>
 
           <div className="loan-call-actions">
-            {callError || callNotice || (inCall && silentInput) ? (
+            {callError ||
+            callNotice ||
+            demoTimeNotice ||
+            (inCall && silentInput) ? (
               <p
                 role={callError ? "alert" : "status"}
                 className="loan-call-notice"
               >
                 {callError ||
                   callNotice ||
+                  demoTimeNotice ||
                   "Your microphone is sending silence. Check your input or choose another microphone for your next call."}
               </p>
             ) : null}
