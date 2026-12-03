@@ -8,5 +8,7 @@ export const metadata: Metadata = {
 };
 
 export default function AnalyticsPage() {
-  return <AnalyticsDashboard apiBase={process.env.NEXT_PUBLIC_BAKA_API_URL ?? "http://127.0.0.1:8000"} />;
+  return (
+    <AnalyticsDashboard apiBase={process.env.NEXT_PUBLIC_BAKA_API_URL ?? ""} />
+  );
 }
