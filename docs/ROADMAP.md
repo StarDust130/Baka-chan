@@ -219,14 +219,14 @@ Agents retrieve accurate, relevant information from their own knowledge bases, m
 | Audio format normalization | Capture worklet emits mono 16 kHz PCM16 LE. Playback worklet consumes 24 kHz PCM16. Live provider recognized English. |
 | Session initialization | Public greeting and ready event observed. Private authentication covered separately by fixtures. |
 | Realtime transcription | English utterances handled. Automatic Hindi recognition produced an unsupported transcript in the baseline. |
-| Function calling integration | Native Qwen function calls are correlated to the caller turn, checked by the reducer and evidence rules, returned as function outputs and followed by one continuation in offline tests. |
-| Validated tool-result delivery | Reducer, evidence checks and provider tool-result path exercised by fixtures. See the audit for live outcomes. |
+| Function calling integration | Native Qwen function calls are correlated to the caller turn, validated by the backend and reducer, returned as function outputs and followed by one continuation in offline tests. |
+| Validated tool-result delivery | Reducer, permission checks and provider tool-result path exercised by fixtures. See the audit for live outcomes. |
 | Voice activity and turn detection | Three fixture utterances produced VAD events in the initial Brave call. |
 | Barge-in and interruptions | Browser queue flush exercised. Physical overlap and acoustic stop time require listening. |
 | Response cancellation | Local generation retirement is tested. Upstream Qwen cancellation depends on speech VAD. |
 | Playback buffer management | Worklet acknowledges render consumption and clears stale generations. |
 | Bounded audio queues | Browser upload/playback and provider limits have fixture coverage. Sustained live load remains open. |
-| Silence handling | Qwen semantic VAD handles pauses and automatic replies. The public deadline handles elapsed time; real-device turn timing remains open. |
+| Silence handling | Qwen handles caller turn detection. A browser playback drain receipt starts the six-second silence interval. Provider progress and tool execution have separate deadlines. Real-device turn timing remains open. |
 | Connection heartbeat | WebSocket ping interval and timeout configured upstream. Live heartbeat-loss recovery not measured. |
 | Session timeout and cleanup | Per-session deadlines and resource disposal exercised by fixtures. |
 | Usage and cost tracking | Token usage comes from the provider. Monetary cost is available only with explicit provider reporting. |
