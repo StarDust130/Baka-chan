@@ -79,13 +79,52 @@ def test_every_field_required(missing):
     [
         ("property_type", "agricultural"),
         ("original_documents", False),
+        ("occupation", "unemployed"),
         ("income_mode", "cash"),
+        ("income_mode", "no_income"),
         ("tenure", 2),
         ("tenure", 16),
     ],
 )
 def test_disqualifiers(key, value):
     assert collect(interested(), **{key: value}).outcome == "ineligible"
+
+
+@pytest.mark.parametrize(
+    "key,value", [("occupation", "unemployed"), ("income_mode", "no_income")]
+)
+def test_unemployment_and_no_income_require_confirmed_evidence(key, value):
+    s = interested()
+    collect(s, **{name: answer for name, answer in VALID.items() if name != key})
+    tentative = event(
+        s, "collect_information", answers={key: dict(value=value, confirmed=False)}
+    ).model_copy(update={"evidence_id": "unclear-turn"})
+    assert s.apply(tentative).outcome is None
+    same_turn = event(
+        s, "collect_information", answers={key: dict(value=value, confirmed=True)}
+    ).model_copy(update={"evidence_id": "unclear-turn"})
+    assert s.apply(same_turn).outcome is None
+    with pytest.raises(Rejected):
+        act(s, "handoff")
+    assert collect(s, **{key: value}).outcome == "ineligible"
+
+
+@pytest.mark.parametrize(
+    "key,value", [("occupation", "unemployed"), ("income_mode", "no_income")]
+)
+def test_conflicting_ineligibility_fact_requires_clarification(key, value):
+    s = interested()
+    collect(s, **VALID)
+    conflict = collect(s, **{key: value})
+    assert conflict.outcome is None
+    assert not conflict.facts[key].confirmed
+    assert collect(s, **{key: value}).outcome == "ineligible"
+
+
+@pytest.mark.parametrize("reason", ["declined", "incomplete"])
+def test_screening_exit_reports_the_callers_reason(reason):
+    s = interested()
+    assert act(s, "end_session", reason=reason).outcome == reason
 
 
 def test_cap_and_correction():
