@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 from base64 import b64decode, b64encode
 from binascii import Error as Base64Error
 from collections.abc import AsyncGenerator, Mapping
@@ -143,6 +144,19 @@ async def _receive(ws: Connection) -> dict[str, object]:
     return _decode_event(await ws.recv())
 
 
+def _diagnostic_error_label(value: object) -> str | None:
+    if value is None:
+        return None
+    if (
+        isinstance(value, str)
+        and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,63}", value)
+        and not re.search(r"(?i)(?:sk[_-]|ek[_-]|bearer|token[_-])", value)
+        and redact(value) == value
+    ):
+        return value
+    return "unrecognized"
+
+
 def _decode_event(raw: str | bytes) -> dict[str, object]:
     if not isinstance(raw, str) or len(raw) > MAX_PROVIDER_MESSAGE:
         raise VoiceError("provider_protocol", "Voice provider sent an invalid message.")
@@ -155,7 +169,23 @@ def _decode_event(raw: str | bytes) -> dict[str, object]:
     if not _string(event.get("type")):
         raise VoiceError("provider_protocol", "Voice provider sent an invalid event.")
     if event["type"] == "error":
-        if _object(event.get("error")).get("code") == "insufficient_credits":
+        error = _object(event.get("error"))
+        # Provider errors can be rejected commands or fatal session failures.
+        # Preserve only bounded protocol identifiers, never the raw message,
+        # arguments, transcript or audio. Unknown errors still fail safely.
+        structlog.get_logger().warning(
+            "voice.provider_rejected_event",
+            provider_code=_diagnostic_error_label(error.get("code")),
+            provider_type=_diagnostic_error_label(error.get("type")),
+            provider_param=_diagnostic_error_label(error.get("param")),
+            provider_event_id_hash=_identifier(_string(event.get("event_id")))
+            if _string(event.get("event_id"))
+            else None,
+            rejected_event_id_hash=_identifier(_string(error.get("event_id")))
+            if _string(error.get("event_id"))
+            else None,
+        )
+        if error.get("code") == "insufficient_credits":
             raise VoiceError(
                 "provider_usage_limit", "Voice provider reached its usage limit."
             )
