@@ -710,35 +710,30 @@
 .dashboard-hire-card {
   position: relative;
   display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 16px;
-  border: 1px solid rgba(128, 128, 128, 0.18);
-  border-radius: 14px;
-  background: rgba(128, 128, 128, 0.04);
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 11px;
+  background: var(--dashboard-card-surface);
   overflow: hidden;
-  transition:
-    border-color 200ms ease,
-    background 200ms ease;
-}
-
-.dashboard-hire-card:hover {
-  border-color: rgba(237, 67, 43, 0.4);
-  background: rgba(237, 67, 43, 0.025);
 }
 
 .dashboard-hire-card__art {
-  flex-shrink: 0;
+  flex: 0 0 54px;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  width: 54px;
+  height: 54px;
 }
 
 .dashboard-hire-card__image {
-  width: 88px;
-  height: 88px;
+  display: block;
+  width: 54px;
+  height: 54px;
   object-fit: contain;
-  border-radius: 8px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 11px;
+  background: var(--dashboard-card-surface);
   user-select: none;
   pointer-events: none;
 }
@@ -752,14 +747,15 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 8px;
+  min-height: 19px;
+  margin-bottom: 4px;
 }
 
 .dashboard-hire-card__status {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 10px;
+  font-size: 8px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -776,50 +772,37 @@
 }
 
 .dashboard-hire-card h2 {
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 600;
-  line-height: 1.4;
-  margin: 0 0 5px;
+  line-height: 1.35;
+  margin: 0 0 3px;
 }
 
 .dashboard-hire-card p {
-  font-size: 12px;
-  line-height: 1.5;
-  opacity: 0.65;
-  margin: 0 0 12px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--text-tertiary);
+  margin: 0 0 7px;
 }
 
 .dashboard-hire-card__link {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 12px;
-  background: #ed432b;
-  color: #fff;
-  border-radius: 6px;
-  font-size: 12px;
+  gap: 6px;
+  padding: 6px 9px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-radius: 7px;
+  font-size: 10.5px;
   font-weight: 600;
   text-decoration: none;
-  transition: background 150ms ease;
-}
-
-.dashboard-hire-card__link:hover {
-  background: #d93822;
-}
-
-.dashboard-hire-card__link span {
-  transition: transform 150ms ease;
-}
-
-.dashboard-hire-card__link:hover span {
-  transform: translate(2px, -2px);
 }
 
 .dashboard-hire-card__dismiss {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   border: 0;
   border-radius: 5px;
   background: transparent;
@@ -831,6 +814,10 @@
 .dashboard-hire-card__dismiss:hover {
   opacity: 1;
   background: rgba(128, 128, 128, 0.1);
+}
+
+.dashboard-sidebar--collapsed .dashboard-hire-card {
+  display: none;
 }
 
 @keyframes hire-pulse {

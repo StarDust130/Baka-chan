@@ -8,7 +8,6 @@ import {
   useOrganizationList,
   useUser,
 } from "@clerk/nextjs";
-import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowUpRight } from "lucide-react";
@@ -257,26 +256,9 @@ function NavigationLink({
 function HireMeCard({ onDismiss }: { onDismiss: () => void }) {
   const email = "csyadav0513@gmail.com";
 
-  const subject = "🚀 You're hired. No plot twists.";
-
-  const body = `Hey Chandrashekhar!
-
-Wow. We love what you've built.
-
-No interviews. No endless rounds. No bullshit.
-You're exactly who we've been looking for.
-
-Welcome aboard, champ. 🏆
-
-So... when can you start?`;
-
-  const hireUrl = `https://mail.google.com/mail/?${new URLSearchParams({
-    view: "cm",
-    fs: "1",
-    to: email,
-    su: subject,
-    body,
-  }).toString()}`;
+  const subject = "Let’s work together";
+  const body = "Hi Chandrashekhar,\n\nI’d love to talk about a project.\n";
+  const hireUrl = `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 
   return (
     <aside
@@ -290,7 +272,7 @@ So... when can you start?`;
         />
 
         <img
-          src="https://media1.giphy.com/media/v1.Y2lkPTc5MGI3NjExc3l5M200b2pobDZpeGYzeDdwdDNjbDh6NHdsYXBsaGNrbmJiN3RycyZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/11lxCeKo6cHkJy/giphy.gif"
+          src="https://i.gifer.com/origin/49/496f9a6a929b4f78bcf8cc15da25eabc_w200.webp"
           alt=""
           width={88}
           height={88}
@@ -319,18 +301,13 @@ So... when can you start?`;
           </AnimateIcon>
         </div>
 
-        <h2>Imagine what I could build for you.</h2>
+       <h2>Love this MVP?</h2>
 
-        <p>
-          One developer. Too many ideas.
-          Currently looking for my next adventure.
-        </p>
+<p>Let's work together.</p>
 
         <a
           className="dashboard-hire-card__link"
           href={hireUrl}
-          target="_blank"
-          rel="noopener noreferrer"
         >
           Hire me <span aria-hidden="true">↗</span>
         </a>
