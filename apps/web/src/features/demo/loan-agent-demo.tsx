@@ -12,6 +12,10 @@ import {
   VolumeX,
 } from "lucide-react";
 import { AnimateIcon } from "@animate-ui/react/icons";
+import {
+  VoiceConnection,
+  type BrowserAudioDiagnostics,
+} from "../../app/voice-connection";
 import { AudioLines } from "../../components/animate-ui/icons/hugeicons/audio-lines";
 import { PhoneCall } from "../../components/animate-ui/icons/hugeicons/phone-call";
 import { Brand } from "../../components/shared/brand";
@@ -22,8 +26,10 @@ export type LoanCallState =
   | "idle"
   | "connecting"
   | "listening"
+  | "thinking"
   | "speaking"
   | "interrupted"
+  | "ending"
   | "disconnected"
   | "ended";
 
@@ -36,21 +42,20 @@ const callStateLabels: Record<LoanCallState, string> = {
   idle: "Not connected",
   connecting: "Connecting",
   listening: "Listening",
+  thinking: "Preparing response",
   speaking: "Aangan is speaking",
   interrupted: "Interrupted",
-  disconnected: "Connection lost",
+  ending: "Ending call",
+  disconnected: "Call failed",
   ended: "Call ended",
 };
 
-const callStateHints: Record<LoanCallState, string> = {
-  idle: "Browser calling isn't connected in this preview.",
-  connecting: "Setting up a private line…",
-  listening: "Go ahead — I'm listening.",
-  speaking: "Aangan is responding.",
-  interrupted: "One moment…",
-  disconnected: "The line dropped. Try again.",
-  ended: "Call ended.",
-};
+const connectedStates: LoanCallState[] = [
+  "listening",
+  "thinking",
+  "speaking",
+  "interrupted",
+];
 
 function useSmoothLevel(ref: RefObject<HTMLDivElement | null>, target: number) {
   const valueRef = useRef(0);
@@ -196,7 +201,6 @@ const MUTED_CIRCLE =
 
 export function CallControls({
   state,
-  previewOnly = false,
   microphoneMuted = false,
   speakerMuted = false,
   onStartCall,
@@ -205,7 +209,6 @@ export function CallControls({
   onEndCall,
 }: {
   state: LoanCallState;
-  previewOnly?: boolean;
   microphoneMuted?: boolean;
   speakerMuted?: boolean;
   onStartCall?: () => void;
@@ -213,15 +216,11 @@ export function CallControls({
   onToggleSpeaker?: () => void;
   onEndCall?: () => void;
 }) {
-  const connected =
-    previewOnly || ["listening", "speaking", "interrupted"].includes(state);
+  const connected = connectedStates.includes(state);
   const startLabel =
     state === "ended" || state === "disconnected" ? "Call again" : "Start call";
 
-  if (
-    !previewOnly &&
-    (state === "idle" || state === "ended" || state === "disconnected")
-  ) {
+  if (state === "idle" || state === "ended" || state === "disconnected") {
     return (
       <div
         className="loan-call-control-group flex justify-center"
@@ -232,8 +231,9 @@ export function CallControls({
           <button
             type="button"
             onClick={onStartCall}
+            disabled={!onStartCall}
             aria-label={startLabel}
-            className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-call-ready px-6 text-sm font-medium text-white shadow-[0_8px_24px_-12px_rgba(38,115,79,0.5)] transition-colors duration-150 hover:bg-call-ready-hover active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-call-ready focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+            className={START_CALL_CLASS}
           >
             <PhoneCall aria-hidden="true" size={18} />
             {startLabel}
@@ -243,7 +243,7 @@ export function CallControls({
     );
   }
 
-  if (!previewOnly && state === "connecting") {
+  if (state === "connecting") {
     if (!onEndCall) return null;
     return (
       <div
@@ -272,7 +272,7 @@ export function CallControls({
 
   return (
     <div
-      className="loan-call-control-group flex items-start justify-center gap-6 sm:gap-8"
+      className="loan-call-control-group loan-call-control-dock"
       role="group"
       aria-label="Call controls"
     >
@@ -296,7 +296,7 @@ export function CallControls({
           </button>
         </AnimateIcon>
         <span className="text-[11px] text-ink-muted">
-          {microphoneMuted ? "Unmute" : "Mute"}
+          {microphoneMuted ? "Mic off" : "Mic"}
         </span>
       </div>
 
@@ -333,115 +333,391 @@ export function CallControls({
           </button>
         </AnimateIcon>
         <span className="text-[11px] text-ink-muted">
-          {speakerMuted ? "Unmute" : "Speaker"}
+          {speakerMuted ? "Speaker off" : "Speaker"}
         </span>
       </div>
     </div>
   );
 }
 
-function PhoneCallOption({ phone }: { phone: LoanDemoPhone | null }) {
+function PhoneCallOption({ phone }: { phone: LoanDemoPhone }) {
   return (
-    <section
-      className="flex flex-col items-center gap-2 pt-2 text-center"
-      aria-labelledby="loan-demo-phone-title"
+    <a
+      href={phone.href}
+      className="loan-call-phone inline-flex items-center gap-1.5 text-xs text-ink-muted transition-colors hover:text-ink"
     >
-      <h2
-        id="loan-demo-phone-title"
-        className="text-xs font-medium uppercase tracking-[0.14em] text-ink-muted"
-      >
-        Prefer a phone call?
-      </h2>
-      {phone ? (
-        <a
-          href={phone.href}
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-ink underline-offset-4 transition-colors hover:text-accent hover:underline"
-        >
-          <Phone aria-hidden="true" size={14} />
-          {phone.display}
-        </a>
-      ) : (
-        <span className="text-sm text-ink-muted">Coming soon</span>
-      )}
-    </section>
+      <Phone aria-hidden="true" size={14} />
+      Call {phone.display}
+    </a>
   );
 }
 
-export type LoanAgentDemoProps = {
+type LoanAgentDemoProps = {
   phone: LoanDemoPhone | null;
-  callState?: LoanCallState;
-  connectedAt?: number | null;
-  audioLevel?: number;
-  microphoneLevel?: number;
-  agentAudioLevel?: number;
-  endedAt?: number | null;
-  microphoneMuted?: boolean;
-  speakerMuted?: boolean;
-  onStartCall?: () => void;
-  onToggleMicrophone?: () => void;
-  onToggleSpeaker?: () => void;
-  onEndCall?: () => void;
+  apiBase: string;
+  showDiagnostics?: boolean;
 };
+
+const START_CALL_CLASS =
+  "inline-flex h-12 items-center justify-center gap-2 rounded-full bg-call-ready px-6 text-sm font-medium text-white shadow-[0_8px_24px_-12px_rgba(38,115,79,0.5)] transition-colors duration-150 hover:bg-call-ready-hover active:scale-[0.98] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-call-ready focus-visible:ring-offset-2 focus-visible:ring-offset-canvas";
+
+const initialDiagnostics = {
+  speechStarts: 0,
+  userSpeaking: false,
+  completedTurns: 0,
+  latestLatency: null as number | null,
+  totalLatency: 0,
+  latencySamples: 0,
+  errorCode: null as string | null,
+  endReason: null as string | null,
+  clearLatency: null as number | null,
+  inferenceTokens: null as number | null,
+  sessionId: null as string | null,
+};
+
+const aanganPath = "/agents/public/aangan";
+
+type VoiceChoice = { name: string; gender?: string; description?: string };
+type VoiceCatalog = { default: string; voices: VoiceChoice[] };
+
+function measuredNumber(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null;
+}
+
+function diagnosticCode(value: unknown) {
+  return typeof value === "string" && /^[a-z0-9_]{1,64}$/.test(value)
+    ? value
+    : "unknown";
+}
+
+function publicCallError(code: unknown) {
+  switch (code) {
+    case "microphone_denied":
+      return "Allow microphone access in your browser and try again.";
+    case "microphone_unavailable":
+      return "Open this demo on HTTPS or localhost and check that a microphone is connected.";
+    case "microphone_device_unavailable":
+      return "Choose an available microphone or System default and try again.";
+    case "microphone_lost":
+      return "Check that your microphone is connected and try again.";
+    case "startup_timeout":
+      return "The call took too long to connect. Check browser microphone permissions and your network, then try again.";
+    case "capture_backpressure":
+    case "playback_backpressure":
+    case "audio_processor_error":
+      return "Browser audio stopped keeping up. Close other audio-heavy tabs and try again.";
+    case "upload_backpressure":
+    case "socket_error":
+    case "connection_interrupted":
+      return "The voice connection was interrupted. Check your network and try again.";
+    case "demo_busy":
+      return "Asha is on another call. Try again shortly.";
+    case "demo_rate_limit":
+      return "Too many calls. Try again in a minute.";
+    case "session_timeout":
+      return "The call reached its time limit. You can start a new call.";
+    default:
+      return "The voice connection failed. Try starting a new call.";
+  }
+}
 
 export function LoanAgentDemo({
   phone,
-  callState = "idle",
-  connectedAt = null,
-  audioLevel = 0,
-  microphoneLevel,
-  agentAudioLevel,
-  endedAt = null,
-  microphoneMuted = false,
-  speakerMuted = false,
-  onStartCall,
-  onToggleMicrophone,
-  onToggleSpeaker,
-  onEndCall,
+  apiBase,
+  showDiagnostics = false,
 }: LoanAgentDemoProps) {
+  const connection = useRef<VoiceConnection | null>(null);
+  const [callState, setCallState] = useState<LoanCallState>("idle");
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [connectedAt, setConnectedAt] = useState<number | null>(null);
+  const [endedAt, setEndedAt] = useState<number | null>(null);
   const [callNotice, setCallNotice] = useState<string | null>(null);
-  const [previewControlsVisible, setPreviewControlsVisible] = useState(false);
-  const [previewMicrophoneMuted, setPreviewMicrophoneMuted] = useState(false);
-  const [previewSpeakerMuted, setPreviewSpeakerMuted] = useState(false);
-  const activeCall = ["listening", "speaking", "interrupted"].includes(
-    callState,
+  const [callError, setCallError] = useState<string | null>(null);
+  const [microphoneMuted, setMicrophoneMuted] = useState(false);
+  const [speakerMuted, setSpeakerMuted] = useState(false);
+  const [microphoneLevel, setMicrophoneLevel] = useState(0);
+  const [agentAudioLevel, setAgentAudioLevel] = useState(0);
+  const [diagnostics, setDiagnostics] = useState(initialDiagnostics);
+  const [audioDiagnostics, setAudioDiagnostics] =
+    useState<BrowserAudioDiagnostics | null>(null);
+  const [silentInput, setSilentInput] = useState(false);
+  const [catalog, setCatalog] = useState<VoiceCatalog | null>(null);
+  const [catalogUnavailable, setCatalogUnavailable] = useState(false);
+  const [voice, setVoice] = useState("");
+  const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([]);
+  const [microphoneId, setMicrophoneId] = useState("");
+  const muted = callState === "speaking" ? speakerMuted : microphoneMuted;
+  const inCall =
+    connectedStates.includes(callState) ||
+    callState === "connecting" ||
+    callState === "ending";
+  const statusLabel =
+    callState === "listening" && microphoneMuted
+      ? "Microphone muted"
+      : callStateLabels[callState];
+  const selectedVoice = catalog?.voices.find(
+    (choice) => choice.name === (voice || catalog.default),
   );
-  const completedCall = callState === "disconnected" || callState === "ended";
-  const previewControls = !onStartCall && previewControlsVisible;
-  const displayedMicrophoneMuted =
-    microphoneMuted || (previewControls && previewMicrophoneMuted);
-  const displayedSpeakerMuted =
-    speakerMuted || (previewControls && previewSpeakerMuted);
-  const muted = displayedMicrophoneMuted || displayedSpeakerMuted;
+  const selectedMicrophone = microphones.some(
+    (device) => device.deviceId === microphoneId,
+  )
+    ? microphoneId
+    : "";
 
-  function explainUnavailableCall() {
-    if (onStartCall) {
-      setCallNotice(null);
-      onStartCall();
-    } else {
-      setPreviewControlsVisible(true);
-      setPreviewMicrophoneMuted(false);
-      setPreviewSpeakerMuted(false);
-      setCallNotice(
-        "UI-only preview. No call was placed and no microphone was accessed.",
-      );
-    }
-  }
+  useEffect(() => {
+    const controller = new AbortController();
+    const deadline = window.setTimeout(() => controller.abort(), 5_000);
+    let active = true;
+    void fetch(`${apiBase.replace(/\/+$/, "")}/api/v1${aanganPath}/voices`, {
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Voice catalog unavailable");
+        const data: VoiceCatalog = await response.json();
+        if (!data.voices?.some((choice) => choice.name === data.default))
+          throw new Error("Invalid voice catalog");
+        if (active) {
+          setCatalog(data);
+          setCatalogUnavailable(false);
+        }
+      })
+      .catch(() => {
+        if (active) setCatalogUnavailable(true);
+      })
+      .finally(() => window.clearTimeout(deadline));
+    return () => {
+      active = false;
+      window.clearTimeout(deadline);
+      controller.abort();
+    };
+  }, [apiBase]);
 
-  function endCall() {
-    if (previewControls) {
-      setPreviewControlsVisible(false);
-      setPreviewMicrophoneMuted(false);
-      setPreviewSpeakerMuted(false);
-      setCallNotice(null);
-      return;
+  useEffect(() => {
+    const devices = navigator.mediaDevices;
+    if (!devices?.enumerateDevices) return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const available = await devices.enumerateDevices();
+        if (active)
+          setMicrophones(
+            available.filter(
+              (device) =>
+                device.kind === "audioinput" &&
+                device.deviceId &&
+                device.deviceId !== "default" &&
+                device.deviceId !== "communications",
+            ),
+          );
+      } catch {
+        if (active) setMicrophones([]);
+      }
+    };
+    void refresh();
+    devices.addEventListener("devicechange", refresh);
+    return () => {
+      active = false;
+      devices.removeEventListener("devicechange", refresh);
+    };
+  }, [inCall, connectedAt]);
+
+  useEffect(
+    () => () => {
+      const session = connection.current;
+      connection.current = null;
+      session?.dispose();
+    },
+    [],
+  );
+
+  function startCall() {
+    if (connection.current) return;
+    if (showDiagnostics) {
+      setStartedAt(Date.now());
+      setDiagnostics(initialDiagnostics);
+      setAudioDiagnostics(null);
     }
-    onEndCall?.();
+    setConnectedAt(null);
+    setEndedAt(null);
+    setCallNotice(null);
+    setCallError(null);
+    setMicrophoneMuted(false);
+    setSpeakerMuted(false);
+    setMicrophoneLevel(0);
+    setAgentAudioLevel(0);
+    setSilentInput(false);
+
+    let failed = false;
+    let waitingForReply = false;
+    const session = new VoiceConnection({
+      status: (status) => {
+        if (connection.current !== session) return;
+        switch (status) {
+          case "connecting":
+          case "ending":
+            setCallState(status);
+            break;
+          case "ready":
+            setConnectedAt(Date.now());
+            setCallState("listening");
+            break;
+          case "ended":
+            connection.current = null;
+            setEndedAt(Date.now());
+            setCallState(failed ? "disconnected" : "ended");
+            break;
+        }
+      },
+      activity: (activity) => {
+        if (connection.current === session) setCallState(activity);
+      },
+      levels: (microphone, speaker) => {
+        if (connection.current !== session) return;
+        setMicrophoneLevel(microphone);
+        setAgentAudioLevel(speaker);
+      },
+      diagnostics: showDiagnostics
+        ? (snapshot) => {
+            if (connection.current === session) setAudioDiagnostics(snapshot);
+          }
+        : undefined,
+      silentInput: (silent) => {
+        if (connection.current === session) setSilentInput(silent);
+      },
+      event: (event) => {
+        if (connection.current !== session) return;
+        if (event.type === "interrupted") setCallState("interrupted");
+        if (event.type === "speech_started") {
+          setCallState("listening");
+          setCallNotice(null);
+        }
+        if (event.type === "notice") {
+          setCallNotice(
+            [
+              "native_audio_unverified",
+              "native_audio_interrupted",
+              "native_response_busy",
+            ].includes(String(event.code))
+              ? "Asha’s audio could not play. You can ask her to continue."
+              : event.code === "response_timed_out"
+                ? "Asha did not respond in time. Please repeat your answer."
+                : "Please repeat your answer.",
+          );
+        }
+        if (
+          event.type === "ended" &&
+          (event.reason === "timeout" || event.reason === "limit")
+        ) {
+          setCallNotice(
+            "The call reached its limit. You can start a new call.",
+          );
+        }
+        if (event.type === "ended" && event.reason === "silence") {
+          setCallNotice("The call ended after a pause. You can call again.");
+        }
+        if (event.type === "error") {
+          failed = true;
+          setCallError(publicCallError(event.code));
+        }
+        if (
+          event.type === "browser_ended" &&
+          event.reason !== "cancelled_before_ready" &&
+          !failed
+        ) {
+          failed = true;
+          setCallError("The server did not confirm the end of the call.");
+        }
+        if (!showDiagnostics) return;
+        switch (event.type) {
+          case "speech_started":
+            waitingForReply = false;
+            setDiagnostics((current) => ({
+              ...current,
+              speechStarts: current.speechStarts + 1,
+              userSpeaking: true,
+            }));
+            break;
+          case "speech_stopped":
+            waitingForReply = true;
+            setDiagnostics((current) => ({ ...current, userSpeaking: false }));
+            break;
+          case "output_finished":
+            if (!waitingForReply) break;
+            waitingForReply = false;
+            setDiagnostics((current) => ({
+              ...current,
+              completedTurns: current.completedTurns + 1,
+            }));
+            break;
+          case "browser_metrics": {
+            const latency = measuredNumber(
+              event.speech_stop_received_to_render_ms,
+            );
+            const clearLatency = measuredNumber(event.playback_clear_ms);
+            if (latency !== null || clearLatency !== null)
+              setDiagnostics((current) => ({
+                ...current,
+                latestLatency: latency ?? current.latestLatency,
+                totalLatency: current.totalLatency + (latency ?? 0),
+                latencySamples:
+                  current.latencySamples + Number(latency !== null),
+                clearLatency: clearLatency ?? current.clearLatency,
+              }));
+            break;
+          }
+          case "ready":
+            if (
+              typeof event.session_id === "string" &&
+              /^[a-z0-9-]{1,64}$/i.test(event.session_id)
+            ) {
+              const sessionId = event.session_id;
+              setDiagnostics((current) => ({ ...current, sessionId }));
+            }
+            break;
+          case "metrics": {
+            const inferenceTokens = measuredNumber(
+              event.session_inference_tokens ?? event.inference_tokens,
+            );
+            if (inferenceTokens !== null)
+              setDiagnostics((current) => ({
+                ...current,
+                inferenceTokens,
+              }));
+            break;
+          }
+          case "notice":
+          case "error":
+            setDiagnostics((current) => ({
+              ...current,
+              errorCode: diagnosticCode(event.code),
+            }));
+            break;
+          case "ended":
+          case "browser_ended":
+            setDiagnostics((current) => ({
+              ...current,
+              endReason: diagnosticCode(event.reason),
+            }));
+            break;
+        }
+      },
+    });
+    connection.current = session;
+    void session.start(apiBase, aanganPath, undefined, undefined, {
+      voice:
+        selectedVoice?.name === catalog?.default
+          ? undefined
+          : selectedVoice?.name,
+      microphoneId: selectedMicrophone || undefined,
+    });
   }
 
   return (
     <div className="flex min-h-dvh flex-col bg-canvas text-ink antialiased">
-      <header className="loan-demo-header h-16 shrink-0">
-        <div className="mx-auto flex h-full max-w-6xl items-center justify-between px-4 sm:px-6">
+      <header className="loan-demo-header shrink-0">
+        <div className="mx-auto flex min-h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
           <Link
             href="/"
             aria-label="Baka-chan home"
@@ -481,104 +757,278 @@ export function LoanAgentDemo({
         id="main"
         className="loan-demo-main flex flex-1 flex-col items-center justify-center px-5 py-6 sm:py-10"
       >
-        <div className="flex w-full max-w-[480px] flex-col items-center">
-          <h1 className="text-center text-[22px] font-semibold tracking-tight text-ink sm:text-2xl">
-            Aangan Loan Assistant
-          </h1>
-
-          <div className="mt-3 flex items-center gap-2.5 text-xs text-ink-muted">
-            <span
-              className="status-dot h-1.5 w-1.5 shrink-0 rounded-full"
-              data-call-state={callState}
-              data-muted={muted}
-              aria-hidden="true"
-            />
-            <span
-              className="flex items-center gap-1.5"
-              role="status"
-              aria-live="polite"
-            >
-              <AudioLines
-                aria-hidden="true"
-                size={13}
-                animate={
-                  (callState === "listening" || callState === "speaking") &&
-                  !muted
-                }
-              />
-              {previewControls
-                ? "UI preview · not connected"
-                : callStateLabels[callState]}
-            </span>
-
-            {(activeCall || completedCall) && connectedAt !== null ? (
-              <>
+        <section className="loan-call-panel" aria-labelledby="loan-call-title">
+          <div className="loan-call-heading">
+            <h1 id="loan-call-title">Aangan Loan Assistant</h1>
+            {callState === "idle" ? (
+              <p>
+                Try a sample loan conversation with AI in English, Hindi, or
+                Hinglish.
+              </p>
+            ) : (
+              <div className="loan-call-status">
                 <span
-                  className="h-3 w-px bg-ink/15 dark:bg-white/15"
+                  className="status-dot h-1.5 w-1.5 shrink-0 rounded-full"
+                  data-call-state={callState}
+                  data-muted={muted}
                   aria-hidden="true"
                 />
-                <CallTimer
-                  connectedAt={connectedAt}
-                  endedAt={completedCall ? endedAt : null}
-                />
-              </>
-            ) : null}
+                <span className="flex items-center gap-1.5" role="status">
+                  <AudioLines
+                    aria-hidden="true"
+                    size={13}
+                    animate={
+                      (callState === "listening" || callState === "speaking") &&
+                      !muted
+                    }
+                  />
+                  {statusLabel}
+                </span>
+                {connectedAt !== null && (
+                  <>
+                    <span
+                      className="loan-call-status-divider"
+                      aria-hidden="true"
+                    />
+                    <CallTimer connectedAt={connectedAt} endedAt={endedAt} />
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
-          <div className="voice-stage my-8 sm:my-10">
+          <div className="loan-call-stage">
             <CallVisualizer
               state={callState}
-              audioLevel={audioLevel}
               microphoneLevel={microphoneLevel}
               agentAudioLevel={agentAudioLevel}
               muted={muted}
             />
           </div>
 
-          <p
-            key={callState}
-            className="voice-state-hint mb-8 min-h-[1.25rem] animate-hint-fade text-center text-sm text-ink-muted"
-          >
-            {callStateHints[callState]}
-          </p>
+          <div className="loan-call-actions">
+            {callError || callNotice || (inCall && silentInput) ? (
+              <p
+                role={callError ? "alert" : "status"}
+                className="loan-call-notice"
+              >
+                {callError ||
+                  callNotice ||
+                  "Your microphone is sending silence. Check your input or choose another microphone for your next call."}
+              </p>
+            ) : null}
 
-          <CallControls
-            state={callState}
-            previewOnly={previewControls}
-            microphoneMuted={displayedMicrophoneMuted}
-            speakerMuted={displayedSpeakerMuted}
-            onStartCall={explainUnavailableCall}
-            onToggleMicrophone={
-              previewControls
-                ? () => setPreviewMicrophoneMuted((muted) => !muted)
-                : onToggleMicrophone
-            }
-            onToggleSpeaker={
-              previewControls
-                ? () => setPreviewSpeakerMuted((muted) => !muted)
-                : onToggleSpeaker
-            }
-            onEndCall={previewControls ? endCall : onEndCall}
-          />
-
-          {callNotice ? (
-            <p
-              role="status"
-              className="mt-6 max-w-[340px] text-center text-xs leading-relaxed text-ink-muted"
-            >
-              {callNotice}
-            </p>
-          ) : null}
-
-          <div className="phone-call-option-wrapper mt-10 w-full">
-            <PhoneCallOption phone={phone} />
+            <CallControls
+              state={callState}
+              microphoneMuted={microphoneMuted}
+              speakerMuted={speakerMuted}
+              onStartCall={startCall}
+              onToggleMicrophone={() => {
+                connection.current?.setMuted(!microphoneMuted);
+                setMicrophoneMuted(!microphoneMuted);
+              }}
+              onToggleSpeaker={() => {
+                connection.current?.setSpeakerMuted(!speakerMuted);
+                setSpeakerMuted(!speakerMuted);
+              }}
+              onEndCall={() => connection.current?.end()}
+            />
+            {phone && !inCall ? <PhoneCallOption phone={phone} /> : null}
           </div>
-        </div>
+
+          <div className="loan-call-preferences">
+            <label className="loan-call-preference">
+              <span>
+                <AudioLines aria-hidden="true" size={14} /> Agent voice
+              </span>
+              <select
+                value={selectedVoice?.name ?? ""}
+                onChange={(event) => setVoice(event.target.value)}
+                disabled={!catalog}
+              >
+                {catalog ? (
+                  catalog.voices.map((choice) => (
+                    <option key={choice.name}>{choice.name}</option>
+                  ))
+                ) : (
+                  <option value="">Default voice</option>
+                )}
+              </select>
+            </label>
+            <label className="loan-call-preference">
+              <span>
+                <Mic aria-hidden="true" size={14} /> Microphone
+              </span>
+              <select
+                value={selectedMicrophone}
+                onChange={(event) => setMicrophoneId(event.target.value)}
+              >
+                <option value="">System default</option>
+                {microphones.map((device, index) => (
+                  <option key={device.deviceId} value={device.deviceId}>
+                    {device.label || `Microphone ${index + 1}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {(selectedVoice?.gender ||
+              selectedVoice?.description ||
+              catalogUnavailable ||
+              inCall) && (
+              <p className="loan-call-preferences-note">
+                {[
+                  selectedVoice?.gender,
+                  selectedVoice?.description,
+                  catalogUnavailable ? "Voice choices are unavailable." : null,
+                  inCall ? "Applies to your next call." : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            )}
+          </div>
+
+          {showDiagnostics && (
+            <details className="mt-5 w-full max-w-75 border-t border-ink/10 pt-3 text-left text-xs text-ink-muted">
+              <summary className="cursor-pointer text-center">
+                Session diagnostics
+              </summary>
+              <dl className="mt-3 grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2">
+                <dt>Connection</dt>
+                <dd>{statusLabel}</dd>
+                <dt>Microphone input</dt>
+                <dd>
+                  <meter
+                    aria-label="Microphone input level"
+                    min={0}
+                    max={1}
+                    value={inCall && !microphoneMuted ? microphoneLevel : 0}
+                  />
+                </dd>
+                <dt>Agent audio</dt>
+                <dd>
+                  <meter
+                    aria-label="Agent audio level"
+                    min={0}
+                    max={1}
+                    value={inCall && !speakerMuted ? agentAudioLevel : 0}
+                  />
+                </dd>
+                <dt>User speech detections</dt>
+                <dd>
+                  {diagnostics.speechStarts}
+                  {inCall && diagnostics.userSpeaking ? " · speaking" : ""}
+                </dd>
+                <dt>Completed turns</dt>
+                <dd>{diagnostics.completedTurns}</dd>
+                <dt>Latest response latency</dt>
+                <dd>
+                  {diagnostics.latestLatency === null
+                    ? "—"
+                    : `${diagnostics.latestLatency} ms`}
+                </dd>
+                <dt>Average response latency</dt>
+                <dd>
+                  {diagnostics.latencySamples
+                    ? `${Math.round(diagnostics.totalLatency / diagnostics.latencySamples)} ms`
+                    : "—"}
+                </dd>
+                <dt>Session duration</dt>
+                <dd>
+                  <CallTimer connectedAt={startedAt} endedAt={endedAt} />
+                </dd>
+                {audioDiagnostics && (
+                  <>
+                    <dt>WebSocket</dt>
+                    <dd>{audioDiagnostics.socketState}</dd>
+                    <dt>Microphone permission</dt>
+                    <dd>{audioDiagnostics.microphonePermission}</dd>
+                    <dt>Input device</dt>
+                    <dd className="max-w-44 break-words text-right">
+                      {audioDiagnostics.microphoneDevice || "—"}
+                    </dd>
+                    <dt>Audio context</dt>
+                    <dd>
+                      {audioDiagnostics.audioContext ?? "—"} ·{" "}
+                      {audioDiagnostics.contextSampleRate ?? "—"} Hz
+                    </dd>
+                    <dt>Input wire format</dt>
+                    <dd>16 kHz mono PCM16 LE</dd>
+                    <dt>Microphone RMS / peak</dt>
+                    <dd>
+                      {audioDiagnostics.microphoneRms.toFixed(4)} /{" "}
+                      {audioDiagnostics.microphonePeak.toFixed(4)}
+                    </dd>
+                    <dt>Captured</dt>
+                    <dd>
+                      {audioDiagnostics.capturedFrames} frames /{" "}
+                      {audioDiagnostics.capturedBytes} B
+                    </dd>
+                    <dt>Transmitted</dt>
+                    <dd>
+                      {audioDiagnostics.sentFrames} frames /{" "}
+                      {audioDiagnostics.sentBytes} B
+                    </dd>
+                    <dt>Received</dt>
+                    <dd>
+                      {audioDiagnostics.receivedFrames} frames /{" "}
+                      {audioDiagnostics.receivedBytes} B
+                    </dd>
+                    <dt>Fully rendered</dt>
+                    <dd>
+                      {audioDiagnostics.renderedFrames} frames /{" "}
+                      {audioDiagnostics.renderedBytes} B
+                    </dd>
+                    <dt>Playback queue</dt>
+                    <dd>
+                      {audioDiagnostics.queuedFrames} frames /{" "}
+                      {audioDiagnostics.queuedBytes} B
+                    </dd>
+                  </>
+                )}
+                <dt>Latest playback clear</dt>
+                <dd>
+                  {diagnostics.clearLatency === null
+                    ? "—"
+                    : `${diagnostics.clearLatency} ms`}
+                </dd>
+                <dt>Inference tokens</dt>
+                <dd>{diagnostics.inferenceTokens ?? "—"}</dd>
+                <dt>Reported cost</dt>
+                <dd>Unavailable</dd>
+                {diagnostics.sessionId && (
+                  <>
+                    <dt>Session ID</dt>
+                    <dd className="max-w-44 break-all text-right">
+                      {diagnostics.sessionId}
+                    </dd>
+                  </>
+                )}
+                {diagnostics.errorCode && (
+                  <>
+                    <dt>Latest error or notice</dt>
+                    <dd className="break-all">{diagnostics.errorCode}</dd>
+                  </>
+                )}
+                {diagnostics.endReason && (
+                  <>
+                    <dt>End reason</dt>
+                    <dd className="break-all">{diagnostics.endReason}</dd>
+                  </>
+                )}
+              </dl>
+              <p className="mt-3">
+                Latency measures time from the browser receiving the speech-end
+                event to its first response audio render.
+              </p>
+            </details>
+          )}
+        </section>
       </main>
 
       <footer className="loan-demo-footer shrink-0 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-1.5 px-4 text-[11px] text-ink-muted sm:flex-row sm:px-6">
-          <span>Public demo · Use sample information only</span>
+          <span>Voice demo · Use sample information only</span>
           <Link
             href="/"
             className="inline-flex items-center gap-1 transition-colors hover:text-ink"
