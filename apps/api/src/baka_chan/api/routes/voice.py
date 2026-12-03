@@ -1,0 +1,568 @@
+"""Authenticated browser transport for built-in and published voice agents."""
+
+import asyncio
+import json
+from collections import deque
+from contextlib import nullcontext, suppress
+from datetime import UTC, datetime
+from time import monotonic, time
+from typing import Annotated, Literal
+from uuid import UUID, uuid4
+
+from fastapi import (
+    APIRouter,
+    HTTPException,
+    Path,
+    Query,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
+from pydantic import Field, ValidationError
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.types import Message
+from starlette.websockets import WebSocketState
+from structlog.contextvars import bound_contextvars
+
+from baka_chan.agents.schemas import DefinitionModel, VersionRead
+from baka_chan.api.dependencies import ClerkSession, verify_clerk_session
+from baka_chan.api.routes.agents import get_pinned_index, get_published_version
+from baka_chan.core.config import Settings
+from baka_chan.core.exceptions import DependencyUnavailable
+from baka_chan.engine.session import Session
+from baka_chan.knowledge.library import Index, Passage
+from baka_chan.knowledge.retrieval import Embeddings, hybrid
+from baka_chan.policies.lap import lap_definition
+from baka_chan.policies.registry import POLICIES
+from baka_chan.voice.empirio import QWEN, USAGE_FIELDS, run_voice
+from baka_chan.voice.protocol import VoiceError
+from baka_chan.voice.voices import (
+    DEFAULT_QWEN_VOICE,
+    QWEN_VOICE_NAMES,
+    QWEN_VOICES,
+    Voice,
+)
+
+router = APIRouter(prefix="/agents", tags=["voice"])
+AANGAN_AGENT_ID = UUID("4cbd0c21-628a-4e4a-aaf3-75b6ac65d38c")
+AANGAN_VERSION = 1
+AUTH_MESSAGE_LIMIT = 9216
+AUTH_RENEWAL_LEAD_SECONDS = 15
+PUBLIC_CALL_SECONDS = 180
+PUBLIC_START_WINDOW = 60
+PUBLIC_START_LIMIT = 12
+PUBLIC_IP_START_LIMIT = 3
+PUBLIC_CONCURRENCY = 2
+PUBLIC_ORGANIZATION = "public-aangan-demo"
+type AanganLanguage = Literal["en", "hi", "hinglish"]
+
+WS_ERRORS = {
+    400: (4400, "invalid_message"),
+    401: (4401, "unauthenticated"),
+    403: (4403, "forbidden"),
+    404: (4404, "not_found"),
+    413: (1009, "message_too_large"),
+    503: (1013, "service_unavailable"),
+}
+WS_CLOSE_CODES = {error: close for close, error in WS_ERRORS.values()}
+METRIC_FIELDS = {
+    "realtime": ("provider_response_ms", "session_inference_tokens"),
+    "native_audio": (
+        "provider_first_audio_ms",
+        "verification_ms",
+        "session_inference_tokens",
+    ),
+    "first_audio": ("native_audio_ready_ms", "first_audio_ms"),
+    "usage_limit": ("inference_tokens",),
+}
+
+
+class VoiceCatalog(DefinitionModel):
+    default: str
+    voices: tuple[Voice, ...]
+
+
+def public_default_voice(settings: Settings) -> str:
+    if settings.empirio_voice in QWEN_VOICE_NAMES:
+        return settings.empirio_voice
+    return DEFAULT_QWEN_VOICE
+
+
+class Authenticate(DefinitionModel):
+    type: Literal["auth"]
+    token: str = Field(min_length=1, max_length=8192, repr=False)
+
+
+async def verify_authentication(socket: WebSocket, payload: str) -> ClerkSession:
+    if len(payload) > AUTH_MESSAGE_LIMIT:
+        raise HTTPException(413, "Authentication message is too large")
+    try:
+        auth = Authenticate.model_validate_json(payload)
+    except ValidationError:
+        raise HTTPException(400, "Expected a voice authentication message") from None
+    return await verify_clerk_session(socket, auth.token)
+
+
+async def read_authentication(socket: WebSocket) -> ClerkSession:
+    try:
+        async with asyncio.timeout(5):
+            frame = await socket.receive()
+    except TimeoutError:
+        raise HTTPException(401, "Voice authentication timed out") from None
+    if frame["type"] == "websocket.disconnect":
+        raise WebSocketDisconnect(frame.get("code", 1000))
+    return await verify_authentication(socket, frame.get("text") or "")
+
+
+def expiry_deadline(session: ClerkSession) -> float:
+    return asyncio.get_running_loop().time() + (session.expires_at - time())
+
+
+class VoiceSocket:
+    """Keep renewal credentials at the transport boundary, away from the provider."""
+
+    def __init__(
+        self, socket: WebSocket, session: ClerkSession, lease: asyncio.Timeout
+    ) -> None:
+        self.socket = socket
+        self.session = session
+        self.lease = lease
+        self.renew_at = expiry_deadline(session) - AUTH_RENEWAL_LEAD_SECONDS
+        self.renewal_requested = False
+        self.write_lock = asyncio.Lock()
+
+    async def send_json(self, data: object, mode: str = "text") -> None:
+        async with self.write_lock:
+            await self.socket.send_json(data, mode)
+
+    async def send_bytes(self, data: bytes) -> None:
+        async with self.write_lock:
+            await self.socket.send_bytes(data)
+
+    async def receive(self) -> Message:
+        while True:
+            if (
+                not self.renewal_requested
+                and asyncio.get_running_loop().time() >= self.renew_at
+            ):
+                self.renewal_requested = True
+                await self.send_json({"type": "auth_required"})
+            wait = asyncio.timeout_at(None if self.renewal_requested else self.renew_at)
+            try:
+                async with wait:
+                    frame = await self.socket.receive()
+            except TimeoutError:
+                if not wait.expired():
+                    raise
+                continue
+            if self.renewal_requested and is_authentication_frame(frame):
+                await self.renew(frame["text"])
+                continue
+            return frame
+
+    async def renew(self, payload: str) -> None:
+        try:
+            refreshed = await verify_authentication(self.socket, payload)
+        except HTTPException as exc:
+            _, code = WS_ERRORS.get(exc.status_code, WS_ERRORS[503])
+            raise VoiceError(code, str(exc.detail)) from None
+        if not self.session.same_principal(refreshed):
+            raise VoiceError(
+                "forbidden", "Voice session identity or organization changed"
+            )
+        current_deadline = self.lease.when()
+        if (
+            current_deadline is None
+            or current_deadline <= asyncio.get_running_loop().time()
+        ):
+            raise VoiceError("unauthenticated", "Voice authentication expired")
+        if refreshed.expires_at <= self.session.expires_at:
+            raise VoiceError("unauthenticated", "Voice authentication was not renewed")
+        deadline = expiry_deadline(refreshed)
+        self.lease.reschedule(deadline)
+        self.session = refreshed
+        self.renew_at = deadline - AUTH_RENEWAL_LEAD_SECONDS
+        self.renewal_requested = False
+        await self.send_json({"type": "auth_renewed"})
+
+
+class PublicVoiceSocket:
+    """Expose only call controls and audio on the anonymous demo."""
+
+    def __init__(
+        self, socket: WebSocket, session_id: UUID, *, diagnostics: bool
+    ) -> None:
+        self.socket = socket
+        self.session_id = session_id
+        self.diagnostics = diagnostics
+
+    async def receive(self) -> Message:
+        return await self.socket.receive()
+
+    async def send_bytes(self, payload: bytes, /) -> None:
+        await self.socket.send_bytes(payload)
+
+    async def send_json(self, payload: dict[str, object], /) -> None:
+        kind = payload.get("type")
+        if kind == "ready":
+            ready = {
+                key: payload[key]
+                for key in ("type", "input_sample_rate", "output_sample_rate")
+            }
+            if self.diagnostics:
+                ready["session_id"] = str(self.session_id)
+            await self.socket.send_json(ready)
+        elif kind == "notice":
+            await self.socket.send_json(
+                {key: payload[key] for key in ("type", "code", "message")}
+            )
+        elif kind == "ended":
+            await self.socket.send_json({"type": kind, "reason": payload.get("reason")})
+        elif kind == "metrics" and self.diagnostics:
+            phase = payload.get("phase")
+            if not isinstance(phase, str) or phase not in METRIC_FIELDS:
+                return
+            metrics: dict[str, object] = {"type": kind, "phase": phase}
+            for key in METRIC_FIELDS[phase]:
+                if type(value := payload.get(key)) is int:
+                    metrics[key] = value
+            if isinstance(usage := payload.get("usage"), dict):
+                metrics["usage"] = {
+                    key: value
+                    for key in USAGE_FIELDS
+                    if type(value := usage.get(key)) is int
+                }
+            await self.socket.send_json(metrics)
+        elif kind in (
+            "speech_started",
+            "speech_stopped",
+            "output_started",
+            "output_finished",
+            "interrupted",
+        ):
+            await self.socket.send_json({"type": kind})
+
+
+def is_authentication_frame(frame: Message) -> bool:
+    raw = frame.get("text")
+    if not isinstance(raw, str):
+        return False
+    if len(raw) > AUTH_MESSAGE_LIMIT:
+        raise VoiceError("message_too_large", "Voice message is too large")
+    try:
+        message = json.loads(raw)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(message, dict) and message.get("type") == "auth"
+
+
+def aangan_session(
+    organization: str, language: AanganLanguage, *, public: bool = False
+) -> tuple[Session, VersionRead]:
+    definition = lap_definition("hi-Latn" if language == "hinglish" else language)
+    if public:
+        definition.max_session_seconds = PUBLIC_CALL_SECONDS
+    snapshot = VersionRead(
+        agent_id=AANGAN_AGENT_ID,
+        version=AANGAN_VERSION,
+        created_at=datetime(2026, 12, 2, tzinfo=UTC),
+        definition=definition,
+    )
+    return (
+        Session(organization, snapshot, frozenset(definition.allowed_tools), POLICIES),
+        snapshot,
+    )
+
+
+async def load_session(
+    factory: async_sessionmaker[AsyncSession],
+    embeddings: Embeddings,
+    organization: str,
+    agent_id: UUID,
+    version: int,
+) -> tuple[Session, VersionRead]:
+    async with factory() as database:
+        snapshot = VersionRead.model_validate(
+            await get_published_version(database, organization, agent_id, version)
+        )
+        pin = snapshot.definition.knowledge_revision
+        index = (
+            await get_pinned_index(database, organization, agent_id, pin)
+            if pin is not None
+            else None
+        )
+
+    async def retrieve(index: Index, query: str) -> tuple[Passage, ...]:
+        async with factory() as database:
+            return await hybrid(database, index, query, embeddings)
+
+    engine = Session(
+        organization,
+        snapshot,
+        frozenset(snapshot.definition.allowed_tools),
+        POLICIES,
+        knowledge=index,
+        retrieve=retrieve,
+    )
+    return engine, snapshot
+
+
+async def finish(
+    socket: WebSocket,
+    close_code: int,
+    *,
+    error: dict[str, str] | None = None,
+) -> None:
+    if (
+        socket.application_state is WebSocketState.CONNECTED
+        and socket.client_state is WebSocketState.CONNECTED
+    ):
+        with suppress(WebSocketDisconnect, OSError, TimeoutError):
+            async with asyncio.timeout(2):
+                if error is not None:
+                    await socket.send_json({"type": "error", **error})
+                await socket.close(code=close_code)
+
+
+@router.websocket("/{agent_id}/versions/{version}/voice")
+async def voice_session(
+    socket: WebSocket,
+    agent_id: UUID,
+    version: Annotated[int, Path(ge=1, le=2_147_483_647)],
+) -> None:
+    await admit_voice(socket, agent_id, version)
+
+
+@router.websocket("/aangan/voice")
+async def aangan_voice_session(
+    socket: WebSocket, language: Annotated[AanganLanguage, Query()] = "en"
+) -> None:
+    await admit_voice(socket, AANGAN_AGENT_ID, AANGAN_VERSION, language=language)
+
+
+@router.get("/public/aangan/voices", response_model_exclude_none=True)
+async def public_aangan_voices(request: Request) -> VoiceCatalog:
+    settings: Settings = request.app.state.settings
+    if settings.empirio_model not in QWEN.ids:
+        raise HTTPException(503, "Voice is unavailable")
+    return VoiceCatalog(default=public_default_voice(settings), voices=QWEN_VOICES)
+
+
+@router.websocket("/public/aangan/voice")
+async def public_aangan_voice_session(
+    socket: WebSocket, voice: Annotated[str | None, Query()] = None
+) -> None:
+    await admit_voice(
+        socket,
+        AANGAN_AGENT_ID,
+        AANGAN_VERSION,
+        language="hinglish",
+        public=True,
+        voice_override=voice,
+    )
+
+
+async def admit_voice(
+    socket: WebSocket,
+    agent_id: UUID,
+    version: int,
+    *,
+    language: AanganLanguage | None = None,
+    public: bool = False,
+    voice_override: str | None = None,
+) -> None:
+    settings: Settings = socket.app.state.settings
+    allowed = {str(origin).rstrip("/") for origin in settings.allowed_origins}
+    origins = socket.headers.getlist("origin")
+    if len(origins) != 1 or origins[0] not in allowed:
+        await socket.close(code=4403)
+        return
+
+    slots: asyncio.Semaphore = socket.app.state.voice_connections
+    if slots.locked():
+        await socket.close(code=1013)
+        return
+
+    public_slots = socket.app.state.public_voice_connections
+    if public:
+        if voice_override is not None and voice_override not in QWEN_VOICE_NAMES:
+            await deny_public(
+                socket,
+                "unsupported_voice",
+                "Choose a voice from the available list.",
+                4400,
+            )
+            return
+        if voice_override is None:
+            voice_override = public_default_voice(settings)
+        if public_slots.locked():
+            await deny_public(
+                socket, "demo_busy", "Asha is on another call. Try again shortly.", 1013
+            )
+            return
+        if settings.empiriolabs_api_key is not None and not reserve_public_start(
+            socket
+        ):
+            await deny_public(
+                socket,
+                "demo_rate_limit",
+                "Too many calls. Try again in a minute.",
+                4408,
+            )
+            return
+
+    async with slots, public_slots if public else nullcontext():
+        connection_id = uuid4().hex
+        with bound_contextvars(connection_id=connection_id):
+            await serve_voice(
+                socket,
+                settings,
+                agent_id,
+                version,
+                language,
+                public=public,
+                voice_override=voice_override,
+            )
+
+
+def reserve_public_start(socket: WebSocket) -> bool:
+    peer = socket.client
+    if peer is None:
+        return False
+    starts: deque[tuple[float, str]] = socket.app.state.public_voice_starts
+    now = monotonic()
+    while starts and now - starts[0][0] >= PUBLIC_START_WINDOW:
+        starts.popleft()
+    if (
+        len(starts) >= PUBLIC_START_LIMIT
+        or sum(host == peer.host for _, host in starts) >= PUBLIC_IP_START_LIMIT
+    ):
+        return False
+    starts.append((now, peer.host))
+    return True
+
+
+async def deny_public(socket: WebSocket, code: str, message: str, close: int) -> None:
+    await socket.accept()
+    await finish(socket, close, error={"code": code, "message": message})
+
+
+async def serve_voice(
+    socket: WebSocket,
+    settings: Settings,
+    agent_id: UUID,
+    version: int,
+    language: AanganLanguage | None,
+    *,
+    public: bool = False,
+    voice_override: str | None = None,
+) -> None:
+    logger = socket.app.state.logger.bind(
+        component="voice", agent_id=str(agent_id), version=version
+    )
+    engine: Session | None = None
+    lease: asyncio.Timeout | None = None
+    deadline: asyncio.Timeout | None = None
+    close_code = 1000
+    error: dict[str, str] | None = None
+    try:
+        await socket.accept()
+        authenticated = None if public else await read_authentication(socket)
+        organization = (
+            authenticated.access.organization_id
+            if authenticated
+            else PUBLIC_ORGANIZATION
+        )
+        if settings.empiriolabs_api_key is None:
+            raise HTTPException(503, "Voice is unavailable")
+        if authenticated:
+            lease = asyncio.timeout_at(expiry_deadline(authenticated))
+        with bound_contextvars(organization_id=organization):
+            async with lease if lease is not None else nullcontext():
+                if language is not None:
+                    engine, snapshot = aangan_session(
+                        organization, language, public=public
+                    )
+                else:
+                    factory: async_sessionmaker[AsyncSession] | None = (
+                        socket.app.state.sessions
+                    )
+                    if factory is None:
+                        raise HTTPException(503, "Voice is unavailable")
+                    async with asyncio.timeout(10):
+                        engine, snapshot = await load_session(
+                            factory,
+                            socket.app.state.embeddings,
+                            organization,
+                            agent_id,
+                            version,
+                        )
+                logger = logger.bind(session_id=str(engine.id))
+                # The provider normally handles the session deadline and reports its end.
+                deadline = asyncio.timeout(snapshot.definition.max_session_seconds + 5)
+                with bound_contextvars(session_id=str(engine.id)):
+                    async with deadline:
+                        if authenticated is not None and lease is not None:
+                            await run_voice(
+                                VoiceSocket(socket, authenticated, lease),
+                                engine,
+                                snapshot.definition,
+                                settings,
+                            )
+                        else:
+                            await run_voice(
+                                PublicVoiceSocket(
+                                    socket,
+                                    engine.id,
+                                    diagnostics=settings.app_env == "development",
+                                ),
+                                engine,
+                                snapshot.definition,
+                                settings,
+                                voice_override=voice_override,
+                            )
+    except WebSocketDisconnect:
+        pass
+    except HTTPException as exc:
+        close_code, code = WS_ERRORS.get(exc.status_code, WS_ERRORS[503])
+        error = {"code": code, "message": str(exc.detail)}
+    except TimeoutError:
+        if lease is not None and lease.expired():
+            close_code = 4401
+            error = {
+                "code": "unauthenticated",
+                "message": "Voice authentication expired",
+            }
+        elif engine is None:
+            close_code = 1013
+            error = {"code": "startup_timeout", "message": "Voice setup timed out"}
+        elif deadline is not None and deadline.expired():
+            engine.close("timeout")
+            error = {"code": "session_timeout", "message": "Voice session timed out"}
+        else:
+            close_code = 1011
+            error = {"code": "provider_timeout", "message": "Voice provider timed out"}
+    except VoiceError as exc:
+        close_code = WS_CLOSE_CODES.get(exc.code, 1011)
+        error = {"code": exc.code, "message": exc.message}
+    except (SQLAlchemyError, DependencyUnavailable) as exc:
+        logger.warning("voice.dependency_failed", error_type=type(exc).__name__)
+        close_code = 1013
+        error = {"code": "service_unavailable", "message": "Voice is unavailable"}
+    except asyncio.CancelledError:
+        if engine is not None:
+            engine.close("cancelled")
+        raise
+    except Exception as exc:
+        logger.error("voice.unexpected_error", error_type=type(exc).__name__)
+        close_code = 1011
+        error = {"code": "internal_error", "message": "Voice session failed"}
+    finally:
+        if engine is not None:
+            engine.close("failure" if error is not None else "disconnect")
+        if error is not None:
+            if engine is not None:
+                error["session_id"] = str(engine.id)
+            logger.warning("voice.connection_failed", code=error["code"])
+        await finish(socket, close_code, error=error)
