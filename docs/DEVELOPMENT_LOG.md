@@ -207,3 +207,7 @@ The live server VAD run measured 1 ms to send the identity tool result, 313 ms f
 Added regressions for commit recovery, sending tool results and requesting continuations independently of browser telemetry, and draining playback when the token cap is reached. The focused API suite passed 65 and the full API suite passed 134 after the disposable PostgreSQL migration, with zero failures or skips. Ruff format and lint, Pyright and the whitespace check passed. Physical microphone acceptance and sustained session usage remain open.
 
 All 14 Chromium browser fixtures passed with the installed headless Chromium selected through `CHROMIUM_EXECUTABLE`.
+
+## 2026-12-03 — Refusal guidance
+
+Aligned the voice prompt on calling end_session for a clear refusal or request to end at any stage. Added guidance for unrealistic loan amounts and questions about an unknown minimum. Simulated end_session calls at identity, offer and screening stages were accepted and closed after goodbye audio. The reported rejection payload was unavailable, so its exact cause remains unverified. Focused voice tests passed 48 and the full backend suite passed 137 against disposable PostgreSQL. Real microphone acceptance remains pending.

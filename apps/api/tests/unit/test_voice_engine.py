@@ -1345,3 +1345,31 @@ async def test_browser_telemetry_does_not_delay_tool_result_or_reply(
     finally:
         release_telemetry.set()
         await stop(task)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["identify", "offer", "ask:loan_amount"])
+async def test_decline_ends_call_from_each_stage(stage: str) -> None:
+    engine, provider, browser, task = await start()
+    try:
+        engine._state = State(stage=stage)
+        await complete_opening(provider, browser)
+        provider.emit(
+            SpeechStarted("caller"),
+            SpeechStopped("caller"),
+            ResponseStarted("decline"),
+            ToolCall("decline", "end", "end_session", '{"reason":"declined"}'),
+            ResponseDone("decline", True, {"total_tokens": 1}),
+        )
+        await wait_until(lambda: len(provider.create_requests) == 2)
+        assert provider.results[-1][1]["accepted"] is True
+        provider.emit(
+            ResponseStarted("goodbye"),
+            AudioFrame("goodbye", b"\x10\x00"),
+            ResponseDone("goodbye", True, {"total_tokens": 1}),
+        )
+        await browser.expect("audio")
+        ended = cast(dict[str, object], await browser.expect("ended"))
+        assert ended["outcome"] == "declined"
+    finally:
+        await stop(task)
