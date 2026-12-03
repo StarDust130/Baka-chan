@@ -438,6 +438,69 @@ test("rejects malformed binary and releases microphone and playback", async (t) 
   assert.equal(error.code, "invalid_playback_frame");
 });
 
+test("tolerates brief upload congestion and ends on sustained congestion", async (t) => {
+  const { page, messages } = await setup(t, (event, socket) => {
+    if (event.type === "auth") accept(socket);
+  });
+  await waitForStatus(page, "ready");
+  await until(() => countAudio(messages) >= 3);
+  await page.evaluate(() => {
+    Object.defineProperty(window.session.socket, "bufferedAmount", {
+      configurable: true,
+      value: 16_000,
+    });
+  });
+  await page.waitForFunction(() => window.session.uploadDeadline !== undefined);
+  const duringStall = countAudio(messages);
+  await page.waitForTimeout(100);
+  assert.equal(countAudio(messages), duringStall);
+  await page.evaluate(() => delete window.session.socket.bufferedAmount);
+  await until(() => countAudio(messages) > duringStall);
+  assert.equal(await page.evaluate(() => window.record.states.at(-1)), "ready");
+  await page.evaluate(() => {
+    Object.defineProperty(window.session.socket, "bufferedAmount", {
+      value: 16_000,
+    });
+  });
+  await waitForStatus(page, "ended");
+  await assertReleased(page);
+  assert.equal(
+    await page.evaluate(
+      () => window.record.events.find(({ type }) => type === "error")?.code,
+    ),
+    "upload_backpressure",
+  );
+});
+
+test("reports sustained browser offline status separately from socket failure", async (t) => {
+  const { page } = await setup(t, (event, socket) => {
+    if (event.type === "auth") accept(socket);
+  });
+  await waitForStatus(page, "ready");
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "onLine", {
+      configurable: true,
+      value: false,
+    });
+    window.dispatchEvent(new Event("offline"));
+    delete navigator.onLine;
+    window.dispatchEvent(new Event("online"));
+  });
+  assert.equal(await page.evaluate(() => window.record.states.at(-1)), "ready");
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "onLine", { value: false });
+    window.dispatchEvent(new Event("offline"));
+  });
+  await waitForStatus(page, "ended");
+  await assertReleased(page);
+  assert.equal(
+    await page.evaluate(
+      () => window.record.events.find(({ type }) => type === "error")?.code,
+    ),
+    "browser_offline",
+  );
+});
+
 test("bounds playback when the server sends PCM faster than Chromium can render", async (t) => {
   const { page, peer } = await setup(t, (event, socket) => {
     if (event.type === "auth") accept(socket);
@@ -510,6 +573,18 @@ test("displays actual render state and waits for queued speech after server outp
   assert.ok(
     metric.speech_stop_received_to_render_ms >= metric.receive_to_render_ms,
   );
+
+  peer.send(Buffer.alloc(24_000 * 2, 1));
+  await waitForActivity("speaking");
+  send(peer, { type: "ended", reason: "timeout" });
+  peer.close({ code: 1000 });
+  await waitForStatus(page, "ending");
+  assert.equal(
+    await page.evaluate(() => window.session.context.state),
+    "running",
+  );
+  await waitForStatus(page, "ended");
+  await assertReleased(page);
 });
 
 test("refreshes auth in place and releases audio when renewal cannot get a token", async (t) => {
@@ -740,6 +815,17 @@ test("opens anonymous Aangan calls and shows private development diagnostics", a
   await page.getByText("Please repeat your answer.").waitFor();
   await page.getByText("reply_dropped").waitFor();
   assert.equal(await page.getByText("private provider message").count(), 0);
+  send(peer, { type: "speech_started" });
+  send(peer, { type: "speech_stopped" });
+  send(peer, { type: "notice", code: "demo_time_remaining" });
+  await page.getByText("About 1 minute left in this demo.").waitFor();
+  await page
+    .getByRole("status")
+    .filter({ hasText: "Preparing response" })
+    .waitFor();
+  send(peer, { type: "speech_started" });
+  await page.getByRole("status").filter({ hasText: "Listening" }).waitFor();
+  await page.getByText("About 1 minute left in this demo.").waitFor();
   await page.getByRole("button", { name: "End call" }).click();
   await page.getByRole("button", { name: "Call again" }).waitFor();
   assert.equal(controlEvents.at(-1).type, "end");
@@ -759,21 +845,34 @@ test("opens anonymous Aangan calls and shows private development diagnostics", a
   );
   send(peer, {
     type: "error",
-    code: "provider_error",
+    code: "provider_disconnected",
     message: "private provider details",
   });
   peer.close({ code: 1011 });
   await page
     .getByRole("alert")
     .filter({
-      hasText: "The voice connection failed. Try starting a new call.",
+      hasText: "The voice service disconnected. Please try again.",
     })
     .waitFor();
-  await page.getByText("provider_error", { exact: true }).first().waitFor();
+  await page
+    .getByText("provider_disconnected", { exact: true })
+    .first()
+    .waitFor();
   assert.equal(await page.getByText("private provider details").count(), 0);
   await page.waitForFunction(
     () => window.demoStreams[1].getAudioTracks()[0].readyState === "ended",
   );
+  await page.getByRole("button", { name: "Call again" }).click();
+  await page.getByRole("button", { name: "Mute microphone" }).waitFor();
+  send(peer, { type: "notice", code: "demo_ending" });
+  await page.getByText("The demo is ending.").waitFor();
+  send(peer, { type: "ended", reason: "timeout" });
+  peer.close({ code: 1000 });
+  await page
+    .getByText("Your free demo session has ended.")
+    .waitFor();
+  assert.equal(await page.getByRole("alert").count(), 0);
 });
 
 test("shows numeric usage counters and redacts session credentials", async (t) => {
