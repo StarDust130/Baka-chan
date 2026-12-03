@@ -736,7 +736,17 @@ export class VoiceConnection {
     if (this.refreshing || this.phase !== "ready" || !socket) return;
     this.refreshing = true;
     try {
-      const token = await getToken();
+      let token: string | null | undefined;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          token = await getToken();
+          break;
+        } catch {
+          if (attempt === 2) return;
+          await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+          if (this.disposed || this.phase !== "ready") return;
+        }
+      }
       if (
         this.disposed ||
         this.phase !== "ready" ||
