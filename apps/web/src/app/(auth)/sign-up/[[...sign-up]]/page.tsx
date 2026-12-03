@@ -4,11 +4,12 @@ import { redirect } from "next/navigation";
 import { AuthShell } from "../../../../features/auth/auth-shell";
 import { clerkAppearance } from "../../../../features/auth/clerk-appearance";
 
-export default async function SignUpPage() {
+export default async function SignUpPage({ searchParams }: { searchParams: Promise<{ demo?: string }> }) {
+  const demo = (await searchParams).demo === "1";
   const { userId, orgId } = await auth();
 
   if (userId) {
-    redirect(orgId ? "/dashboard" : "/onboarding");
+    redirect(demo ? "/demo/loan-agent" : orgId ? "/dashboard" : "/onboarding");
   }
 
   return (
@@ -20,8 +21,8 @@ export default async function SignUpPage() {
       <SignUp
         path="/sign-up"
         routing="path"
-        signInUrl="/sign-in"
-        forceRedirectUrl="/dashboard"
+        signInUrl={demo ? "/sign-in?demo=1" : "/sign-in"}
+        forceRedirectUrl={demo ? "/demo/loan-agent" : "/dashboard"}
         appearance={clerkAppearance}
       />
     </AuthShell>
