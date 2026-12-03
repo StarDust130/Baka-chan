@@ -29,6 +29,7 @@ function playbackSource(path, url) {
 let browser;
 let server;
 let origin;
+let downloadFixture;
 
 async function demoFixture() {
   // Load the real demo component in Chromium with a simulated voice server.
@@ -55,6 +56,12 @@ async function demoFixture() {
   );
   const appModules = {
     "./demo": "features/demo/loan-agent-demo.tsx",
+    "./conversation-logs": "features/dashboard/conversations/conversation-logs.tsx",
+    "./analytics-dashboard": "features/dashboard/analytics/analytics-dashboard.tsx",
+    "./analytics-api": "features/dashboard/analytics/analytics-api.ts",
+    "../conversations/conversation-api": "features/dashboard/conversations/conversation-api.ts",
+    "./recording-review": "features/dashboard/conversations/recording-review.tsx",
+    "./conversation-api": "features/dashboard/conversations/conversation-api.ts",
     "../../app/voice-connection": "app/voice-connection.ts",
     "./call-recording": "app/call-recording.ts",
   };
@@ -83,9 +90,28 @@ async function demoFixture() {
     ],
     [
       "@clerk/nextjs",
-      "exports.useAuth = () => ({ isLoaded: true, isSignedIn: window.demoSignedIn === true, getToken: async () => window.demoSignedIn ? 'test-session-token' : null });",
+      `const getToken = async () => window.fixtureIdentity?.token ?? window.fixtureIdentity?.userId ?? (window.demoSignedIn ? "test-session-token" : null);
+      exports.useAuth = () => ({
+        isLoaded: true, isSignedIn: window.demoSignedIn === true,
+        ...window.fixtureIdentity, getToken,
+      });`,
+    ],
+    [
+      "next/navigation",
+      `const { useSyncExternalStore } = require("react");
+      function subscribe(callback) {
+        addEventListener("popstate", callback);
+        return () => removeEventListener("popstate", callback);
+      }
+      const pushState = history.pushState.bind(history);
+      history.pushState = (...args) => {
+        pushState(...args);
+        dispatchEvent(new PopStateEvent("popstate"));
+      };
+      exports.useSearchParams = () => new URLSearchParams(useSyncExternalStore(subscribe, () => location.search));`,
     ],
     ["./demo.css", ""],
+    ["./recording-review.css", ""],
     ["next/image", 'module.exports = (props) => require("react").createElement("img", props);'],
     [
       "@animate-ui/react/icons",
@@ -129,7 +155,31 @@ async function demoFixture() {
     window.renderDemo = (showDiagnostics) => {
       root.render(createElement(LoanAgentDemo, { phone: null, apiBase: location.origin, authEnabled: true, showDiagnostics }));
     };
-    window.renderDemo(false);
+    if (location.pathname === "/conversation-logs") {
+      const { ConversationLogs } = require("./conversation-logs");
+      window.renderLogs = (identity) => {
+        window.fixtureIdentity = identity;
+        root.render(createElement(ConversationLogs, { apiBase: location.origin }));
+      };
+      window.renderLogs({ userId: "owner", isSignedIn: true, orgId: null, sessionId: "owner-session" });
+    } else if (location.pathname === "/analytics-review") {
+      const { AnalyticsDashboard } = require("./analytics-dashboard");
+      window.fixtureIdentity = { userId: "owner", isSignedIn: true, orgId: null };
+      root.render(createElement(AnalyticsDashboard, { apiBase: location.origin }));
+    } else if (location.pathname === "/recording-review") {
+      const { RecordingPlayer, TranscriptPanel, useRecordingReview } = require("./recording-review");
+      const getToken = async () => "fixture-owner-token";
+      function Review({ call }) {
+        const review = useRecordingReview();
+        return createElement("div", null,
+          createElement(RecordingPlayer, { call, apiBase: location.origin, getToken, review }),
+          createElement(TranscriptPanel, { call, review }),
+        );
+      }
+      window.renderReview = (call) => root.render(createElement(Review, { key: call.id, call }));
+    } else {
+      window.renderDemo(false);
+    }
   `;
 }
 
@@ -152,6 +202,8 @@ before(async () => {
     ? await playbackSource("apps/web/src/app/call-recording.ts", recordingUrl)
     : await readFile(recordingUrl, "utf8");
   const demo = await demoFixture();
+  const reviewStyles = await readFile(new URL("features/dashboard/conversations/recording-review.css", sourceRoot), "utf8");
+  const logsStyles = await readFile(new URL("features/dashboard/conversations/conversation-logs.css", sourceRoot), "utf8");
   const scripts = new Map([
     ["/voice-connection.js", compiled],
     ["/call-recording", ts.transpileModule(recordingSource, {
@@ -181,7 +233,10 @@ before(async () => {
     ["/fixture.js", demo],
   ]);
   server = createServer((request, response) => {
-    if (request.url === "/api/v1/agents/public/aangan/voices") {
+    if (request.url === "/signed-fixture.wav?download=" && downloadFixture) {
+      response.writeHead(200, { "Content-Type": "audio/wav", "Content-Disposition": 'attachment; filename="fixture.wav"' });
+      response.end(downloadFixture);
+    } else if (request.url === "/api/v1/agents/public/aangan/voices") {
       response.setHeader("Content-Type", "application/json");
       response.end(
         JSON.stringify({
@@ -196,6 +251,12 @@ before(async () => {
           ],
         }),
       );
+    } else if (request.url === "/conversation-logs.css") {
+      response.setHeader("Content-Type", "text/css; charset=utf-8");
+      response.end(logsStyles);
+    } else if (request.url === "/recording-review.css") {
+      response.setHeader("Content-Type", "text/css; charset=utf-8");
+      response.end(reviewStyles);
     } else if (scripts.has(request.url)) {
       response.setHeader(
         "Content-Type",
@@ -205,9 +266,13 @@ before(async () => {
     } else {
       response.setHeader("Content-Type", "text/html; charset=utf-8");
       response.end(
-        request.url === "/demo/loan-agent"
-          ? `<!doctype html><title>Aangan Loan Assistant test</title><div id="fixture"></div><script defer src="/fixture.js"></script>`
-          : "<!doctype html><title>Voice worklet test</title>",
+        request.url.startsWith("/conversation-logs")
+          ? `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Conversation logs test</title><link rel="stylesheet" href="/conversation-logs.css"><link rel="stylesheet" href="/recording-review.css"><div id="fixture"></div><script defer src="/fixture.js"></script>`
+          : request.url === "/recording-review"
+          ? `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Recording review test</title><link rel="stylesheet" href="/recording-review.css"><div id="fixture"></div><script defer src="/fixture.js"></script>`
+          : request.url === "/demo/loan-agent" || request.url.startsWith("/analytics-review")
+            ? `<!doctype html><title>Aangan Loan Assistant test</title><div id="fixture"></div><script defer src="/fixture.js"></script>`
+            : "<!doctype html><title>Voice worklet test</title>",
       );
     }
   });
@@ -1129,6 +1194,12 @@ test("discloses signed-in recording before start and shows the indicator only du
   await page.route(`**/conversations/${recordingId}/recording?*`, async (route) => {
     await route.fulfill({ json: recordingMetadata(route.request(), "available") });
   });
+  let historyFinalized = false;
+  await page.route(`**/conversations/${recordingId}/save-state`, async (route) => {
+    await route.fulfill({
+      json: { ended_at: historyFinalized ? "2026-12-04T00:00:00Z" : null, recording_status: "available" },
+    });
+  });
   await page.goto(`${origin}/demo/loan-agent`);
   const start = page.getByRole("button", { name: "Start call" });
   await start.waitFor();
@@ -1151,6 +1222,16 @@ test("discloses signed-in recording before start and shows the indicator only du
   await page.getByRole("button", { name: "End call" }).click();
   await page.getByText("Recording saved", { exact: true }).waitFor();
   assert.equal(await indicator.count(), 0);
+  await page.getByText("Saving your conversation…").waitFor();
+  assert.equal(await page.getByRole("link", { name: "View call logs" }).count(), 0);
+  historyFinalized = true;
+  await page.getByText("Your conversation is saved").waitFor();
+  await page.getByText("Review your transcript, listen to your recording and explore call insights.").waitFor();
+  const logs = page.getByRole("link", { name: "View call logs" });
+  assert.equal(await logs.getAttribute("href"), `/dashboard/conversations?conversation=${recordingId}`);
+  assert.equal(await page.getByRole("link", { name: "View analytics" }).getAttribute("href"), `/dashboard/analytics?conversation=${recordingId}`);
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await logs.waitFor({ state: "hidden" });
 });
 
 test("shows signed-in call connection quality from matching WebSocket probes", async (t) => {
@@ -1283,16 +1364,23 @@ test("renders jittered PCM continuously with and without recording", async (t) =
       send(peer, { type: "speech_stopped" });
       await new Promise((resolve) => setTimeout(resolve, 40));
       send(peer, { type: "output_started" });
-      await Promise.all(offsets.map((offset, i) => new Promise((resolve) => {
-        setTimeout(() => {
-          const pcm = Buffer.alloc(720 * 2);
-          for (let sample = 0; sample < 720; sample++)
-            pcm.writeInt16LE((i + 4) * 1024, sample * 2);
-          peer.send(pcm);
-          if (i === offsets.length - 1) send(peer, { type: "output_finished" });
-          resolve();
-        }, offset);
-      })));
+      // Schedule against Chromium's audio clock. Node timers can advance while
+      // Chromium is descheduled, changing a 75 ms pause into a much shorter one
+      // in the renderer and accidentally exercising a different scenario.
+      await page.evaluate(async (schedule) => {
+        const { context, socket } = window.session;
+        const start = context.currentTime + 0.05;
+        for (const [index, offset] of schedule.entries()) {
+          while (context.currentTime < start + offset / 1000) {
+            await new Promise((resolve) => setTimeout(resolve, 1));
+          }
+          const pcm = new Int16Array(720).fill((index + 4) * 1024);
+          socket.dispatchEvent(new MessageEvent("message", { data: pcm.buffer }));
+        }
+        socket.dispatchEvent(new MessageEvent("message", {
+          data: JSON.stringify({ type: "output_finished" }),
+        }));
+      }, offsets);
       await page.waitForFunction(
         () => window.record.activities.at(-1) === "listening" && window.playbackEdges.at(-1)?.chunk === -1,
         null,
@@ -1342,4 +1430,280 @@ test("renders jittered PCM continuously with and without recording", async (t) =
       }
     });
   }
+});
+
+test("reviews a private recording lazily and synchronizes only explicit audio intervals", async () => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+  const sampleRate = 8000;
+  const frameCount = sampleRate * 4;
+  const wave = Buffer.alloc(44 + frameCount * 2);
+  wave.write("RIFF", 0);
+  wave.writeUInt32LE(wave.length - 8, 4);
+  wave.write("WAVEfmt ", 8);
+  wave.writeUInt32LE(16, 16);
+  wave.writeUInt16LE(1, 20);
+  wave.writeUInt16LE(1, 22);
+  wave.writeUInt32LE(sampleRate, 24);
+  wave.writeUInt32LE(sampleRate * 2, 28);
+  wave.writeUInt16LE(2, 32);
+  wave.writeUInt16LE(16, 34);
+  wave.write("data", 36);
+  wave.writeUInt32LE(frameCount * 2, 40);
+  for (let i = 0; i < frameCount; i++) {
+    const amplitude = i < sampleRate * 2 ? 500 : 10000;
+    wave.writeInt16LE(Math.round(amplitude * Math.sin(i * Math.PI * 2 / 32)), 44 + i * 2);
+  }
+  let signingRequests = 0;
+  let mediaRequests = 0;
+  await page.route("**/api/v1/conversations/fixture/recording", async (route) => {
+    signingRequests++;
+    assert.equal(route.request().headers().authorization, "Bearer fixture-owner-token");
+    await route.fulfill({ json: { url: `${origin}/signed-fixture.wav`, expires_in: 120 } });
+  });
+  await page.route("**/signed-fixture.wav*", async (route) => {
+    mediaRequests++;
+    assert.equal(route.request().headers().authorization, undefined);
+    const isDownload = new URL(route.request().url()).searchParams.has("download");
+    await route.fulfill({
+      status: 200,
+      contentType: "audio/wav",
+      headers: isDownload ? { "Content-Disposition": 'attachment; filename="fixture.wav"' } : undefined,
+      body: wave,
+    });
+  });
+
+  try {
+    await page.goto(`${origin}/recording-review`);
+    const call = {
+      id: "fixture",
+      recording_status: "available",
+      recording_mime_type: "audio/wav",
+      recording_duration_ms: 4000,
+      started_at: "2026-01-01T00:00:00Z",
+      transcript_complete: true,
+      transcripts: [
+        { sequence: 1, speaker: "user", text: "Historical timestamp only", timestamp: "2026-01-01T00:00:01Z" },
+        { sequence: 2, speaker: "assistant", text: "Recorded interval", recording_start_ms: 2000, recording_end_ms: 3000 },
+      ],
+    };
+    await page.evaluate((fixture) => window.renderReview(fixture), call);
+    const load = page.getByRole("button", { name: "Load recording" });
+    await load.waitFor();
+    assert.equal(signingRequests, 0);
+    assert.equal(mediaRequests, 0);
+    await load.click();
+    await page.waitForFunction(() => document.querySelectorAll(".cr-bars i").length === 160);
+    const peaks = await page.locator(".cr-bars i").evaluateAll((bars) => bars.map((bar) => Number.parseFloat(bar.style.height)));
+    assert.ok(Math.max(...peaks.slice(90)) > Math.max(...peaks.slice(0, 70)) * 2);
+    assert.equal(signingRequests, 1);
+    assert.equal(mediaRequests, 1);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    assert.equal(await page.getByRole("button", { name: /^Seek to Caller/ }).count(), 0);
+    await page.getByRole("button", { name: "Seek to Agent at 0:02" }).click();
+    await page.locator('li[aria-current="true"]').getByText("Recorded interval").waitFor();
+    await page.getByLabel("Playback speed").selectOption("1.5");
+    assert.equal(await page.locator("audio").evaluate((audio) => audio.playbackRate), 1.5);
+    await page.getByRole("button", { name: "Mute recording" }).click();
+    assert.equal(await page.locator("audio").evaluate((audio) => audio.muted), true);
+    await page.getByRole("button", { name: "Play recording" }).click();
+    await page.getByRole("button", { name: "Pause recording" }).waitFor();
+    downloadFixture = wave;
+    const downloadEvent = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download", exact: true }).click();
+    const download = await downloadEvent;
+    assert.equal(download.suggestedFilename(), "fixture.wav");
+    assert.deepEqual(await readFile(await download.path()), wave);
+    assert.equal(signingRequests, 2);
+    await page.evaluate((fixture) => {
+      window.priorAudio = document.querySelector("audio");
+      window.renderReview({ ...fixture, id: "another-scope", transcripts: [fixture.transcripts[0]] });
+    }, call);
+    await page.getByText("Playback timestamps are unavailable.", { exact: false }).waitFor();
+    assert.equal(await page.evaluate(() => window.priorAudio.paused && !window.priorAudio.hasAttribute("src")), true);
+    assert.equal(await page.getByRole("button", { name: /^Seek to/ }).count(), 0);
+    assert.equal(signingRequests, 2);
+  } finally {
+    downloadFixture = undefined;
+    await page.close();
+  }
+});
+
+test("opens linked calls, preserves refresh history and isolates conversation review by workspace", async () => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const ids = {
+    first: "11111111-1111-4111-a111-111111111111",
+    second: "22222222-2222-4222-a222-222222222222",
+    third: "33333333-3333-4333-a333-333333333333",
+  };
+  const makeCall = (id, name) => ({
+    id, agent_name: name, started_at: "2026-12-04T01:00:00Z",
+    duration_ms: 80_000, status: "completed", business_outcome: "declined",
+    recording_status: "unavailable", transcripts: [], events: [],
+    metrics: {}, facts: {}, outcome: { result: "declined" },
+  });
+  const first = makeCall(ids.first, "First agent");
+  const second = makeCall(ids.second, "Second agent");
+  const third = makeCall(ids.third, "Third agent");
+  const requests = [];
+  let releaseHistory;
+  let releaseThird;
+  let releaseRefresh;
+  let releaseNewWorkspace;
+  let refreshGate;
+  const historyGate = new Promise((resolve) => { releaseHistory = resolve; });
+  const thirdGate = new Promise((resolve) => { releaseThird = resolve; });
+  const workspaceGate = new Promise((resolve) => { releaseNewWorkspace = resolve; });
+
+  await page.route("**/api/v1/conversations**", async (route) => {
+    const url = new URL(route.request().url());
+    const token = route.request().headers().authorization;
+    requests.push({ path: url.pathname, query: url.searchParams, token });
+    if (token === "Bearer new-owner") {
+      await workspaceGate;
+      if (url.pathname.endsWith("/conversations")) {
+        await route.fulfill({ json: { items: [makeCall(ids.first, "New workspace agent")], next_offset: null } });
+      } else {
+        await route.fulfill({ status: 404 });
+      }
+    } else if (url.pathname.endsWith("/conversations")) {
+      await historyGate;
+      await refreshGate;
+      await route.fulfill({ json: { items: [first, second, third], next_offset: null } });
+    } else if (url.pathname.endsWith(ids.third)) {
+      await thirdGate;
+      await route.fulfill({ json: third }).catch(() => {});
+    } else if (url.pathname.endsWith(ids.first) || url.pathname.endsWith(ids.second)) {
+      await route.fulfill({ json: url.pathname.endsWith(ids.first) ? first : second });
+    } else {
+      await route.fulfill({ status: 404 });
+    }
+  });
+
+  try {
+    await page.goto(`${origin}/conversation-logs?conversation=${ids.second}`);
+    await page.getByRole("heading", { name: "Second agent" }).waitFor();
+    await page.getByText("Loading call history").waitFor({ state: "attached" });
+    releaseHistory();
+    await page.getByRole("button", { name: /First agent/ }).waitFor();
+
+    await page.getByRole("button", { name: /Third agent/ }).click();
+    await until(() => requests.some(({ path }) => path.endsWith(ids.third)));
+    await page.getByRole("button", { name: /Second agent/ }).click();
+    await page.getByRole("heading", { name: "Second agent" }).waitFor();
+    releaseThird();
+    assert.equal(requests.filter(({ path }) => path.endsWith(ids.second)).length, 1);
+
+    refreshGate = new Promise((resolve) => { releaseRefresh = resolve; });
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await page.getByText("Updating…").waitFor();
+    assert.equal(await page.getByRole("button", { name: /First agent/ }).isVisible(), true);
+    assert.equal(await page.getByRole("heading", { name: "Second agent" }).isVisible(), true);
+    releaseRefresh();
+    await page.getByText("Updating…").waitFor({ state: "detached" });
+
+    const searchRequest = page.waitForRequest((request) => new URL(request.url()).searchParams.get("q") === "declined");
+    await page.getByRole("searchbox", { name: "Search call history" }).fill("declined");
+    await searchRequest;
+    await page.getByRole("combobox", { name: "Call status" }).selectOption("completed");
+    await until(() => requests.some(({ query }) => query.get("status") === "completed" && query.get("q") === "declined"));
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: /First agent/ }).waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "Call history" }).click();
+    await page.getByRole("button", { name: /First agent/ }).waitFor();
+    await page.getByRole("button", { name: /Second agent/ }).click();
+    await page.getByRole("heading", { name: "Second agent" }).waitFor();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    assert.match(await page.locator(".cl-coming-soon img").evaluate((img) => img.currentSrc), /conversation-review\.png$/);
+    const status = page.locator(".cl-detail-header .cl-status");
+    const darkColor = await status.evaluate((element) => getComputedStyle(element).color);
+    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    assert.notEqual(await status.evaluate((element) => getComputedStyle(element).color), darkColor);
+
+    await page.evaluate(() => window.renderLogs({ userId: "new-owner", orgId: "new-org", isSignedIn: true, sessionId: "new-session" }));
+    await page.getByRole("heading", { name: "Second agent" }).waitFor({ state: "detached" });
+    await page.getByRole("button", { name: /First agent/ }).waitFor({ state: "detached" });
+    releaseNewWorkspace();
+    await page.getByRole("button", { name: /New workspace agent/ }).waitFor();
+    await page.getByRole("alert").filter({ hasText: "no longer available" }).waitFor();
+
+    await page.evaluate(() => window.renderLogs({ userId: "new-owner", orgId: "another-org", isSignedIn: true, sessionId: "new-session", token: "owner" }));
+    await page.getByRole("button", { name: /New workspace agent/ }).waitFor({ state: "detached" });
+    await page.getByRole("heading", { name: "Second agent" }).waitFor();
+    await page.evaluate(() => window.renderLogs({ isSignedIn: false }));
+    await page.getByRole("heading", { name: "Sign in to view calls" }).waitFor();
+    assert.equal(await page.getByRole("heading", { name: "Second agent" }).count(), 0);
+  } finally {
+    releaseHistory();
+    releaseThird();
+    releaseRefresh?.();
+    releaseNewWorkspace();
+    await page.close();
+  }
+});
+
+test("shows measured analytics and keeps historical turn times unavailable", async (t) => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const common = {
+    organization_id: "authenticated-aangan-demo", agent_id: "asha", agent_name: "Asha",
+    started_at: new Date().toISOString(), connected_at: new Date().toISOString(),
+    ended_at: new Date().toISOString(), duration_ms: 12000, status: "completed",
+    recording_status: "available", outcome: { result: "declined" },
+  };
+  await page.route("**/api/v1/conversations/analytics?*", async (route) => {
+    assert.equal(route.request().headers().authorization, "Bearer owner");
+    await route.fulfill({
+      json: {
+        history_capped: false,
+        calls: [
+          { ...common, id: "recent", metrics: { response_observations: [
+            { turn_number: 1, response_latency_ms: 100 },
+            { turn_number: 2, response_latency_ms: 300 },
+          ] } },
+          { ...common, id: "historical", metrics: { average_response_latency_ms: 400 } },
+        ],
+      },
+    });
+  });
+  await page.goto(`${origin}/analytics-review`);
+  const chooser = page.getByLabel("Conversation", { exact: true });
+  await chooser.waitFor();
+  await chooser.selectOption("recent");
+  await page.getByText("200 ms", { exact: true }).first().waitFor();
+  await chooser.selectOption("historical");
+  await page.getByText("This call saved an average of 400 ms. Individual turn times are unavailable.").waitFor();
+});
+
+test("identifies history and analytics endpoint 404s as API failures", async (t) => {
+  const historyPage = await browser.newPage();
+  const analyticsPage = await browser.newPage();
+  t.after(async () => {
+    await historyPage.close();
+    await analyticsPage.close();
+  });
+  await historyPage.route(/\/api\/v1\/conversations\?/, (route) =>
+    route.fulfill({ status: 404, json: { detail: "Not Found" } }),
+  );
+  await historyPage.goto(`${origin}/conversation-logs`);
+  await historyPage
+    .getByText(
+      "The conversation history endpoint returned 404. Check that the API is running the current version.",
+    )
+    .waitFor();
+  assert.equal(
+    await historyPage.getByText("This conversation or recording is no longer available.").count(),
+    0,
+  );
+
+  await analyticsPage.route(/\/api\/v1\/conversations\/analytics\?/, (route) =>
+    route.fulfill({ status: 404, json: { detail: "Not Found" } }),
+  );
+  await analyticsPage.goto(`${origin}/analytics-review`);
+  await analyticsPage
+    .getByText(
+      "The analytics endpoint returned 404. Check that the API is running the current version.",
+    )
+    .waitFor();
 });
