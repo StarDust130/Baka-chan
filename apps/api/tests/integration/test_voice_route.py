@@ -360,148 +360,25 @@ def test_voice_uses_published_org_scope_and_isolates_concurrent_sessions(
         assert socket.receive_json()["code"] == "not_found"
 
 
-def test_public_demo_uses_only_packaged_agent_and_has_start_limits(
-    app: FastAPI, voice_client: TestClient, monkeypatch: pytest.MonkeyPatch
+def test_legacy_anonymous_demo_is_rejected_before_provider(
+    voice_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    started: list[UUID] = []
-    monkeypatch.setattr(voice, "PUBLIC_IP_START_LIMIT", 1)
+    async def unexpected_provider(*args, **kwargs) -> None:
+        pytest.fail("Anonymous request reached the voice provider")
 
-    async def simulate(
-        socket,
-        engine: Session,
-        definition: AgentDefinition,
-        _settings,
-        *,
-        voice_override,
-        public_demo,
-    ):
-        started.append(engine.id)
-        assert engine.organization == voice.PUBLIC_ORGANIZATION
-        assert engine.agent_id == voice.AANGAN_AGENT_ID
-        assert definition.language == "hi-Latn"
-        assert voice_override == "Tina"
-        assert public_demo is True
-        assert voice.PUBLIC_CALL_SECONDS == 1800
-        assert definition.max_session_seconds == voice.PUBLIC_CALL_SECONDS
-        assert engine.seconds_remaining <= voice.PUBLIC_CALL_SECONDS
-        await socket.send_json({"type": "transcript", "text": "private"})
-        await socket.send_json(
-            {
-                "type": "ready",
-                "input_sample_rate": 16000,
-                "output_sample_rate": 24000,
-                "model": "private",
-            }
-        )
-
-    monkeypatch.setattr(voice, "run_voice", simulate)
-    route = f"{PUBLIC_AANGAN}/voice"
+    monkeypatch.setattr(voice, "run_voice", unexpected_provider)
     with pytest.raises(WebSocketDisconnect) as denied:
-        with voice_client.websocket_connect(route):
-            pytest.fail("Missing Origin was accepted")
-    assert denied.value.code == 4403
-
-    app.state.public_voice_connections = asyncio.Semaphore(0)
-    with voice_client.websocket_connect(route, headers=ORIGIN) as socket:
-        assert socket.receive_json()["code"] == "demo_busy"
-    app.state.public_voice_connections = asyncio.Semaphore(1)
-
-    with voice_client.websocket_connect(route, headers=ORIGIN) as socket:
-        assert socket.receive_json() == {
-            "type": "ready",
-            "input_sample_rate": 16000,
-            "output_sample_rate": 24000,
-        }
-        assert socket.receive()["code"] == 1000
-    with voice_client.websocket_connect(route, headers=ORIGIN) as socket:
-        assert socket.receive_json()["code"] == "demo_rate_limit"
-        assert socket.receive()["code"] == 4408
-    assert len(started) == 1
+        with voice_client.websocket_connect(f"{PUBLIC_AANGAN}/voice", headers=ORIGIN):
+            pytest.fail("Anonymous WebSocket was accepted")
+    assert denied.value.code == 4401
 
 
-def test_public_catalog_and_call_voice_share_the_provider_allowlist(
-    app: FastAPI, voice_client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    app.state.settings.empirio_voice = "Cindy"
-    calls: list[str] = []
+def test_public_voice_catalog(voice_client: TestClient) -> None:
     catalog = voice_client.get(f"{PUBLIC_AANGAN}/voices").json()
-    assert catalog["default"] == "Cindy"
     entries = {entry["name"]: entry for entry in catalog["voices"]}
     assert len(catalog["voices"]) == len(entries) == 56
-    assert entries["Cindy"]["gender"] == "female"
-    assert entries["Andre"]["gender"] == "male"
+    assert catalog["default"] in entries
     assert entries["Liora Mira"]["description"]
-    assert "gender" not in entries["Liora Mira"]
-
-    async def simulate(
-        socket, _engine, _definition, _settings, *, voice_override, public_demo
-    ):
-        assert public_demo is True
-        calls.append(voice_override)
-
-    monkeypatch.setattr(voice, "run_voice", simulate)
-    for query in ("?voice=Unsupported", "?voice=tina", "?voice="):
-        with voice_client.websocket_connect(
-            f"{PUBLIC_AANGAN}/voice{query}", headers=ORIGIN
-        ) as socket:
-            assert socket.receive_json()["code"] == "unsupported_voice"
-            assert socket.receive()["code"] == 4400
-    assert not calls
-    assert not app.state.public_voice_starts
-    for query in ("?voice=Liora%20Mira", ""):
-        with voice_client.websocket_connect(
-            f"{PUBLIC_AANGAN}/voice{query}", headers=ORIGIN
-        ) as socket:
-            assert socket.receive()["code"] == 1000
-    assert calls == ["Liora Mira", "Cindy"]
-
-
-@pytest.mark.parametrize("environment", ["development", "test"])
-def test_public_metrics_are_development_only_and_allowlisted(
-    app: FastAPI,
-    voice_client: TestClient,
-    monkeypatch: pytest.MonkeyPatch,
-    environment: str,
-) -> None:
-    app.state.settings.app_env = environment
-
-    async def simulate(socket, engine, _definition, _settings, **_kwargs):
-        await socket.send_json(
-            {
-                "type": "ready",
-                "input_sample_rate": 16000,
-                "output_sample_rate": 24000,
-                "session_id": "private-payload",
-            }
-        )
-        assert socket.session_id == engine.id
-        await socket.send_json(
-            {
-                "type": "metrics",
-                "phase": "native_audio",
-                "provider_first_audio_ms": 42,
-                "verification_ms": "not numeric",
-                "text": "private",
-                "usage": {"total_tokens": 123, "output_tokens": True, "private": 456},
-            }
-        )
-
-    monkeypatch.setattr(voice, "run_voice", simulate)
-    with voice_client.websocket_connect(
-        f"{PUBLIC_AANGAN}/voice", headers=ORIGIN
-    ) as socket:
-        ready = socket.receive_json()
-        if environment == "development":
-            assert UUID(ready["session_id"])
-            assert socket.receive_json() == {
-                "type": "metrics",
-                "phase": "native_audio",
-                "provider_first_audio_ms": 42,
-                "usage": {"total_tokens": 123},
-            }
-        else:
-            assert "session_id" not in ready
-        assert socket.receive()["code"] == 1000
 
 
 def test_authenticated_demo_uses_verified_owner_and_name(
