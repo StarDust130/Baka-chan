@@ -8,7 +8,7 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from baka_chan.core.config import DatabaseSettings
-from baka_chan.persistence.database import make_engine
+from baka_chan.persistence.database import make_engine, observe_connection
 
 pytestmark = [pytest.mark.postgres, pytest.mark.asyncio]
 
@@ -31,7 +31,16 @@ async def test_pool_bounds_timeouts_and_recovers_after_cancellation() -> None:
     engine = make_engine(url, settings)
     sessions = async_sessionmaker(engine)
     try:
+        cold_phases: list[str] = []
+        warm_phases: list[str] = []
         async with sessions() as session:
+            with observe_connection(cold_phases.append):
+                await session.connection()
+            assert cold_phases == [
+                "driver_connect",
+                "pool_acquisition",
+                "transaction_init",
+            ]
             assert await session.scalar(text("SHOW lock_timeout")) == "100ms"
             with pytest.raises(PoolTimeout):
                 async with engine.connect():
@@ -39,6 +48,11 @@ async def test_pool_bounds_timeouts_and_recovers_after_cancellation() -> None:
             with pytest.raises(DBAPIError) as timeout:
                 await session.execute(text("SELECT pg_sleep(1)"))
             assert getattr(timeout.value.orig, "sqlstate", None) == "57014"
+
+        async with sessions() as session:
+            with observe_connection(warm_phases.append):
+                await session.connection()
+            assert warm_phases == ["transaction_init"]
 
         with pytest.raises(TimeoutError):
             async with sessions() as session:
