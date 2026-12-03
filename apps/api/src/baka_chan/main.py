@@ -1,4 +1,5 @@
 import asyncio
+from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from importlib.metadata import version
@@ -12,7 +13,7 @@ from starlette.exceptions import HTTPException
 
 from baka_chan.api.dependencies import Organization, OrganizationAccess
 from baka_chan.api.errors import handle_failures, http_error, validation_error
-from baka_chan.api.routes import agents, health
+from baka_chan.api.routes import agents, health, voice
 from baka_chan.core.config import Settings
 from baka_chan.core.logging import make_logger
 from baka_chan.knowledge.files import MAX_FILE_BYTES
@@ -63,6 +64,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_body_size=MAX_FILE_BYTES,
     )
     app.state.file_parsers = asyncio.Semaphore(2)
+    app.state.voice_connections = asyncio.Semaphore(settings.voice_max_connections)
+    app.state.public_voice_connections = asyncio.Semaphore(voice.PUBLIC_CONCURRENCY)
+    app.state.public_voice_starts = deque()
     app.state.embeddings = embeddings
     app.state.settings = settings
     app.state.logger = logger
@@ -99,5 +103,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     api.include_router(health.router)
     api.include_router(agents.router)
+    api.include_router(voice.router)
     app.include_router(api)
     return app
