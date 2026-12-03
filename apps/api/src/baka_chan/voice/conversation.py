@@ -29,6 +29,7 @@ from baka_chan.voice.protocol import (
     BrowserDisconnected,
     BrowserEnd,
     BrowserInterrupt,
+    CaptureEvent,
     DemoDeadline,
     InferenceLimit,
     PlaybackDone,
@@ -161,8 +162,11 @@ class Conversation:
         diagnostics: bool = False,
         trace_synthetic: bool = False,
         public_demo: bool = False,
+        capture: CaptureEvent | None = None,
     ):
         self.ws = ws
+        self.capture = capture
+        self.capture_receipt: tuple[int, str] | None = None
         self.engine = engine
         self.definition = definition
         self.realtime = realtime
@@ -256,6 +260,13 @@ class Conversation:
                         )
                     continue
                 if isinstance(event, PlaybackDrained):
+                    if self.capture_receipt and event.id == self.capture_receipt[0]:
+                        self.observe(
+                            "capture_delivery",
+                            id=self.capture_receipt[1],
+                            status="delivered",
+                        )
+                        self.capture_receipt = None
                     if event.id == self.playback_receipt and self.silence_timer is None:
                         self.silence_timer = self.spawn(self.wait_for_silence(event.id))
                     continue
@@ -379,9 +390,15 @@ class Conversation:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
+    def observe(self, kind: str, **data: object) -> None:
+        if self.capture is not None:
+            self.capture(kind, data)
+
     async def emit(self, kind: str, **data: object) -> None:
         async with self.write_lock, asyncio.timeout(SOCKET_TIMEOUT):
             await self.ws.send_json({"type": kind, **data})
+        if kind not in {"ready", "ended"}:
+            self.observe(kind, **data)
 
     async def emit_ended(self) -> None:
         reason = (
@@ -573,11 +590,21 @@ class Conversation:
                 if not self.demo_ending:
                     self.expected_manual[0] = "stale"
 
+        if self.capture_receipt:
+            self.observe(
+                "capture_delivery", id=self.capture_receipt[1], status="interrupted"
+            )
+            self.capture_receipt = None
         retired = []
         for response in self.responses.values():
             if response.stale or (response.finalized and response.audio_finished):
                 continue
             response.stale = True
+            self.observe(
+                "capture_delivery",
+                id=_identifier("response-", response.id),
+                status="interrupted",
+            )
             if response.audio_sent and not response.audio_finished:
                 retired.append(response)
             response.audio_finished = True
@@ -625,6 +652,13 @@ class Conversation:
             return
         if turn is not None:
             turn.transcript_seen = True
+        self.observe(
+            "capture_transcript",
+            speaker="user",
+            id=_identifier("speech-", event.item),
+            turn_id=_identifier("speech-", event.item),
+            text=event.text,
+        )
         if event.text:
             self.engine.context.remember("customer", event.text[:1024])
         await self.emit(
@@ -775,9 +809,22 @@ class Conversation:
                 **metrics,
             )
         await self.emit("metrics", phase="first_audio", **metrics)
+        self.observe(
+            "capture_latency",
+            id=_identifier("response-", response.id),
+            has_turn=stopped_at is not None,
+            **metrics,
+        )
 
     async def assistant_transcript(self, event: AssistantTranscript) -> None:
         response = self.responses.get(event.id)
+        self.observe(
+            "capture_transcript",
+            speaker="assistant",
+            id=_identifier("response-", event.id),
+            turn_id=self.turn_id(response.turn if response else None),
+            text=event.text,
+        )
         if self.speech_active or (response is not None and response.stale):
             return
         text = event.text.strip()
@@ -890,6 +937,11 @@ class Conversation:
                 self.playback_sequence += 1
                 self.playback_receipt = self.playback_sequence
                 receipt["playback_id"] = self.playback_receipt
+                if self.capture is not None:
+                    self.capture_receipt = (
+                        self.playback_receipt,
+                        _identifier("response-", response.id),
+                    )
             await self.ws.send_json(
                 {
                     "type": "output_finished",
@@ -1214,6 +1266,16 @@ class Conversation:
                     )
 
         await self.send_tool_result(run, payload, started)
+        self.observe(
+            "capture_tool",
+            name=name,
+            call_id=_identifier("call-", run.call_id),
+            response_id=_identifier("response-", run.response),
+            turn_id=self.turn_id(turn),
+            accepted=accepted,
+            code=None if accepted else failure,
+            elapsed_ms=_milliseconds(started),
+        )
         await self.emit(
             "tool",
             name=name if name in self.allowed else "unknown",
@@ -1357,6 +1419,7 @@ class Conversation:
             return True
         self.billed_responses.add(event.id)
         usage = event.usage
+        self.observe("capture_usage", **usage)
         if event.success and not usage.keys() & {
             "total_tokens",
             "input_tokens",
@@ -1404,6 +1467,7 @@ async def run_conversation(
     diagnostics: bool = False,
     trace_synthetic: bool = False,
     public_demo: bool = False,
+    capture: CaptureEvent | None = None,
 ) -> None:
     conversation = Conversation(
         ws,
@@ -1414,6 +1478,7 @@ async def run_conversation(
         diagnostics=diagnostics,
         trace_synthetic=trace_synthetic,
         public_demo=public_demo,
+        capture=capture,
     )
     await conversation.emit(
         "ready",

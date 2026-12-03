@@ -138,15 +138,19 @@ class LapPolicy(CollectionPolicy):
         result = super().apply(state, tool, args, evidence)
         values = {k: f.value for k, f in result.facts.items() if f.confirmed}
         tenure = values.get("tenure")
-        if (
-            values.get("property_type") == "agricultural"
-            or values.get("original_documents") is False
-            or values.get("occupation") == "unemployed"
-            or values.get("income_mode") in {"cash", "no_income"}
-            or isinstance(tenure, int)
-            and not 3 <= tenure <= 15
-        ):
-            return replace(result, outcome="ineligible")
+        eligibility_checks = (
+            ("agricultural_property", values.get("property_type") == "agricultural"),
+            ("missing_original_documents", values.get("original_documents") is False),
+            ("unemployed", values.get("occupation") == "unemployed"),
+            (
+                "unsupported_income_mode",
+                values.get("income_mode") in {"cash", "no_income"},
+            ),
+            ("unsupported_tenure", isinstance(tenure, int) and not 3 <= tenure <= 15),
+        )
+        reasons = tuple(reason for reason, failed in eligibility_checks if failed)
+        if reasons:
+            return replace(result, outcome="ineligible", outcome_reasons=reasons)
         amount = values.get("loan_amount")
         if isinstance(amount, int) and amount > CAP:
             return replace(result, stage="confirm_cap")

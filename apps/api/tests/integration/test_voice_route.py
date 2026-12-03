@@ -239,6 +239,7 @@ def test_voice_uses_published_org_scope_and_isolates_concurrent_sessions(
         engine: Session,
         definition: AgentDefinition,
         _settings: Settings,
+        **_kwargs: object,
     ) -> None:
         active.append(engine)
         assert definition.name == "Published support"
@@ -333,6 +334,7 @@ def test_voice_uses_published_org_scope_and_isolates_concurrent_sessions(
         engine: Session,
         _definition: AgentDefinition,
         _settings: Settings,
+        **_kwargs: object,
     ) -> None:
         active.append(engine)
         raise RuntimeError("private upstream error")
@@ -648,3 +650,101 @@ def test_voice_retries_cached_and_unavailable_renewal_without_blocking_audio(
         assert socket.receive_json() == {"type": "ready"}
         socket.send_bytes(b"\x00\x00")
         assert socket.receive()["code"] == 1000
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize(
+    ("reason", "expected"), [("policy", "completed"), ("disconnect", "disconnected")]
+)
+def test_authenticated_demo_persists_owned_conversation(
+    voice_client: TestClient,
+    clerk_token: Callable[..., str],
+    monkeypatch: pytest.MonkeyPatch,
+    reason: str,
+    expected: str,
+) -> None:
+    async def simulate(socket, engine, definition, settings, *, capture, **kwargs):
+        await socket.send_json(
+            {"type": "ready", "input_sample_rate": 16000, "output_sample_rate": 24000}
+        )
+        user = {
+            "id": "item-1",
+            "speaker": "user",
+            "text": "My email is person@example.com",
+        }
+        capture("capture_transcript", user)
+        capture("capture_transcript", user)
+        capture(
+            "capture_transcript",
+            {"id": "response-1", "speaker": "assistant", "text": "Hello."},
+        )
+        capture("capture_delivery", {"id": "response-1", "status": "interrupted"})
+        capture("capture_usage", {"total_tokens": 12})
+        if reason == "disconnect":
+            await socket.receive()
+        await socket.send_json({"type": "ended", "reason": reason})
+
+    monkeypatch.setattr(voice, "run_voice", simulate)
+    token = clerk_token("no-org")
+    with voice_client.websocket_connect(
+        f"{AGENTS}/demo/aangan/voice", headers=ORIGIN
+    ) as socket:
+        socket.send_json({"type": "auth", "token": token, "recording_consent": True})
+        ready = socket.receive_json()
+        assert ready["recording_allowed"] is False
+        assert "session_id" not in ready
+        path = f"/api/v1/conversations/{ready['conversation_id']}"
+        if reason != "disconnect":
+            assert socket.receive_json()["reason"] == reason
+
+    result = voice_client.get(path, headers={"Authorization": f"Bearer {token}"})
+    assert result.status_code == 200
+    data = result.json()
+    assert data["status"] == expected
+    assert data["recording_status"] == "unavailable"
+    assert data["recording_consented"] is True
+    assert data["metrics"]["usage"] == {"total_tokens": 12}
+    assert [row["sequence"] for row in data["transcripts"]] == [1, 2]
+    assert data["transcripts"][0]["text"] == "My email is [redacted]"
+    assert data["transcripts"][1]["delivery"] == "interrupted"
+    assert data["transcript_complete"] is False
+    other = clerk_token("no-org", user="another")
+    assert (
+        voice_client.get(path, headers={"Authorization": f"Bearer {other}"}).status_code
+        == 404
+    )
+
+
+@pytest.mark.postgres
+def test_voice_keeps_streaming_when_conversation_database_write_fails(
+    voice_client: TestClient,
+    clerk_token: Callable[..., str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from baka_chan.voice import capture
+
+    failures: list[UUID] = []
+
+    async def unavailable(db, start):
+        failures.append(start.id)
+        raise TimeoutError
+
+    async def simulate(socket, engine, definition, settings, **kwargs):
+        await socket.send_json(
+            {"type": "ready", "input_sample_rate": 16000, "output_sample_rate": 24000}
+        )
+        frame = await socket.receive()
+        await socket.send_bytes(frame["bytes"])
+        await socket.send_json({"type": "ended", "reason": "cancelled"})
+
+    monkeypatch.setattr(capture, "create_conversation", unavailable)
+    monkeypatch.setattr(voice, "run_voice", simulate)
+    with voice_client.websocket_connect(
+        f"{AGENTS}/demo/aangan/voice", headers=ORIGIN
+    ) as socket:
+        socket.send_json({"type": "auth", "token": clerk_token("no-org")})
+        ready = socket.receive_json()
+        socket.send_bytes(b"\x00\x01")
+        assert socket.receive_bytes() == b"\x00\x01"
+        assert socket.receive_json()["reason"] == "cancelled"
+    assert failures and set(failures) == {UUID(ready["conversation_id"])}

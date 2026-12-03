@@ -36,3 +36,18 @@ Use an atomic transaction for policy-approved state updates, tool results and ca
 Start with agent/version, session/state, event/tool execution, demo link, and callback tables. Add documents and recording metadata when implemented. Do not generate all tables before requirements. Use Postgres integration tests for Postgres-specific behavior; SQLite is optional for simple isolated tests, not a substitute for concurrency/RLS validation. Supabase DB driver, migration credentials and connection pooling must be configured and verified.
 
 Phase 3 adds immutable `knowledge_revisions` keyed by organization, agent and content digest. Published definitions pin a digest. `knowledge_chunks` holds derived passage text and optional pgvector embeddings under the same composite scope plus provider/model and passage position. The composite foreign key prevents chunks from pointing into another agent's revision. Search uses that scope before ranking, and the original JSON revision can be used to rebuild derived data after a model change.
+
+### Conversation persistence and recordings
+
+Migration `0005_conversations` adds one private `baka_chan.conversations` row per authenticated voice session. Session UUIDs identify rows. Clerk string IDs and the authorized workspace scope identify owners. The demo uses a shared scope plus the verified owner ID. Agent snapshots can carry a built-in agent ID without a foreign key. Lifecycle status and termination reason are independent of the policy outcome. Bounded JSONB holds ordered transcripts, redacted tool and lifecycle events, validated facts and policy outcomes, and observed metrics.
+
+Authenticated sessions flush transcript progress at most every five seconds outside audio processing. Finalization updates only active rows and retries a failed write. A later history or detail request marks unfinished calls stale after two hours and marks recordings unavailable if they are still pending 15 minutes after a known end. A stale record has no verified end time or duration. Assistant text carries a delivery status. Playback receipts confirm delivery where available, while interrupted or unconfirmed text remains labeled accordingly. Transcript caps and partial capture are explicit.
+
+#### Local setup
+
+1. Configure the API database and Clerk as usual, then run `uv run --locked alembic upgrade head` in `apps/api`.
+2. In Supabase, create a **private** bucket named `call-recordings` with a 32 MiB limit and permit `audio/webm`, `audio/ogg`, and `audio/mp4`. Browser clients do not need bucket policies or storage credentials.
+3. Set API-only `SUPABASE_URL` and `SUPABASE_STORAGE_KEY` (the legacy service-role JWT) and restart the API. Without them, authenticated calls can still save conversation metadata. Recordings require opt-in and a supported browser.
+4. Use a Clerk bearer token for `GET /api/v1/conversations?limit=25&offset=0` and `GET /api/v1/conversations/{id}`. Playback is `GET /api/v1/conversations/{id}/recording`. The API signs the selected object for 120 seconds. The browser uploads via authenticated `PUT` to the same path after the call, using bounded retries and content-addressed object paths.
+
+Browser upload requires the page to remain available long enough to finish sending the recording. Interrupted or abandoned attempts can leave partial or unavailable recordings. There is no automatic content deletion schedule in this phase.

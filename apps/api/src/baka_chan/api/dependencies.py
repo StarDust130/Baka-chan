@@ -130,6 +130,14 @@ async def verified_claims(
 
 async def verify_clerk_session(connection: HTTPConnection, token: str) -> ClerkSession:
     claims, expires_at = await verified_claims(connection, token)
+    return ClerkSession(
+        organization_access_from_claims(claims),
+        cast(str, claims["sid"]),
+        expires_at,
+    )
+
+
+def organization_access_from_claims(claims: dict[str, object]) -> OrganizationAccess:
     org = claims.get("org_id")
     role = claims.get("org_role")
     if (
@@ -146,11 +154,7 @@ async def verify_clerk_session(connection: HTTPConnection, token: str) -> ClerkS
     can_manage = role in {"admin", "org:admin"} or (
         isinstance(permissions, list) and "org:agents:manage" in permissions
     )
-    return ClerkSession(
-        OrganizationAccess(cast(str, claims["sub"]), org, role, can_manage),
-        cast(str, claims["sid"]),
-        expires_at,
-    )
+    return OrganizationAccess(cast(str, claims["sub"]), org, role, can_manage)
 
 
 async def verify_clerk_user(connection: HTTPConnection, token: str) -> ClerkUser:

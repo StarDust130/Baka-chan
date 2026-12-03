@@ -107,3 +107,67 @@ class KnowledgeChunk(Base):
     position: Mapped[int] = mapped_column(primary_key=True)
     body: Mapped[str]
     embedding: Mapped[list[float] | None] = mapped_column(Vector())
+
+
+class ConversationRecord(Base):
+    __tablename__ = "conversations"
+    __table_args__ = (
+        Index("ix_conversations_owner_started", "user_id", "started_at", "id"),
+        Index("ix_conversations_stale", "status", "started_at"),
+        CheckConstraint("agent_version > 0", name="ck_conversations_agent_version"),
+        CheckConstraint(
+            "status IN ('started', 'connected', 'completed', 'interrupted', "
+            "'cancelled', 'failed', 'disconnected')",
+            name="ck_conversations_status",
+        ),
+        CheckConstraint(
+            "recording_status IN ('pending', 'available', 'partial', 'failed', 'unavailable')",
+            name="ck_conversations_recording_status",
+        ),
+        CheckConstraint(
+            "(status IN ('started', 'connected')) = (ended_at IS NULL)",
+            name="ck_conversations_ended",
+        ),
+        CheckConstraint("duration_ms >= 0", name="ck_conversations_duration"),
+        CheckConstraint("recording_size > 0", name="ck_conversations_recording_size"),
+        CheckConstraint(
+            "recording_duration_ms >= 0", name="ck_conversations_recording_duration"
+        ),
+        CheckConstraint(
+            "octet_length(transcripts::text) <= 1048576 AND "
+            "octet_length(events::text) <= 1048576 AND "
+            "octet_length(facts::text) <= 262144 AND "
+            "octet_length(outcome::text) <= 262144 AND "
+            "octet_length(metrics::text) <= 262144",
+            name="ck_conversations_content_bounds",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(256))
+    organization_id: Mapped[str] = mapped_column(String(128))
+    agent_id: Mapped[UUID]
+    agent_name: Mapped[str] = mapped_column(String(120))
+    agent_version: Mapped[int]
+    model: Mapped[str | None] = mapped_column(String(160))
+    voice: Mapped[str | None] = mapped_column(String(160))
+    language: Mapped[str] = mapped_column(String(35))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    connected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    duration_ms: Mapped[int | None]
+    status: Mapped[str] = mapped_column(String(24))
+    termination_reason: Mapped[str | None] = mapped_column(String(120))
+    transcripts: Mapped[list[dict[str, object]]] = mapped_column(JSONB)
+    events: Mapped[list[dict[str, object]]] = mapped_column(JSONB)
+    facts: Mapped[dict[str, object]] = mapped_column(JSONB)
+    outcome: Mapped[dict[str, object]] = mapped_column(JSONB)
+    metrics: Mapped[dict[str, object]] = mapped_column(JSONB)
+    transcript_complete: Mapped[bool]
+    content_truncated: Mapped[bool]
+    recording_consented: Mapped[bool]
+    recording_status: Mapped[str] = mapped_column(String(16))
+    recording_path: Mapped[str | None] = mapped_column(String(256), unique=True)
+    recording_mime_type: Mapped[str | None] = mapped_column(String(32))
+    recording_size: Mapped[int | None]
+    recording_duration_ms: Mapped[int | None]

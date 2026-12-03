@@ -1,10 +1,12 @@
 """Normalized voice events and the contract consumed by the session runner."""
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from typing import Protocol
 
 from starlette.types import Message
+
+type CaptureEvent = Callable[[str, dict[str, object]], None]
 
 
 class VoiceError(RuntimeError):

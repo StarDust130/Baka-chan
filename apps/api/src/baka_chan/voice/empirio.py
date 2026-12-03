@@ -28,6 +28,7 @@ from baka_chan.voice.protocol import (
     AssistantTranscript,
     AudioFrame,
     Browser,
+    CaptureEvent,
     ProviderEvent,
     ResponseDone,
     ResponseStarted,
@@ -466,6 +467,7 @@ async def run_voice(
     *,
     voice_override: str | None = None,
     public_demo: bool = False,
+    capture: CaptureEvent | None = None,
 ) -> None:
     if settings.empiriolabs_api_key is None:
         raise VoiceError("provider_unavailable", "Voice provider is unavailable.")
@@ -528,6 +530,7 @@ async def run_voice(
                     diagnostics=log is not None,
                     trace_synthetic=realtime.trace_synthetic,
                     public_demo=public_demo,
+                    capture=capture,
                 )
     except TimeoutError:
         if not deadline.expired():

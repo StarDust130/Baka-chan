@@ -6,9 +6,10 @@ from collections import deque
 from contextlib import nullcontext, suppress
 from datetime import UTC, datetime
 from time import monotonic, time
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 from uuid import UUID, uuid4
 
+from anyio import CancelScope
 from fastapi import (
     APIRouter,
     HTTPException,
@@ -39,8 +40,10 @@ from baka_chan.core.exceptions import DependencyUnavailable
 from baka_chan.engine.session import Session
 from baka_chan.knowledge.library import Index, Passage
 from baka_chan.knowledge.retrieval import Embeddings, hybrid
+from baka_chan.persistence.conversations import DEMO_ORGANIZATION, ConversationStart
 from baka_chan.policies.lap import lap_definition
 from baka_chan.policies.registry import POLICIES
+from baka_chan.voice.capture import ConversationCapture
 from baka_chan.voice.empirio import QWEN, USAGE_FIELDS, run_voice
 from baka_chan.voice.protocol import VoiceError
 from baka_chan.voice.voices import (
@@ -62,7 +65,6 @@ PUBLIC_START_LIMIT = 12
 PUBLIC_IP_START_LIMIT = 3
 PUBLIC_CONCURRENCY = 2
 PUBLIC_ORGANIZATION = "public-aangan-demo"
-DEMO_ORGANIZATION = "authenticated-aangan-demo"
 FALLBACK_CUSTOMER_NAME = "the account holder"
 type AanganLanguage = Literal["en", "hi", "hinglish"]
 type ClerkPrincipal = ClerkSession | ClerkUser
@@ -108,6 +110,7 @@ def public_default_voice(settings: Settings) -> str:
 class Authenticate(DefinitionModel):
     type: Literal["auth"]
     token: str = Field(min_length=1, max_length=8192, repr=False)
+    recording_consent: bool = False
 
 
 async def verify_authentication(
@@ -125,7 +128,7 @@ async def verify_authentication(
 
 async def read_authentication(
     socket: WebSocket, *, user_only: bool = False
-) -> ClerkPrincipal:
+) -> tuple[ClerkPrincipal, bool]:
     try:
         async with asyncio.timeout(5):
             frame = await socket.receive()
@@ -133,9 +136,9 @@ async def read_authentication(
         raise HTTPException(401, "Voice authentication timed out") from None
     if frame["type"] == "websocket.disconnect":
         raise WebSocketDisconnect(frame.get("code", 1000))
-    return await verify_authentication(
-        socket, frame.get("text") or "", user_only=user_only
-    )
+    payload = frame.get("text") or ""
+    principal = await verify_authentication(socket, payload, user_only=user_only)
+    return principal, Authenticate.model_validate_json(payload).recording_consent
 
 
 def expiry_deadline(session: ClerkPrincipal) -> float:
@@ -153,12 +156,16 @@ class VoiceSocket:
         *,
         user_only: bool = False,
         public_output: "PublicVoiceSocket | None" = None,
+        capture: ConversationCapture | None = None,
+        recording_allowed: bool = False,
     ) -> None:
         self.socket = socket
         self.session = session
         self.lease = lease
         self.user_only = user_only
         self.public_output = public_output
+        self.capture = capture
+        self.recording_allowed = recording_allowed
         self.renew_at = expiry_deadline(session) - AUTH_RENEWAL_LEAD_SECONDS
         self.renewal_requested = False
         self.renewal_requests = 0
@@ -168,12 +175,23 @@ class VoiceSocket:
 
     async def send_json(self, data: object, mode: str = "text") -> None:
         async with self.write_lock:
+            if isinstance(data, dict) and self.capture is not None:
+                kind = data.get("type")
+                if kind == "ready":
+                    self.capture.observe("ready", data)
+                    data = {
+                        **data,
+                        "conversation_id": str(self.capture.start.id),
+                        "recording_allowed": self.recording_allowed,
+                    }
+                elif kind == "ended":
+                    self.capture.observe("ended", data)
             if (
                 self.public_output is not None
                 and isinstance(data, dict)
                 and data.get("type") not in {"auth_required", "auth_renewed"}
             ):
-                await self.public_output.send_json(data)
+                await self.public_output.send_json(cast(dict[str, object], data))
             else:
                 await self.socket.send_json(data, mode)
 
@@ -331,6 +349,9 @@ class PublicVoiceSocket:
                 key: payload[key]
                 for key in ("type", "input_sample_rate", "output_sample_rate")
             }
+            for key in ("conversation_id", "recording_allowed"):
+                if key in payload:
+                    ready[key] = payload[key]
             if self.diagnostics:
                 ready["session_id"] = str(self.session_id)
             await self.socket.send_json(ready)
@@ -623,6 +644,9 @@ async def serve_voice(
         component="voice", agent_id=str(agent_id), version=version
     )
     engine: Session | None = None
+    capture: ConversationCapture | None = None
+    definition = None
+    started_at = datetime.now(UTC)
     lease: asyncio.Timeout | None = None
     authenticated_socket: VoiceSocket | None = None
     deadline: asyncio.Timeout | None = None
@@ -630,12 +654,10 @@ async def serve_voice(
     error: dict[str, str] | None = None
     try:
         await socket.accept()
-        authenticated = (
-            await read_authentication(socket, user_only=True)
-            if user_only
-            else None
+        authenticated, recording_consent = (
+            (None, False)
             if public
-            else await read_authentication(socket)
+            else await read_authentication(socket, user_only=user_only)
         )
         if authenticated is None:
             organization = PUBLIC_ORGANIZATION
@@ -682,7 +704,35 @@ async def serve_voice(
                             version,
                             user_id=user_id,
                         )
+                definition = snapshot.definition
                 logger = logger.bind(session_id=str(engine.id))
+                factory = socket.app.state.sessions
+                recording_allowed = bool(
+                    recording_consent
+                    and settings.supabase_url
+                    and settings.supabase_storage_key
+                )
+                if factory is not None and user_id is not None:
+                    capture = ConversationCapture(
+                        factory,
+                        ConversationStart(
+                            id=engine.id,
+                            user_id=user_id,
+                            organization_id=organization,
+                            agent_id=engine.agent_id,
+                            agent_name=definition.name,
+                            agent_version=engine.version,
+                            language=definition.language,
+                            model=definition.model or settings.empirio_model,
+                            voice=voice_override
+                            or definition.voice
+                            or settings.empirio_voice,
+                            started_at=started_at,
+                            recording_consented=recording_consent,
+                            recording_enabled=recording_allowed,
+                        ),
+                        logger,
+                    )
                 # The provider normally handles the session deadline and reports its end.
                 deadline = asyncio.timeout(snapshot.definition.max_session_seconds + 5)
                 with bound_contextvars(session_id=str(engine.id)):
@@ -693,6 +743,8 @@ async def serve_voice(
                                 authenticated,
                                 lease,
                                 user_only=user_only,
+                                capture=capture,
+                                recording_allowed=recording_allowed,
                                 public_output=(
                                     PublicVoiceSocket(
                                         socket,
@@ -708,6 +760,11 @@ async def serve_voice(
                                 engine,
                                 snapshot.definition,
                                 settings,
+                                **(
+                                    {"capture": capture.observe}
+                                    if capture is not None
+                                    else {}
+                                ),
                                 **(
                                     {
                                         "voice_override": voice_override,
@@ -768,12 +825,40 @@ async def serve_voice(
         close_code = 1011
         error = {"code": "internal_error", "message": "Voice session failed"}
     finally:
-        if authenticated_socket is not None:
-            await authenticated_socket.close_renewal()
-        if engine is not None:
-            engine.close("failure" if error is not None else "disconnect")
-        if error is not None:
+        ended_at = datetime.now(UTC)
+        try:
+            if authenticated_socket is not None:
+                await authenticated_socket.close_renewal()
             if engine is not None:
-                error["session_id"] = str(engine.id)
-            logger.warning("voice.connection_failed", code=error["code"])
-        await finish(socket, close_code, error=error)
+                engine.close("failure" if error is not None else "disconnect")
+            if error is not None:
+                if engine is not None:
+                    error["session_id"] = str(engine.id)
+                logger.warning("voice.connection_failed", code=error["code"])
+            await finish(socket, close_code, error=error)
+        finally:
+            if capture is not None and engine is not None and definition is not None:
+                reason = (
+                    error["code"]
+                    if error
+                    else capture.ended_reason or engine.end_reason or "disconnect"
+                )
+                status = (
+                    "failed"
+                    if error
+                    else "disconnected"
+                    if reason == "disconnect"
+                    else "cancelled"
+                    if reason in {"cancelled", "user_end"}
+                    else "failed"
+                    if reason == "failure"
+                    else "completed"
+                    if reason == "policy"
+                    else "interrupted"
+                )
+                # The WebSocket task may already be inside a cancelled ASGI scope.
+                # Flush only bounded database operations after releasing the transport.
+                with CancelScope(shield=True):
+                    await capture.finish(
+                        definition, engine.state, status, reason, ended_at
+                    )

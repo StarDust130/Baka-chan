@@ -229,3 +229,9 @@ The browser bypasses Clerk's token cache at setup and on every WebSocket renewal
 Focused checks passed (31 API tests, one PostgreSQL-dependent skip, and two Brave tests). The full API suite passed (135 passed, 14 PostgreSQL-dependent skips), along with Ruff and Pyright. A live three-minute Clerk call was unavailable because the browser access host did not provide an authenticated session.
 
 Frontend typecheck passed. Full Brave suite: 13 passed, two existing anonymous-demo fixtures timed out waiting for Start call.
+
+### 2026-12-03 — Step 3 conversation persistence and recordings
+
+Authenticated calls now write owner-scoped session records with bounded transcript and event snapshots, validated outcomes, and observed usage and latency. Audio recording is opt-in and mixes the existing microphone and rendered playback in the browser. The authenticated recording API uses private Supabase Storage and keeps recording status separate from call status. The anonymous demo remains available and does not create saved conversations.
+
+Applied migration `0005_conversations` to a disposable PostgreSQL 16 / pgvector database. `alembic check`, Ruff, Pyright and frontend typecheck passed. The full API suite had 155 passes and one failure: the existing bilingual retrieval test requires FastEmbed weights that were absent locally. The full Brave suite had 18 passes, including MediaRecorder playback decoded for both speakers, mute, interrupted output, token renewal, partial upload retry, and unsupported capture. Storage requests were simulated. A live Clerk/Qwen call and playback from a hosted Supabase bucket were not exercised. Setup and limitations are in `DATA_MODEL.md`.

@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import Image from "next/image";
 import { useAuth } from "@clerk/nextjs";
-import { useRouter } from "next/navigation";
 import "./demo.css";
+import type { RecordingStatus } from "../../app/call-recording";
 import {
   useEffect,
   useRef,
@@ -13,7 +12,6 @@ import {
   type RefObject,
 } from "react";
 import {
-  LockKeyhole,
   Mic,
   MicOff,
   Phone,
@@ -402,14 +400,12 @@ const MUTED_CIRCLE =
 export function CallControls({
   state,
   microphoneMuted = false,
-  signInRequired = false,
   onStartCall,
   onToggleMicrophone,
   onEndCall,
 }: {
   state: LoanCallState;
   microphoneMuted?: boolean;
-  signInRequired?: boolean;
   speakerMuted?: boolean;
   onStartCall?: () => void;
   onToggleMicrophone?: () => void;
@@ -435,11 +431,7 @@ export function CallControls({
             aria-label={startLabel}
             className={START_CALL_CLASS}
           >
-            {signInRequired ? (
-              <LockKeyhole aria-hidden="true" size={20} />
-            ) : (
-              <PhoneCall aria-hidden="true" size={20} />
-            )}
+            <PhoneCall aria-hidden="true" size={20} />
             <span>{startLabel}</span>
           </button>
         </AnimateIcon>
@@ -557,7 +549,14 @@ const initialDiagnostics = {
   sessionId: null as string | null,
 };
 
-const aanganPath = "/agents/demo/aangan";
+const recordingLabels: Record<RecordingStatus, string> = {
+  recording: "Recording this call",
+  saving: "Saving recording…",
+  saved: "Recording saved",
+  partial: "Partial recording saved",
+  failed: "Recording could not be saved",
+  unavailable: "Recording unavailable",
+};
 
 function measuredNumber(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0
@@ -624,12 +623,13 @@ export function LoanAgentDemo({
 }: LoanAgentDemoProps) {
   const showDiagnostics =
     diagnosticsRequested && process.env.NODE_ENV === "development";
-  const { isLoaded, isSignedIn, getToken } = useAuth();
-  const router = useRouter();
-  const signInDialog = useRef<HTMLDialogElement>(null);
+  const { isSignedIn, getToken } = useAuth();
   const connection = useRef<VoiceConnection | null>(null);
   const callSounds = useCallSounds();
   const pendingStart = useRef<symbol | null>(null);
+  const recordingAttempt = useRef<symbol | null>(null);
+  const [recordingConsent, setRecordingConsent] = useState(false);
+  const [recordingStatus, setRecordingStatus] = useState<RecordingStatus | null>(null);
   const orbLevelSink = useRef<((microphone: number, speaker: number) => void) | null>(null);
   const [callState, setCallState] = useState<LoanCallState>("idle");
   const [connectionQuality, setConnectionQuality] =
@@ -658,6 +658,7 @@ export function LoanAgentDemo({
   useEffect(
     () => () => {
       pendingStart.current = null;
+      recordingAttempt.current = null;
       const session = connection.current;
       connection.current = null;
       session?.dispose();
@@ -667,16 +668,12 @@ export function LoanAgentDemo({
 
   async function startCall() {
     if (connection.current || pendingStart.current) return;
-    if (!isLoaded) {
-      setCallError("Sign-in is still loading. Please try again.");
-      return;
-    }
-    if (!isSignedIn) {
-      signInDialog.current?.showModal();
-      return;
-    }
     const attempt = Symbol("call-start");
     pendingStart.current = attempt;
+    recordingAttempt.current = attempt;
+    const recordThisCall = Boolean(isSignedIn && recordingConsent);
+    setRecordingConsent(false);
+    setRecordingStatus(null);
     setCallState("connecting");
     if (showDiagnostics) {
       setStartedAt(Date.now());
@@ -705,6 +702,9 @@ export function LoanAgentDemo({
     let lastLevelReport = -Infinity;
     let terminalNotice: string | null = null;
     const session = new VoiceConnection({
+      recordingStatus: (status) => {
+        if (recordingAttempt.current === attempt) setRecordingStatus(status);
+      },
       status: (status) => {
         if (connection.current !== session) return;
         switch (status) {
@@ -893,9 +893,16 @@ export function LoanAgentDemo({
       },
     });
     connection.current = session;
-    void session.start(apiBase, aanganPath, (options) => getToken(options), undefined, {
-      reportPlaybackDrain: true,
-    });
+    const tokenProvider = isSignedIn
+      ? (options: { skipCache: true }) => getToken(options)
+      : undefined;
+    void session.start(
+      apiBase,
+      tokenProvider ? "/agents/demo/aangan" : "/agents/public/aangan",
+      tokenProvider,
+      undefined,
+      { reportPlaybackDrain: true, recordingConsent: recordThisCall },
+    );
   }
 
   function endCall() {
@@ -1029,7 +1036,6 @@ export function LoanAgentDemo({
 
             <CallControls
               state={callState}
-              signInRequired={isLoaded && !isSignedIn}
               microphoneMuted={microphoneMuted}
               onStartCall={startCall}
               onToggleMicrophone={() => {
@@ -1038,6 +1044,22 @@ export function LoanAgentDemo({
               }}
               onEndCall={endCall}
             />
+            {recordingStatus && (
+              <p className="text-xs text-ink-muted" role="status">
+                {recordingLabels[recordingStatus]}
+              </p>
+            )}
+            {isSignedIn && !inCall && (
+              <label className="flex items-center justify-center gap-2 text-xs text-ink-muted">
+                <input
+                  type="checkbox"
+                  checked={recordingConsent}
+                  onChange={(event) => setRecordingConsent(event.target.checked)}
+                  className="accent-accent"
+                />
+                Record and save this call
+              </label>
+            )}
             {phone && !inCall ? <PhoneCallOption phone={phone} /> : null}
           </div>
 
@@ -1178,33 +1200,6 @@ export function LoanAgentDemo({
           )}
         </section>
       </main>
-
-      <dialog
-        ref={signInDialog}
-        className="loan-sign-in-dialog"
-        aria-labelledby="loan-sign-in-title"
-        aria-describedby="loan-sign-in-description"
-        onClick={(event) => {
-          if (event.target === event.currentTarget) event.currentTarget.close();
-        }}
-      >
-        <Image
-          src="/brand/mascot.png"
-          alt=""
-          width={888}
-          height={812}
-          className="loan-sign-in-dialog__mascot"
-        />
-        <h2 id="loan-sign-in-title">Let’s get you signed in</h2>
-        <p id="loan-sign-in-description">Sign in to start your conversation with Asha.</p>
-        <button
-          type="button"
-          className={START_CALL_CLASS}
-          onClick={() => router.push("/sign-in?demo=1")}
-        >
-          Sign in
-        </button>
-      </dialog>
 
       <footer className="loan-demo-footer shrink-0 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-1.5 px-4 text-[11px] text-ink-muted sm:flex-row sm:px-6">

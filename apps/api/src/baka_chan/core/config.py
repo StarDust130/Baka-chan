@@ -74,6 +74,8 @@ class Settings(DatabaseSettings):
     clerk_issuer: AnyHttpUrl | None = None
     clerk_authorized_parties: list[AnyHttpUrl] = Field(default_factory=list)
     clerk_audience: str | None = None
+    supabase_url: AnyHttpUrl | None = None
+    supabase_storage_key: SecretStr | None = None
     allowed_origins: list[AnyHttpUrl] = Field(default_factory=list)
     voice_trace_synthetic_demo: bool = False
     voice_max_connections: int = Field(default=8, ge=1, le=100)
@@ -102,10 +104,17 @@ class Settings(DatabaseSettings):
             raise ValueError(
                 "Production Clerk requires a live key and HTTPS authorized parties"
             )
+        if (self.supabase_url is None) != (self.supabase_storage_key is None):
+            raise ValueError(
+                "Recordings require both SUPABASE_URL and SUPABASE_STORAGE_KEY"
+            )
+        if self.supabase_url and self.supabase_url.scheme != "https":
+            raise ValueError("SUPABASE_URL requires HTTPS")
         for origin in [
             *self.allowed_origins,
             *self.clerk_authorized_parties,
             *([self.clerk_issuer] if self.clerk_issuer else []),
+            *([self.supabase_url] if self.supabase_url else []),
         ]:
             if (
                 origin.path not in ("", "/")

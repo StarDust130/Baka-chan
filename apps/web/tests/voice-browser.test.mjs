@@ -12,6 +12,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const heartbeat = 60;
 const deadline = 6000;
 const documentUrl = new URL("../src/app/voice-connection.ts", import.meta.url);
+const recordingUrl = new URL("../src/app/call-recording.ts", import.meta.url);
 const workletUrl = new URL("../public/voice-audio.js", import.meta.url);
 const sourceRoot = new URL("../src/", import.meta.url);
 
@@ -45,6 +46,7 @@ async function demoFixture() {
   const appModules = {
     "./demo": "features/demo/loan-agent-demo.tsx",
     "../../app/voice-connection": "app/voice-connection.ts",
+    "./call-recording": "app/call-recording.ts",
   };
   const appSources = await Promise.all(
     Object.entries(appModules).map(async ([name, filename]) => {
@@ -70,6 +72,11 @@ async function demoFixture() {
       'module.exports = (props) => require("react").createElement("a", props);',
     ],
     [
+      "@clerk/nextjs",
+      "exports.useAuth = () => ({ isLoaded: true, isSignedIn: false, getToken: async () => null });",
+    ],
+    ["./demo.css", ""],
+    [
       "@animate-ui/react/icons",
       "exports.AnimateIcon = ({ children }) => children;",
     ],
@@ -93,6 +100,7 @@ async function demoFixture() {
     ],
   ];
   return `
+    const process = { env: { NODE_ENV: "development" } };
     const factories = {${factories.map(([name, source]) => `${JSON.stringify(name)}: (module, exports, require) => {\n${source}\n}`).join(",\n")}};
     const modules = new Map();
     function require(name) {
@@ -126,6 +134,12 @@ before(async () => {
   const demo = await demoFixture();
   const scripts = new Map([
     ["/voice-connection.js", compiled],
+    ["/call-recording", ts.transpileModule(await readFile(recordingUrl, "utf8"), {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.ESNext,
+      },
+    }).outputText],
     ["/voice-audio.js", worklet],
     ["/fixture.js", demo],
   ]);
@@ -188,7 +202,7 @@ async function until(condition) {
   assert.fail("Timed out waiting for voice activity");
 }
 
-async function setup(t, onEvent, silentInput = false) {
+async function setup(t, onEvent, silentInput = false, recordingConsent = false) {
   const page = await browser.newPage();
   t.after(() => page.close());
   const messages = [];
@@ -201,7 +215,7 @@ async function setup(t, onEvent, silentInput = false) {
     });
   });
   await page.goto(origin);
-  await page.evaluate(async (silentInput) => {
+  await page.evaluate(async ({ silentInput, recordingConsent }) => {
     const { VoiceConnection } = await import("/voice-connection.js");
     window.record = {
       events: [],
@@ -217,13 +231,15 @@ async function setup(t, onEvent, silentInput = false) {
     navigator.mediaDevices.getUserMedia = async (...args) => {
       window.record.mediaRequests.push(args[0]);
       let stream;
-      if (silentInput) {
+      if (silentInput || recordingConsent) {
         const context = new AudioContext();
         window.record.silentContext = context;
         const destination = context.createMediaStreamDestination();
-        const silence = new ConstantSourceNode(context, { offset: 0 });
-        silence.connect(destination);
-        silence.start();
+        const microphone = recordingConsent
+          ? new OscillatorNode(context, { frequency: 440 })
+          : new ConstantSourceNode(context, { offset: 0 });
+        microphone.connect(destination);
+        microphone.start();
         stream = destination.stream;
       } else {
         stream = await getMedia(...args);
@@ -236,6 +252,10 @@ async function setup(t, onEvent, silentInput = false) {
       const session = new VoiceConnection({
         event: (event) => window.record.events.push(event),
         status: (phase) => window.record.states.push(phase),
+        recordingStatus: (status) => {
+          window.record.recordingStatuses ??= [];
+          window.record.recordingStatuses.push(status);
+        },
         activity: (activity) => window.record.activities.push(activity),
         silentInput: (silent) => {
           window.record.silentInput = silent;
@@ -256,11 +276,13 @@ async function setup(t, onEvent, silentInput = false) {
           }
           return window.failRenewal ? null : "refreshed-session-token";
         },
+        undefined,
+        { recordingConsent },
       );
       window.record.contexts.push(session.context);
     };
     window.startVoice();
-  }, silentInput);
+  }, { silentInput, recordingConsent });
   await until(() => peer && messages.length);
   return { page, messages, peer };
 }
@@ -269,7 +291,7 @@ function send(socket, event) {
   socket.send(JSON.stringify(event));
 }
 
-function accept(socket) {
+function accept(socket, fields = {}) {
   send(socket, {
     type: "ready",
     session_id: "voice-test",
@@ -277,6 +299,7 @@ function accept(socket) {
     voice: "fixture",
     input_sample_rate: 16000,
     output_sample_rate: 24000,
+    ...fields,
   });
 }
 
@@ -647,6 +670,135 @@ test("renews before ready and retries a cached token and transient failure durin
   assert.equal(await page.evaluate(() => window.record.states.filter((s) => s === "ready").length), 1);
 });
 
+const recordingId = "6f6149dd-7c31-4a9b-8c99-922c1c50965c";
+
+function tone(frequency, seconds) {
+  const pcm = Buffer.alloc(Math.round(24_000 * seconds) * 2);
+  for (let i = 0; i < pcm.length / 2; i++)
+    pcm.writeInt16LE(Math.round(9_000 * Math.sin(i * 2 * Math.PI * frequency / 24_000)), i * 2);
+  return pcm;
+}
+
+test("records both speakers, honors mute and playback clearing, and renews on the same call", async (t) => {
+  const { page, peer, messages } = await setup(t, (event, socket) => {
+    if (event.type === "auth" && event.recording_consent)
+      accept(socket, { conversation_id: recordingId, recording_allowed: true });
+    if (event.type === "end") send(socket, { type: "ended", reason: "user_end" });
+  }, false, true);
+  let upload;
+  await page.route(`**/conversations/${recordingId}/recording?*`, async (route) => {
+    upload = route.request();
+    await route.fulfill({ status: 200 });
+  });
+  await waitForStatus(page, "ready");
+  await until(() => countAudio(messages) > 6);
+  await page.evaluate(() => window.session.setMuted(true));
+  send(peer, { type: "auth_required" });
+  await until(() => messages.some((message) =>
+    typeof message === "string" && JSON.parse(message).token === "refreshed-session-token",
+  ));
+  send(peer, { type: "auth_renewed" });
+  // The distinct tone sent after muting must survive in the recording.
+  peer.send(tone(880, 0.35));
+  await page.waitForFunction(() => window.record.activities.includes("speaking"), null, { timeout: deadline });
+  await page.waitForFunction(() => window.record.activities.at(-1) !== "speaking", null, { timeout: deadline });
+
+  // A long queued tone must stop when the playback graph is cleared.
+  peer.send(tone(1320, 1.5));
+  await page.waitForFunction(() => window.record.activities.at(-1) === "speaking", null, { timeout: deadline });
+  send(peer, { type: "speech_started" });
+  await page.waitForFunction(() => window.record.activities.at(-1) === "listening", null, { timeout: deadline });
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 250)));
+  await page.evaluate(() => window.session.end());
+  await waitForStatus(page, "ended");
+  await until(() => upload);
+  await assertReleased(page);
+  assert.equal(upload.method(), "PUT");
+  assert.equal(new URL(upload.url()).searchParams.get("partial"), "false");
+  assert.match(upload.headers()["content-type"], /^audio\//);
+  assert.equal(upload.headers().authorization, "Bearer refreshed-session-token");
+  await until(() => page.evaluate(() => window.record.recordingStatuses.at(-1) === "saved"));
+  assert.deepEqual(await page.evaluate(() => window.record.recordingStatuses),
+    ["recording", "saving", "saved"]);
+
+  const measured = await page.evaluate(async (bytes) => {
+    const context = new AudioContext();
+    try {
+      const recording = await context.decodeAudioData(new Uint8Array(bytes).buffer);
+      const data = recording.getChannelData(0);
+      const size = Math.round(recording.sampleRate / 25);
+      function strength(start, frequency) {
+        let x = 0;
+        let y = 0;
+        for (let i = 0; i < size; i++) {
+          const angle = i * 2 * Math.PI * frequency / recording.sampleRate;
+          x += data[start + i] * Math.cos(angle);
+          y += data[start + i] * Math.sin(angle);
+        }
+        return Math.hypot(x, y) / size;
+      }
+      const levels = [];
+      for (let i = 0; i + size <= data.length; i += size)
+        levels.push([440, 880, 1320].map((frequency) => strength(i, frequency)));
+      return {
+        microphone: Math.max(...levels.map(([mic]) => mic)),
+        assistant: Math.max(...levels.map(([, voice]) => voice)),
+        micDuringAssistant: levels.filter(([, voice]) => voice > 0.025).map(([mic]) => mic),
+        interruptedFrames: levels.filter(([, , cancelled]) => cancelled > 0.025).length,
+      };
+    } finally {
+      await context.close();
+    }
+  }, Array.from(upload.postDataBuffer()));
+  assert.ok(measured.microphone > 0.15, JSON.stringify(measured));
+  assert.ok(measured.assistant > 0.025, JSON.stringify(measured));
+  assert.ok(measured.micDuringAssistant.every((level) => level < 0.02), JSON.stringify(measured));
+  assert.ok(measured.interruptedFrames < 12, JSON.stringify(measured));
+});
+
+test("uploads a partial recording after a disconnect and retries a temporary upload error", async (t) => {
+  const { page, peer, messages } = await setup(t, (event, socket) => {
+    if (event.recording_consent)
+      accept(socket, { conversation_id: recordingId, recording_allowed: true });
+  }, false, true);
+  const attempts = [];
+  await page.route(`**/conversations/${recordingId}/recording?*`, async (route) => {
+    attempts.push(route.request());
+    await route.fulfill({ status: attempts.length === 1 ? 503 : 200 });
+  });
+  await waitForStatus(page, "ready");
+  await until(() => countAudio(messages) > 10);
+  peer.close({ code: 1011 });
+  await waitForStatus(page, "ended");
+  await until(() => attempts.length === 2);
+  await until(() => page.evaluate(() => window.record.recordingStatuses.at(-1) === "partial"));
+  assert.equal(new URL(attempts[0].url()).searchParams.get("partial"), "true");
+  assert.deepEqual(attempts[0].postDataBuffer(), attempts[1].postDataBuffer());
+  await assertReleased(page);
+});
+
+test("keeps an admitted call working without MediaRecorder", async (t) => {
+  const { page, peer, messages } = await setup(t, (event, socket) => {
+    if (event.type === "end") send(socket, { type: "ended", reason: "user_end" });
+  }, false, true);
+  const reports = [];
+  await page.route(`**/conversations/${recordingId}/recording/status`, async (route) => {
+    reports.push(route.request().postDataJSON());
+    await route.fulfill({ status: 200 });
+  });
+  await page.evaluate(() => Object.defineProperty(window, "MediaRecorder", { value: undefined }));
+  accept(peer, { conversation_id: recordingId, recording_allowed: true });
+  await waitForStatus(page, "ready");
+  await until(() => countAudio(messages) > 6);
+  assert.deepEqual(await page.evaluate(() => window.record.recordingStatuses), ["unavailable"]);
+  assert.equal(await page.evaluate(() => window.record.mediaRequests.length), 1);
+  await page.evaluate(() => window.session.end());
+  await waitForStatus(page, "ended");
+  await until(() => reports.length === 1);
+  assert.deepEqual(reports, [{ status: "unavailable" }]);
+  await assertReleased(page);
+});
+
 test("reports microphone disconnect and releases browser audio", async (t) => {
   const { page } = await setup(t, (event, socket) => {
     if (event.type === "auth") accept(socket);
@@ -740,31 +892,12 @@ test("opens anonymous Aangan calls and shows private development diagnostics", a
   assert.equal(socketUrls.length, 0);
   await page.evaluate(() => window.renderDemo(true));
   await page.getByText("Session diagnostics").waitFor();
-  const voice = page.getByRole("combobox", { name: "Agent voice" });
-  await voice.getByRole("option", { name: "Fixture Alternative" }).waitFor({
-    state: "attached",
-  });
-  assert.equal(await voice.inputValue(), "Fixture Default");
-  const microphone = page.getByRole("combobox", { name: "Microphone" });
-  await microphone.waitFor();
-  await page
-    .getByText(
-      "Try a sample loan conversation with AI in English, Hindi, or Hinglish.",
-    )
-    .waitFor();
+  await page.getByRole("heading", { name: "Asha" }).waitFor();
   await page.getByRole("button", { name: "Start call" }).click();
   await page.getByRole("button", { name: "Mute microphone" }).waitFor();
   await page.getByRole("timer").waitFor();
   assert.equal(socketUrls[0].search, "");
   assert.deepEqual(controlEvents, []);
-  const selectedDevice = await microphone
-    .getByRole("option")
-    .nth(1)
-    .getAttribute("value");
-  assert.ok(selectedDevice);
-  await microphone.selectOption(selectedDevice);
-  await voice.selectOption("Fixture Alternative");
-  await page.getByText("Applies to your next call.").waitFor();
   assert.equal(socketUrls.length, 1);
   await page.getByRole("button", { name: "Mute microphone" }).click();
   assert.equal(
@@ -780,43 +913,24 @@ test("opens anonymous Aangan calls and shows private development diagnostics", a
     ),
     true,
   );
-  await page.getByRole("button", { name: "Mute speaker" }).click();
-  assert.equal(
-    await page
-      .getByRole("button", { name: "Unmute speaker" })
-      .getAttribute("aria-pressed"),
-    "true",
-  );
-
   const pcm = Buffer.alloc(24_000 * 2);
   for (let index = 0; index < 24_000; index++) {
     pcm.writeInt16LE(index % 48 < 24 ? 16_384 : -16_384, index * 2);
   }
-  const visualizer = page.getByRole("img", {
-    name: "Aangan voice, aangan is speaking",
-  });
-  peer.send(pcm);
-  await visualizer.waitFor({ state: "attached" });
-  assert.equal(await visualizer.getAttribute("data-muted"), "true");
-  await page.getByRole("button", { name: "Unmute speaker" }).click();
-  peer.send(pcm);
-  await page.waitForFunction(
-    () =>
-      Number(
-        document.querySelector(".voice").style.getPropertyValue("--level"),
-      ) > 0.1,
-  );
-
   send(peer, { type: "speech_started" });
   send(peer, { type: "speech_stopped" });
   await page
-    .getByRole("status")
-    .filter({ hasText: "Preparing response" })
-    .waitFor();
+    .getByRole("img", { name: "Aangan voice, preparing response" })
+    .waitFor({ state: "attached" });
   send(peer, { type: "output_started" });
   peer.send(pcm);
-  send(peer, { type: "output_finished", playback_id: 1 });
+  const visualizer = page.getByRole("img", {
+    name: "Aangan voice, asha is speaking",
+  });
   await visualizer.waitFor({ state: "attached" });
+  assert.equal(await visualizer.getAttribute("data-muted"), "false");
+  assert.equal(await visualizer.getAttribute("data-state"), "speaking");
+  send(peer, { type: "output_finished", playback_id: 1 });
   assert.deepEqual(controlEvents, []);
   await until(() => controlEvents.length > 0);
   assert.deepEqual(controlEvents, [{ type: "playback_drained", id: 1 }]);
@@ -862,11 +976,12 @@ test("opens anonymous Aangan calls and shows private development diagnostics", a
   send(peer, { type: "notice", code: "demo_time_remaining" });
   await page.getByText("About 1 minute left in this demo.").waitFor();
   await page
-    .getByRole("status")
-    .filter({ hasText: "Preparing response" })
-    .waitFor();
+    .getByRole("img", { name: "Aangan voice, preparing response" })
+    .waitFor({ state: "attached" });
   send(peer, { type: "speech_started" });
-  await page.getByRole("status").filter({ hasText: "Listening" }).waitFor();
+  await page
+    .getByRole("img", { name: "Aangan voice, listening" })
+    .waitFor({ state: "attached" });
   await page.getByText("About 1 minute left in this demo.").waitFor();
   await page.getByRole("button", { name: "End call" }).click();
   await page.getByRole("button", { name: "Call again" }).waitFor();
@@ -883,10 +998,10 @@ test("opens anonymous Aangan calls and shows private development diagnostics", a
 
   await page.getByRole("button", { name: "Call again" }).click();
   await page.getByRole("button", { name: "Mute microphone" }).waitFor();
-  assert.equal(socketUrls[1].searchParams.get("voice"), "Fixture Alternative");
-  assert.deepEqual(
+  assert.equal(socketUrls[1].search, "");
+  assert.equal(
     await page.evaluate(() => window.demoMediaRequests[1].deviceId),
-    { exact: selectedDevice },
+    undefined,
   );
   send(peer, {
     type: "error",
@@ -923,7 +1038,6 @@ test("shows public call connection quality from matching WebSocket probes", asyn
   t.after(() => page.close());
   const probes = [];
   let peer;
-  await page.clock.install();
   await page.routeWebSocket(
     "**/api/v1/agents/public/aangan/voice",
     (socket) => {
@@ -940,6 +1054,7 @@ test("shows public call connection quality from matching WebSocket probes", asyn
   await page.getByRole("button", { name: "Start call" }).click();
   await until(() => peer);
   assert.deepEqual(probes, []);
+  await page.clock.install();
   accept(peer);
 
   const checking = page.getByText("Checking connection", { exact: true });

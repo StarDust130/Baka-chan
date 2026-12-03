@@ -1,3 +1,10 @@
+import {
+  CallRecording,
+  reportRecordingUnavailable,
+  uploadCallRecording,
+  type RecordingStatus,
+} from "./call-recording";
+
 type VoiceToken = (options: { skipCache: true }) => Promise<string | null>;
 
 export type VoiceEvent = Readonly<Record<string, unknown> & { type: string }>;
@@ -10,6 +17,7 @@ type Callbacks = {
   diagnostics?: (diagnostics: BrowserAudioDiagnostics) => void;
   silentInput?: (silent: boolean) => void;
   connectionQuality?: (quality: VoiceConnectionQuality) => void;
+  recordingStatus?: (status: RecordingStatus) => void;
 };
 
 export type BrowserAudioDiagnostics = {
@@ -36,6 +44,7 @@ type VoiceOptions = {
   voice?: string;
   microphoneId?: string;
   reportPlaybackDrain?: boolean;
+  recordingConsent?: boolean;
 };
 
 export type VoiceStatus = "connecting" | "ready" | "ending" | "ended";
@@ -109,6 +118,8 @@ function voiceUrl(
 
 export class VoiceConnection {
   private context?: AudioContext;
+  private recordCall?: { apiBase: string; getToken: VoiceToken };
+  private recording?: { id: string; capture?: CallRecording };
   private stream?: MediaStream;
   private source?: MediaStreamAudioSourceNode;
   private capture?: AudioWorkletNode;
@@ -177,6 +188,8 @@ export class VoiceConnection {
     options?: VoiceOptions,
   ) {
     this.reportPlaybackDrain = options?.reportPlaybackDrain ?? false;
+    if (options?.recordingConsent && getToken)
+      this.recordCall = { apiBase, getToken };
     this.callbacks.status("connecting");
     window.addEventListener("offline", this.onOffline);
     window.addEventListener("online", this.onOnline);
@@ -319,7 +332,13 @@ export class VoiceConnection {
       socket.binaryType = "arraybuffer";
       if (token)
         socket.onopen = () =>
-          socket.send(JSON.stringify({ type: "auth", token }));
+          socket.send(
+            JSON.stringify({
+              type: "auth",
+              token,
+              ...(this.recordCall ? { recording_consent: true } : {}),
+            }),
+          );
       socket.onmessage = ({ data }) => this.receive(data, getToken);
       socket.onerror = () => {
         if (!this.sawEnd && !this.sawError) {
@@ -437,6 +456,7 @@ export class VoiceConnection {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    const recordingStopped = this.finishRecording();
     clearTimeout(this.deadline);
     clearTimeout(this.interruptDeadline);
     clearTimeout(this.turnDeadline);
@@ -451,8 +471,12 @@ export class VoiceConnection {
     this.playback?.disconnect();
     this.gain?.disconnect();
     this.analysers.forEach((analyser) => analyser.disconnect());
-    if (this.context && this.context.state !== "closed")
-      void this.context.close().catch(() => {});
+    const context = this.context;
+    if (context && context.state !== "closed") {
+      const close = () => void context.close().catch(() => {});
+      if (recordingStopped) void recordingStopped.then(close);
+      else close();
+    }
     const socket = this.socket;
     if (socket) {
       socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
@@ -462,6 +486,65 @@ export class VoiceConnection {
       )
         socket.close();
     }
+  }
+
+  private beginRecording(event: VoiceEvent) {
+    if (!this.recordCall) return;
+    const id = event.conversation_id;
+    if (
+      event.recording_allowed !== true ||
+      typeof id !== "string" ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ||
+      !this.context ||
+      !this.source ||
+      !this.gain
+    ) {
+      this.callbacks.recordingStatus?.("unavailable");
+      return;
+    }
+    // Branch from the existing mic and post-volume playback only.
+    const capture = CallRecording.start(this.context, this.source, this.gain);
+    this.recording = { id, capture };
+    this.callbacks.recordingStatus?.(capture ? "recording" : "unavailable");
+  }
+
+  private finishRecording() {
+    const { recording, recordCall } = this;
+    this.recording = undefined;
+    if (!recording || !recordCall) return;
+    const getToken = () => recordCall.getToken({ skipCache: true });
+    if (!recording.capture) {
+      void reportRecordingUnavailable(
+        recordCall.apiBase,
+        recording.id,
+        "unavailable",
+        getToken,
+      );
+      return;
+    }
+    const stopped = recording.capture.stop(!this.sawEnd || this.sawError);
+    this.callbacks.recordingStatus?.("saving");
+    void stopped
+      .then(async (result) => {
+        const status = result
+          ? await uploadCallRecording(
+              recordCall.apiBase,
+              recording.id,
+              result,
+              getToken,
+            )
+          : "failed";
+        this.callbacks.recordingStatus?.(status);
+        if (status === "failed")
+          await reportRecordingUnavailable(
+            recordCall.apiBase,
+            recording.id,
+            status,
+            getToken,
+          );
+      })
+      .catch(() => this.callbacks.recordingStatus?.("failed"));
+    return stopped;
   }
 
   private sendControl(type: "interrupt" | "end") {
@@ -748,7 +831,9 @@ export class VoiceConnection {
           token = await getToken({ skipCache: true });
         } catch {
           if (attempt < 2 && active()) {
-            await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+            await new Promise((resolve) =>
+              setTimeout(resolve, 500 * (attempt + 1)),
+            );
           }
           continue;
         }
@@ -855,6 +940,7 @@ export class VoiceConnection {
       }
       clearTimeout(this.deadline);
       this.phase = "ready";
+      this.beginRecording(event);
       this.setMuted(this.muted);
       this.callbacks.status(this.phase);
       this.setActivity("thinking");

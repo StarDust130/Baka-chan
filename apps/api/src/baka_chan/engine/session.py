@@ -88,6 +88,7 @@ class State:
     knowledge_status: Literal["unsearched", "found", "not_found"] = "unsearched"
     sources: tuple[Passage, ...] = ()
     callback_time: str | None = None
+    outcome_reasons: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

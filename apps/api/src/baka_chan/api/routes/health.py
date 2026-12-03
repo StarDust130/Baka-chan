@@ -12,6 +12,7 @@ from baka_chan.core.exceptions import DatabaseUnavailable
 from baka_chan.persistence.models import (
     Agent,
     AgentVersion,
+    ConversationRecord,
     KnowledgeChunk,
     KnowledgeRevision,
 )
@@ -20,11 +21,12 @@ router = APIRouter(tags=["health"])
 
 # PostgreSQL resolves the columns and checks access, but reads no table rows.
 schema_probe = (
-    select(Agent, AgentVersion, KnowledgeRevision, KnowledgeChunk)
+    select(Agent, AgentVersion, KnowledgeRevision, KnowledgeChunk, ConversationRecord)
     .select_from(
         Agent.__table__.join(AgentVersion.__table__, true())
         .join(KnowledgeRevision.__table__, true())
         .join(KnowledgeChunk.__table__, true())
+        .join(ConversationRecord.__table__, true())
     )
     .limit(0)
 )
