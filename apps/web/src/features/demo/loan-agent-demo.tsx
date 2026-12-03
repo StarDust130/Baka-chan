@@ -80,7 +80,7 @@ export function CallVisualizer({
   microphoneLevel,
   agentAudioLevel,
   muted = false,
-  levelSink,
+  levelSink: levelSinkRef,
 }: {
   state: LoanCallState;
   audioLevel?: number;
@@ -165,7 +165,7 @@ export function CallVisualizer({
   useEffect(() => {
     // The live path bypasses React state. Existing scalar props still work
     // for standalone uses of CallVisualizer.
-    if (!levelSink) {
+    if (!levelSinkRef) {
       target.current.level = level;
       wake.current();
       return;
@@ -178,10 +178,10 @@ export function CallVisualizer({
       target.current.level = next;
       wake.current();
     }
-    levelSink.current = update;
+    levelSinkRef.current = update;
     update(latestLevels.current.microphone, latestLevels.current.speaker);
-    return () => { if (levelSink.current === update) levelSink.current = null; };
-  }, [level, levelSink, state, muted]);
+    return () => { if (levelSinkRef.current === update) levelSinkRef.current = null; };
+  }, [level, levelSinkRef, state, muted]);
 
   function hover(event: ReactPointerEvent<HTMLDivElement>) {
     if (reduced.current || !event.isPrimary) return;
