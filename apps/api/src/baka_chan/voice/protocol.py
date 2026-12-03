@@ -32,6 +32,8 @@ class Transcript:
     item: str
     text: str
     final: bool
+    failed: bool = False
+    language: str | None = None
 
 
 @dataclass(frozen=True)
