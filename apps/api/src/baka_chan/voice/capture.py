@@ -20,6 +20,7 @@ from baka_chan.persistence.conversations import (
     create_conversation,
     save_progress,
 )
+from baka_chan.persistence.database import observe_connection
 from baka_chan.policies.voice import redact
 
 MAX_TRANSCRIPTS = 256
@@ -131,6 +132,13 @@ class ConversationCapture:
                 return
             self.truncated |= len(clean) > 2048
             self.seen.add(key)
+            metadata: dict[str, object] = {}
+            transcription_status = data.get("transcription_status")
+            if transcription_status in ("completed", "unreliable", "failed"):
+                metadata["transcription_status"] = transcription_status
+            provider_language = data.get("provider_language")
+            if isinstance(provider_language, str) and 0 < len(provider_language) <= 35:
+                metadata["provider_language"] = provider_language
             self.transcripts.append(
                 {
                     "sequence": len(self.transcripts) + 1,
@@ -141,6 +149,7 @@ class ConversationCapture:
                     "response_id": identifier if speaker == "assistant" else None,
                     "item_id": data.get("item_id"),
                     "content_index": data.get("content_index"),
+                    **metadata,
                 }
             )
         elif kind == "capture_delivery":
@@ -250,48 +259,65 @@ class ConversationCapture:
     ) -> None:
         if end is None and self.admitted and not self.dirty:
             return
-        self.dirty = False
-        connected_at = self.connected_at
-        content_truncated = self.truncated
-        events = list(self.events)
-        transcripts = self.transcript_snapshot()
         operation = "progress" if end is None else "finalize"
-        timings: dict[str, int] = {}
-        phase = "checkout_and_begin"
+        timings: dict[str, float] = {}
+        phase = "snapshot_prepare"
         start = phase_start = monotonic()
 
         def enter_phase(next_phase: str) -> None:
             nonlocal phase, phase_start
             now = monotonic()
-            timings[phase] = round((now - phase_start) * 1000)
+            timings[phase] = timings.get(phase, 0) + (now - phase_start) * 1000
             phase, phase_start = next_phase, now
 
+        write_failed_phase = None
         try:
-            async with self.factory() as db, asyncio.timeout(self.write_timeout):
-                await db.connection()
-                if not self.admitted:
-                    enter_phase("admission")
-                    await create_conversation(db, self.start)
-                if end is not None or connected_at is not None or events or transcripts:
-                    enter_phase("snapshot")
-                    await save_progress(
-                        db,
-                        self.start,
-                        connected_at=connected_at,
-                        transcripts=transcripts,
-                        events=events,
-                        transcript_complete=transcript_complete,
-                        content_truncated=content_truncated,
-                        end=end,
-                    )
-                enter_phase("commit")
-                await db.commit()
-                self.admitted = True
-                enter_phase("release")
+            self.dirty = False
+            connected_at = self.connected_at
+            content_truncated = self.truncated
+            events = list(self.events)
+            transcripts = self.transcript_snapshot()
+            # Checkout includes pool wait, pre-ping and connection initialization
+            # outside the driver's own connect call.
+            enter_phase("pool_acquisition")
+            async with self.factory() as db:
+                try:
+                    async with asyncio.timeout(self.write_timeout):
+                        with observe_connection(enter_phase):
+                            await db.connection()
+                        if not self.admitted:
+                            enter_phase("admission")
+                            await create_conversation(db, self.start)
+                        if (
+                            end is not None
+                            or connected_at is not None
+                            or events
+                            or transcripts
+                        ):
+                            enter_phase("snapshot_prepare")
+                            await save_progress(
+                                db,
+                                self.start,
+                                connected_at=connected_at,
+                                transcripts=transcripts,
+                                events=events,
+                                transcript_complete=transcript_complete,
+                                content_truncated=content_truncated,
+                                end=end,
+                                before_execute=lambda: enter_phase("snapshot_sql"),
+                            )
+                        enter_phase("commit")
+                        await db.commit()
+                        self.admitted = True
+                except Exception:
+                    write_failed_phase = phase
+                    raise
+                finally:
+                    enter_phase("session_cleanup")
         except Exception as exc:
             self.dirty = True
             self.persistence_failed_attempts += 1
-            failed_phase = phase
+            failed_phase = write_failed_phase or phase
             enter_phase("failed")
             self.logger.warning(
                 f"conversation.{operation}_failed",
@@ -301,7 +327,7 @@ class ConversationCapture:
                 else None,
                 phase=failed_phase,
                 elapsed_ms=round((monotonic() - start) * 1000),
-                phase_ms=timings,
+                phase_ms={key: round(ms) for key, ms in timings.items()},
                 attempt=attempt,
                 retryable=transient_database_failure(exc),
             )
@@ -311,7 +337,7 @@ class ConversationCapture:
         log(
             f"conversation.{operation}_saved",
             elapsed_ms=round((monotonic() - start) * 1000),
-            phase_ms=timings,
+            phase_ms={key: round(ms) for key, ms in timings.items()},
             attempt=attempt,
         )
 
@@ -397,8 +423,11 @@ class ConversationCapture:
             and self.spoken_responses
             <= {row["response_id"] for row in self.transcripts}
             and all(
-                row["speaker"] != "assistant"
-                or self.delivery.get(row["response_id"]) == "delivered"
+                row.get("transcription_status", "completed") == "completed"
+                and (
+                    row["speaker"] != "assistant"
+                    or self.delivery.get(row["response_id"]) == "delivered"
+                )
                 for row in self.transcripts
             )
         )
