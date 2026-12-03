@@ -206,6 +206,8 @@ class Session:
         knowledge: Index | None = None,
         retrieve: Callable[[Index, str], Awaitable[tuple[Passage, ...]]] | None = None,
         clock: Callable[[], float] = monotonic,
+        user_id: str | None = None,
+        customer_name: str | None = None,
     ):
         definition = version.definition.model_copy(deep=True)
         self._policy = resolve_policy(definition, policies)
@@ -227,17 +229,22 @@ class Session:
         self.agent_id = version.agent_id
         self.version = version.version
         self.id: UUID = uuid4()
+        self.user_id = user_id
+        self.customer_name = customer_name
         self._clock = clock
         self._deadline = clock() + definition.max_session_seconds
         self._state = self._policy.start(definition)
         self._results: dict[str, tuple[bytes, State]] = {}
         self.end_reason: str | None = None
-        self._log = structlog.get_logger().bind(
-            session_id=str(self.id),
-            agent_id=str(self.agent_id),
-            version=self.version,
-            organization_id=self.organization,
-        )
+        log_fields: dict[str, object] = {
+            "session_id": str(self.id),
+            "agent_id": str(self.agent_id),
+            "version": self.version,
+            "organization_id": self.organization,
+        }
+        if self.user_id is not None:
+            log_fields["user_id"] = self.user_id
+        self._log = structlog.get_logger().bind(**log_fields)
         self._log.info("session.started")
 
     @property
