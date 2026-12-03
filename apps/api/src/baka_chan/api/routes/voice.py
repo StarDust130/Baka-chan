@@ -732,6 +732,7 @@ async def serve_voice(
                             recording_enabled=recording_allowed,
                         ),
                         logger,
+                        settings,
                     )
                 # The provider normally handles the session deadline and reports its end.
                 deadline = asyncio.timeout(snapshot.definition.max_session_seconds + 5)
