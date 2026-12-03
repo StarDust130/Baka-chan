@@ -850,7 +850,12 @@ function LoanAgentDemoContent({
         if (event.type === "ready" && typeof event.conversation_id === "string") {
           conversationId = event.conversation_id;
         }
-        if (event.type === "output_started") callSounds.stop();
+        if (event.type === "output_started") {
+          callSounds.stop();
+          setCallNotice((notice) =>
+            notice === "Taking a little longer than usual…" ? null : notice,
+          );
+        }
         if (event.type === "interrupted") setCallState("interrupted");
         if (event.type === "speech_started") {
           callSounds.stop();
@@ -864,6 +869,8 @@ function LoanAgentDemoContent({
           setDemoTimeNotice("The demo is ending.");
         } else if (event.type === "notice" && event.code === "closing_audio_unconfirmed") {
           terminalNotice = "The call ended before Asha’s goodbye could be confirmed.";
+        } else if (event.type === "notice" && event.code === "reply_delayed") {
+          setCallNotice("Taking a little longer than usual…");
         } else if (event.type === "notice") {
           setCallNotice(
             [
