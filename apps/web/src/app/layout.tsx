@@ -88,6 +88,7 @@ const themeScript = `
 `;
 
 export default function RootLayout({ children }: { children: ReactNode }) {
+  const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
   return (
     <html
       lang="en"
@@ -100,12 +101,16 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body>
-        <ClerkProvider>
-          <a className="skip-link" href="#main">
-            Skip to content
-          </a>
-          {children}
-        </ClerkProvider>
+        <a className="skip-link" href="#main">
+          Skip to content
+        </a>
+        {publishableKey ? (
+          <ClerkProvider publishableKey={publishableKey}>
+            {children}
+          </ClerkProvider>
+        ) : (
+          children
+        )}
       </body>
     </html>
   );
