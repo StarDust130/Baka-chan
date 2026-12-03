@@ -163,13 +163,14 @@ class CollectionPolicy:
                 self.validate(key, answer.value)
                 prior = facts.get(key)
                 confirmed = answer.confirmed
-                if prior and not answer.correction:
-                    if prior.value == answer.value:
-                        confirmed = prior.confirmed or (
-                            confirmed and prior.evidence != evidence
-                        )
-                    elif prior.confirmed or prior.evidence == evidence:
-                        confirmed = False
+                if prior:
+                    if prior.evidence == evidence:
+                        confirmed = prior.confirmed and prior.value == answer.value
+                    elif not answer.correction:
+                        if prior.value == answer.value:
+                            confirmed = prior.confirmed or confirmed
+                        elif prior.confirmed:
+                            confirmed = False
                 facts[key] = Fact(answer.value, confirmed, evidence, state.revision + 1)
             return replace(
                 state, facts=MappingProxyType(facts), stage=self.next_stage(facts)
@@ -244,6 +245,24 @@ class Session:
         if self.end_reason is None and self._clock() >= self._deadline:
             self.close("timeout")
         return self._state
+
+    @property
+    def permitted_tools(self) -> Mapping[str, type[DefinitionModel]]:
+        return MappingProxyType(
+            {key: self._tools[key] for key in sorted(self._allowed)}
+        )
+
+    @property
+    def pinned_passages(self) -> tuple[Passage, ...]:
+        return (
+            tuple(passage for passage, _ in self._knowledge.chunks)
+            if self._knowledge
+            else ()
+        )
+
+    @property
+    def seconds_remaining(self) -> float:
+        return max(0, self._deadline - self._clock())
 
     def close(
         self, reason: Literal["cancelled", "timeout", "disconnect", "limit", "failure"]
