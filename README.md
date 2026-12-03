@@ -117,7 +117,7 @@ From `apps/api`, copy `.env.example` to `.env` and set `DATABASE_URL` to a devel
 
 ```bash
 uv run --locked alembic upgrade head
-uv run --locked uvicorn baka_chan.main:create_app --factory --reload --no-access-log
+uv run --locked uvicorn baka_chan.main:create_app --factory --reload --no-access-log --log-level warning --ws-max-size 32768 --ws-max-queue 4
 ```
 
 The API exposes `/docs` for interactive documentation, `/api/v1/health` for process liveness, and `/api/v1/ready` for database readiness. Health can run with no credentials. Readiness returns `503` if PostgreSQL or any required agent or knowledge table or column is unavailable. Its total deadline defaults to 15 seconds and is configurable with `DB_READINESS_TIMEOUT_SECONDS`.
@@ -230,14 +230,9 @@ pnpm install --frozen-lockfile
 pnpm --filter @baka-chan/web dev
 ```
 
-Open `http://localhost:3000`, sign in, and select a Clerk organization.
+Open `http://localhost:3000/demo/loan-agent` and select **Start call**. The public Aangan demo uses synthetic information and simulated outcomes. Set `EMPIRIO_MODEL=qwen3-8-omni-flash-realtime` and the server-side `EMPIRIOLABS_API_KEY` in `apps/api/.env`. Clerk is used for private routes.
 
-1. In **Connection & access**, try **Health**, **Readiness**, and **Current access**. The access response shows which organization and permissions FastAPI verified.
-2. In **Agent draft**, create an agent, list or load its draft, edit the JSON and save. Publish the saved revision. Use a disposable agent to test archiving.
-3. In **Knowledge**, upload the sample JSON or a supported file, then choose **Pin in draft editor**. Save the draft and publish it again. In **Published versions & retrieval**, select that version and search for `office opens`, then try an unrelated question. Read an earlier version to check its pinned revision.
-4. Copy the agent ID, switch to another organization, and try loading that ID. The API should return `404`. A user without agent management permission should get `403` on writes.
-
-The response panel shows status, response body, request ID and elapsed browser time, excluding Clerk token acquisition. The browser refreshes the organization session token before each protected request. The Phase 2 conversation engine can be exercised using the offline playground described above. The browser playground uses the existing HTTP API.
+On Linux, choose the physical microphone if the system default is a loopback. During a development call, open **Session diagnostics** and check that RMS and peak rise when you speak. Microphone and voice selections apply when you start the next call. See the [manual testing guide](docs/PHASE_04_TESTING.md) and [audit](docs/AUDIT_PHASES_0_4.md) for actual results and limitations.
 
 ## 🗺️ Roadmap
 
@@ -245,7 +240,7 @@ The response panel shows status, response body, request ID and elapsed browser t
 - [x] Phase 1 — Backend application and persistent agent definitions (verified locally)
 - [x] Phase 2 — Offline generic runtime, state, tools and LAP policy
 - ✅ Phase 3 — Versioned text knowledge and bounded conversation context
-- [ ] Phase 4 — Realtime model integration and audio lifecycle
+- 🚧 Phase 4 — Realtime Aangan voice demo. See the [test guide](docs/PHASE_04_TESTING.md) and [engineering report](docs/PHASE_04_REPORT.md).
 - [ ] Phase 5 — Browser transport and secure shareable sessions
 - [ ] Phase 6 — Exotel outbound calling (conditional)
 - [ ] Phase 7 — Persistence, monitoring, deployment and evaluation gates
