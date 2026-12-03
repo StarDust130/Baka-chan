@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import re
 from collections import deque
 from collections.abc import Coroutine
 from contextlib import aclosing, suppress
@@ -50,9 +51,12 @@ from baka_chan.voice.protocol import (
 
 MAX_INPUT_FRAME = 6400  # 200 ms of mono PCM16 at 16 kHz
 # PCM is nominally 32,000 B/s. Reserve 5% for browser clock drift and
-# tolerate coalesced delivery without changing the audio or session budget.
+# tolerate coalesced delivery without changing the sustained rate or session budget.
 INPUT_BYTES_PER_SECOND = 33_600
-INPUT_BURST_BYTES = 64_000
+# Start with the original two-second credit; permit up to six seconds of
+# accumulated credit for delayed network/browser/provider delivery.
+INPUT_INITIAL_BURST_BYTES = 64_000
+INPUT_BURST_BYTES = 192_000
 MAX_TURNS = 128
 MAX_RESPONSES = MAX_TURNS * 4
 SOCKET_TIMEOUT = 5
@@ -94,7 +98,7 @@ def _identifier(namespace: str, value: str) -> str:
 @dataclass
 class AudioRate:
     previous: float
-    allowance: float = INPUT_BURST_BYTES
+    allowance: float = INPUT_INITIAL_BURST_BYTES
 
     def consume(self, size: int, now: float) -> bool:
         self.allowance = (
@@ -119,6 +123,7 @@ class Turn:
     tool_rounds: int = 0
     terminal_attempts: int = 0
     recovered_empty_reply: bool = False
+    offer_repair_attempted: bool = False
 
 
 @dataclass
@@ -204,6 +209,8 @@ class Conversation:
         self.seen_calls: set[str] = set()
         self.billed_responses: set[str] = set()
         self.expected_manual: deque[ManualResponse] = deque()
+        self.deferred_reply: tuple[Response, str, str | None, str] | None = None
+        self.stalled_generation: int | None = None
         self.empty_retries = 0
         self.last_ping_at = float("-inf")
         self.playback_sequence = 0
@@ -286,7 +293,25 @@ class Conversation:
                             "voice.reply_progress_timeout",
                             turn_id=self.turn_id(self.current_turn),
                             pending_responses=len(self.active_responses),
+                            awaiting_ack=bool(self.expected_manual),
+                            continuation_deferred=self.deferred_reply is not None,
+                            generation=event.generation,
+                            grace_exhausted=self.stalled_generation == event.generation,
                         )
+                        if self.stalled_generation != event.generation:
+                            self.stalled_generation = event.generation
+                            await self.emit(
+                                "notice",
+                                code="reply_delayed",
+                                message="Taking a little longer than usual…",
+                            )
+                            self.reply_timer = self.spawn(
+                                self.expire_reply(
+                                    event.generation,
+                                    delay=min(3, REPLY_PROGRESS_TIMEOUT_SECONDS),
+                                )
+                            )
+                            continue
                         raise VoiceError(
                             "provider_timeout",
                             "The voice provider did not complete its reply in time.",
@@ -388,6 +413,11 @@ class Conversation:
                     await self.response_done(event)
                     continue
                 if isinstance(event, ToolsFinished):
+                    if self.diagnostics:
+                        self.log.info(
+                            "voice.tools_finished",
+                            response_id=_identifier("response-", event.response),
+                        )
                     await self.finish_after_tools(self.responses[event.response])
         finally:
             await self.stop_tasks()
@@ -470,6 +500,13 @@ class Conversation:
                         "invalid_audio", "Microphone frames must be bounded PCM16."
                     )
                 if not rate.consume(len(pcm), monotonic()):
+                    self.log.warning(
+                        "voice.input_rate_exceeded",
+                        frame_bytes=len(pcm),
+                        allowance_bytes=round(rate.allowance),
+                        rate_bytes_per_second=INPUT_BYTES_PER_SECOND,
+                        burst_bytes=INPUT_BURST_BYTES,
+                    )
                     raise VoiceError(
                         "audio_rate_limit",
                         "Microphone audio exceeded the streaming rate.",
@@ -551,8 +588,10 @@ class Conversation:
                 peak = max(peak, loop.time() - scheduled)
             await self.log.ainfo("voice.event_loop_lag", max_ms=round(1000 * peak))
 
-    async def expire_reply(self, generation: int) -> None:
-        await asyncio.sleep(REPLY_PROGRESS_TIMEOUT_SECONDS)
+    async def expire_reply(
+        self, generation: int, *, delay: float | None = None
+    ) -> None:
+        await asyncio.sleep(REPLY_PROGRESS_TIMEOUT_SECONDS if delay is None else delay)
         await self.events.put(ReplyDeadline(generation))
 
     def clear_silence(self) -> None:
@@ -581,8 +620,16 @@ class Conversation:
         self.silence_followed_up = True
         self.expected_manual.append(ManualResponse("none", "silence_follow_up"))
         self.expect_reply_progress()
+        guidance = SILENCE_FOLLOW_UP
+        if self.definition.policy_key == "aangan-lap-v1":
+            guidance += (
+                " Stay in your role as the outbound loan advisor. If an answer is "
+                "pending, give the caller room with at most one short sentence, or clarify "
+                "only the specific question if needed. Do not repeat the loan amount, "
+                "the pitch, or ask for interest again. Do not infer an answer."
+            )
         await self.realtime.create_response(
-            instructions=self.state_continuation(SILENCE_FOLLOW_UP), tool_choice="none"
+            instructions=self.state_continuation(guidance), tool_choice="none"
         )
 
     async def demo_deadlines(self) -> None:
@@ -629,6 +676,7 @@ class Conversation:
                 if self.capture is not None:
                     self.observe("capture_turn", id=_identifier("speech-", event.item))
             self.clear_silence()
+            self.deferred_reply = None
             self.clear_reply_wait()
             self.silence_followed_up = False
             self.speech_active = True
@@ -701,15 +749,35 @@ class Conversation:
         if not event.final:
             return
         turn = self.turns.get(event.item)
+        if turn is not None and turn.transcript_seen:
+            return
+        unexpected = self.definition.language in {"hi-Latn", "hi", "en"} and (
+            (event.language or "").lower().split("-")[0] in {"zh", "yue", "ja", "ko"}
+            or bool(re.search(r"[㐀-鿿]", event.text))
+        )
+        status = (
+            "failed"
+            if event.failed or not event.text
+            else "unreliable"
+            if unexpected
+            else "completed"
+        )
         if self.capture is not None:
             self.observe(
                 "capture_transcript",
                 speaker="user",
                 id=_identifier("speech-", event.item),
                 turn_id=_identifier("speech-", event.item),
-                text=event.text,
+                text="" if event.failed else event.text,
+                transcription_status=status,
+                provider_language=event.language,
             )
-        if not event.text or (turn is not None and turn.transcript_seen):
+        if status != "completed":
+            self.log.info(
+                "voice.transcription_uncertain",
+                status=status,
+                turn_id=self.turn_id(turn),
+            )
             return
         if turn is not None:
             turn.transcript_seen = True
@@ -962,9 +1030,10 @@ class Conversation:
             return
         if (
             event.failed
+            and response.turn is None
+            and response.origin == "server_vad"
             and not response.stale
             and not self.demo_ending
-            and self.engine.end_reason != "policy"
         ):
             raise VoiceError(
                 "provider_response_failed",
@@ -997,6 +1066,9 @@ class Conversation:
                 turn_id=self.turn_id(response.turn),
                 tools=len(response.tools),
                 origin=response.origin,
+                stage=self.engine.state.stage,
+                revision=self.engine.state.revision,
+                tools_allowed=response.allow_tools,
                 provider_audio_chunks=response.provider_chunks,
                 provider_audio_duration_ms=round(
                     1000 * response.provider_audio_bytes / OUTPUT_BYTES_PER_SECOND
@@ -1016,7 +1088,21 @@ class Conversation:
             else:
                 await self.maybe_start_farewell()
             return
+        if (
+            self.deferred_reply
+            and not self.expected_manual
+            and not any(not self.responses[key].stale for key in self.active_responses)
+        ):
+            source, choice, instructions, origin = self.deferred_reply
+            self.deferred_reply = None
+            if self.can_follow_up(source):
+                await self.create_follow_up(
+                    source, tool_choice=choice, instructions=instructions, origin=origin
+                )
+                if not response.tools:
+                    return
         if response.tools:
+            self.expect_reply_progress()
             self.spawn(self.wait_for_tools(response))
         else:
             await self.finalize_response(response)
@@ -1212,6 +1298,11 @@ class Conversation:
         if not response.allow_tools:
             await self.finalize_response(response)
             return
+        # Duplicate completion notifications must not replace a deferred repair.
+        if response.followed_up or (
+            self.deferred_reply is not None and self.deferred_reply[0] is response
+        ):
+            return
         rejected = any(
             run.result is None
             or not run.result.get("accepted")
@@ -1220,32 +1311,113 @@ class Conversation:
         )
         assert turn is not None
         turn.tool_rounds += 1
+        # A premature collection proposal at the offer stage is repairable: the
+        # provider has heard the current answer, but chose the wrong operation.
+        # Never infer consent from the rejected collection or execute it ourselves.
+        repair_offer = (
+            self.definition.policy_key == "aangan-lap-v1"
+            and turn.stage == self.engine.state.stage == "offer"
+            and "offer_response" in self.allowed
+            and not turn.offer_repair_attempted
+            and turn.tool_rounds < MAX_TOOL_ROUNDS
+            and bool(response.tools)
+            and all(
+                run.name == "collect_information"
+                and run.result is not None
+                and run.result.get("accepted") is False
+                and run.result.get("code") == "policy_rejected"
+                for run in response.tools
+            )
+        )
+        if repair_offer:
+            turn.offer_repair_attempted = True
+            self.log.info(
+                "voice.offer_decision_repair",
+                turn_id=self.turn_id(turn),
+                revision=self.engine.state.revision,
+            )
+            await self.create_follow_up(
+                response,
+                tool_choice="auto",
+                origin="tool_continuation",
+                instructions=self.state_continuation(
+                    "The offer has already been discussed. Do not repeat the pitch or "
+                    "amount. Reconsider only the latest caller audio in context. "
+                    "If it clearly accepts the offer or explicitly requests the loan, "
+                    "call offer_response with answer=true NOW before collecting facts. "
+                    "If the caller clearly refuses or wants to stop, call end_session. "
+                    "If intent is unclear, speak one brief clarification and wait. "
+                    "Never infer consent from a property detail or the rejected tool. "
+                    "Do not call collect_information until interest is accepted."
+                ),
+            )
+            return
         tool_choice = (
             "none" if rejected or turn.tool_rounds >= MAX_TOOL_ROUNDS else "auto"
         )
+        guidance = (
+            "The latest tool outputs govern this reply. If an operation was rejected "
+            "or the proposed facts are unconfirmed, use their reason and ask for "
+            "clarification without retrying on this same answer."
+            if rejected
+            else "Use the latest tool outputs and continue from the validated stage."
+        )
+        if self.definition.policy_key == "aangan-lap-v1":
+            if self.engine.state.stage == "offer":
+                if any(
+                    run.name == "verify_customer"
+                    and run.result is not None
+                    and run.result.get("accepted") is True
+                    for run in response.tools
+                ):
+                    guidance += (
+                        " Identity is now verified. Present the offer once, then wait."
+                    )
+                else:
+                    guidance += (
+                        " Do not repeat the pitch or amount. If interest is unclear, "
+                        "ask only one short clarification."
+                    )
+            elif self.engine.state.stage.startswith("ask:"):
+                guidance += (
+                    " Interest is already accepted. If the latest caller answer "
+                    "contains additional not-yet-collected facts and tools are allowed, "
+                    "record them first; otherwise ask only the next unresolved question. "
+                    "Never ask whether they want to proceed again."
+                )
         await self.create_follow_up(
             response,
             tool_choice=tool_choice,
             origin="tool_continuation",
-            instructions=self.state_continuation(
-                "The latest tool outputs govern this reply. If an operation was rejected "
-                "or the proposed facts are unconfirmed, use their reason and ask for "
-                "clarification without retrying on this same answer."
-                if rejected
-                else "Use the latest tool outputs and continue from the validated stage."
-            ),
+            instructions=self.state_continuation(guidance),
         )
 
     def state_continuation(self, guidance: str = "") -> str:
         state = self.engine.state
         confirmed = ", ".join(self.confirmed_facts(state)) or "none"
+        role = ""
+        if self.definition.policy_key == "aangan-lap-v1":
+            role = (
+                f"You are {self.definition.name}, the outbound Loan Against Property advisor "
+                f"from {self.definition.company_name or 'the company'}. "
+                "Stay in this role. Never ask a generic help question. "
+            )
+            if state.outcome is None and (
+                state.stage.startswith("ask:")
+                or state.stage in {"ready", "confirm_cap"}
+            ):
+                role += (
+                    "Loan interest has already been accepted. Do not re-pitch or "
+                    "reconfirm interest. A separate cap decision is only for confirm_cap. "
+                )
         return (
-            f"{guidance} Validated stage: {state.stage}. Revision: {state.revision}. "
+            f"{role}{guidance} Validated stage: {state.stage}. Revision: {state.revision}. "
             f"Confirmed fields: {confirmed}. Skip confirmed questions and keep the "
             "context of the latest caller answer. Do not restart the introduction. "
             f"Validated outcome: {state.outcome or 'pending'}. "
             f"{next_voice_step(self.definition, state)} "
-            "Keep the established language, including any preference the caller requested or confirmed. Reply briefly."
+            "Keep the established language, including any preference the caller requested or confirmed. "
+            "Reply briefly; no repetitive filler or extra invitation after the question."
         ).strip()
 
     def can_follow_up(self, response: Response) -> bool:
@@ -1267,16 +1439,36 @@ class Conversation:
         instructions: str | None = None,
         origin: str = "reply_recovery",
     ) -> None:
-        if (
-            response.followed_up
-            or self.expected_manual
-            or self.delivery_limited
-            or any(not self.responses[key].stale for key in self.active_responses)
-        ):
+        if response.followed_up or self.delivery_limited:
+            return
+        busy = (
+            "awaiting_ack"
+            if self.expected_manual
+            else "active_response"
+            if any(not self.responses[key].stale for key in self.active_responses)
+            else None
+        )
+        if busy:
+            if origin in {"tool_continuation", "terminal_continuation"}:
+                self.deferred_reply = (response, tool_choice, instructions, origin)
+                self.expect_reply_progress()
+                self.log.info(
+                    "voice.continuation_deferred",
+                    reason=busy,
+                    response_id=_identifier("response-", response.id),
+                    turn_id=self.turn_id(response.turn),
+                )
             return
         response.followed_up = True
         self.expected_manual.append(ManualResponse(tool_choice, origin))
         self.expect_reply_progress()
+        if self.diagnostics:
+            self.log.info(
+                "voice.continuation_requested",
+                origin=origin,
+                response_id=_identifier("response-", response.id),
+                generation=self.reply_generation,
+            )
         try:
             await self.realtime.create_response(
                 tool_choice=tool_choice,
@@ -1341,6 +1533,9 @@ class Conversation:
                 response_id=_identifier("response-", run.response),
                 turn_id=self.turn_id(run.turn),
                 accepted=payload["accepted"],
+                tool=run.name if run.name in self.allowed else "unknown",
+                code=payload.get("code"),
+                stage=payload.get("stage"),
                 elapsed_ms=_milliseconds(started),
             )
 
@@ -1505,6 +1700,21 @@ class Conversation:
                 "tool_timeout": "The backend timed out while running this tool.",
                 "tool_failed": "The backend could not complete this operation.",
             }.get(failure, "The backend rejected this operation.")
+            if (
+                self.definition.policy_key == "aangan-lap-v1"
+                and current.stage == "offer"
+                and name == "collect_information"
+                and failure == "policy_rejected"
+            ):
+                payload["required_tool"] = "offer_response"
+                payload["next_step"] = (
+                    "Resolve interest from the latest answer; do not repeat the pitch."
+                )
+                payload["message"] = (
+                    "Interest must be explicitly accepted before collection. If the current "
+                    "caller answer clearly expresses interest, use offer_response(answer=true); "
+                    "otherwise clarify briefly. Do not repeat the offer or invent consent."
+                )
             return payload
         if current.outcome is not None:
             payload["message"] = payload["next_step"]
