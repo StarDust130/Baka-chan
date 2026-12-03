@@ -20,7 +20,7 @@ export default function LoanAgentDemoPage() {
   return (
     <LoanAgentDemo
       phone={getConfiguredPhone()}
-      apiBase={process.env.NEXT_PUBLIC_BAKA_API_URL ?? "http://127.0.0.1:8000"}
+      apiBase={process.env.NEXT_PUBLIC_BAKA_API_URL ?? ""}
       authEnabled={Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY)}
       showDiagnostics={process.env.NODE_ENV === "development"}
     />
