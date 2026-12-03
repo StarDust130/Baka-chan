@@ -51,6 +51,8 @@ class AudioFrame:
 class AssistantTranscript:
     id: str
     text: str
+    item: str | None = None
+    content_index: int | None = None
 
 
 @dataclass(frozen=True)
