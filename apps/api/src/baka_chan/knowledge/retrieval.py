@@ -135,7 +135,11 @@ async def hybrid(
     ):
         return index.search(query)
     await session.rollback()
-    vector = (await provider.encode([query], query=True))[0]
+    try:
+        vector = (await provider.encode([query], query=True))[0]
+    except EmbeddingUnavailable:
+        # The pinned document snapshot is still safe to search locally.
+        return index.search(query)
     # On tiny, already scoped snapshots an exact scan avoids ANN filtering losses.
     document = func.to_tsvector("simple", KnowledgeChunk.body)
     tsquery = func.plainto_tsquery("simple", " ".join(sorted(words)))
