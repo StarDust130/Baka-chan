@@ -189,7 +189,9 @@ def _usage(event: dict[str, object]) -> dict[str, int]:
     }
 
 
-def normalize_event(event: dict[str, object]) -> ProviderEvent | None:
+def normalize_event(
+    event: dict[str, object], *, received_at: float | None = None
+) -> ProviderEvent | None:
     kind = event["type"]
     item = _string(event.get("item_id"))
     if kind == "input_audio_buffer.speech_started" and item:
@@ -198,7 +200,7 @@ def normalize_event(event: dict[str, object]) -> ProviderEvent | None:
         kind in {"input_audio_buffer.speech_stopped", "input_audio_buffer.committed"}
         and item
     ):
-        return SpeechStopped(item)
+        return SpeechStopped(item, received_at)
     if kind in {
         "conversation.item.input_audio_transcription.completed",
         "conversation.item.input_audio_transcription.failed",
@@ -210,11 +212,11 @@ def normalize_event(event: dict[str, object]) -> ProviderEvent | None:
     response = _object(event.get("response"))
     response_id = _string(event.get("response_id")) or _string(response.get("id"))
     if kind == "response.created":
-        return ResponseStarted(response_id) if response_id else None
+        return ResponseStarted(response_id, received_at) if response_id else None
     if kind in {"response.audio.delta", "response.output_audio.delta"}:
         if not response_id:
             return None
-        return AudioFrame(response_id, _decode_pcm(event))
+        return AudioFrame(response_id, _decode_pcm(event), received_at)
     if kind in {
         "response.audio_transcript.done",
         "response.output_audio_transcript.done",
@@ -242,6 +244,7 @@ def normalize_event(event: dict[str, object]) -> ProviderEvent | None:
             response.get("status") == "completed",
             _usage(event),
             failed=response.get("status") == "failed",
+            received_at=received_at,
         )
     return None
 
@@ -394,6 +397,7 @@ class EmpirioRealtime:
         try:
             while True:
                 raw = await _receive(self._socket)
+                received_at = monotonic()
                 if self._log is not None:
                     if self.trace_synthetic and raw["type"] in {
                         "response.audio_transcript.done",
@@ -407,7 +411,7 @@ class EmpirioRealtime:
                             transcript=redact(_string(raw.get("transcript"), 12_000)),
                         )
                     self._report_event(raw)
-                event = normalize_event(raw)
+                event = normalize_event(raw, received_at=received_at)
                 if event is not None:
                     yield event
         except (OSError, WebSocketException, TimeoutError):
