@@ -34,7 +34,18 @@ class Transcript:
 @dataclass(frozen=True)
 class ResponseStarted:
     id: str
-    item: str
+
+
+@dataclass(frozen=True)
+class AudioFrame:
+    id: str
+    pcm: bytes
+
+
+@dataclass(frozen=True)
+class AssistantTranscript:
+    id: str
+    text: str
 
 
 @dataclass(frozen=True)
@@ -50,6 +61,7 @@ class ResponseDone:
     id: str
     success: bool
     usage: dict[str, int]
+    failed: bool = False
 
 
 @dataclass(frozen=True)
@@ -78,11 +90,8 @@ class InferenceLimit:
 
 
 @dataclass(frozen=True)
-class NativeTiming:
-    provider_first_audio_ms: int
-    verification_ms: int
-    usage: dict[str, int]
-    transcript: str | None = None
+class DemoDeadline:
+    warning: bool
 
 
 type ProviderEvent = (
@@ -90,6 +99,8 @@ type ProviderEvent = (
     | SpeechStopped
     | Transcript
     | ResponseStarted
+    | AudioFrame
+    | AssistantTranscript
     | ToolCall
     | ResponseDone
 )
@@ -99,24 +110,23 @@ type VoiceEvent = (
     | BrowserEnd
     | BrowserDisconnected
     | PlaybackDone
+    | DemoDeadline
     | InferenceLimit
     | VoiceError
 )
 
 
 class Realtime(Protocol):
+    @property
+    def automatic_responses(self) -> bool: ...
+
     def events(self) -> AsyncGenerator[ProviderEvent]: ...
     async def audio(self, pcm: bytes) -> None: ...
-    async def request_proposal(self, item: str) -> None: ...
+    async def create_response(
+        self, *, instructions: str | None = None, tool_choice: str = "auto"
+    ) -> None: ...
     async def result(self, call_id: str, result: dict[str, object]) -> None: ...
-    async def instructions(self, text: str) -> None: ...
     async def cancel(self, response_id: str) -> None: ...
-
-
-class ApprovedSpeech(Protocol):
-    def speak(
-        self, text: str, *, conversational: bool = False
-    ) -> AsyncGenerator[bytes | NativeTiming]: ...
 
 
 class Browser(Protocol):
