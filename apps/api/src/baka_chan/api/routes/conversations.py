@@ -221,11 +221,10 @@ async def recording_failure(
     record = await owned(db, scope)
     if not record.recording_consented:
         raise HTTPException(409, "Recording consent was not given")
-    await db.execute(
-        update(Record)
-        .where(scope, Record.recording_path.is_(None))
-        .values(recording_status=body.status)
-    )
+    scope &= Record.recording_status.in_(("pending", "unavailable"))
+    if body.status == "unavailable":
+        scope &= Record.recording_path.is_(None)
+    await db.execute(update(Record).where(scope).values(recording_status=body.status))
     await db.commit()
     return Response(status_code=204)
 
@@ -250,15 +249,20 @@ async def receive_recording(
     size = 0
     digest = sha256()
     head = bytearray()
-    async with asyncio.timeout(30):
-        async for chunk in request.stream():
-            size += len(chunk)
-            if size > MAX_RECORDING_BYTES:
-                raise HTTPException(413, "Recording exceeds the upload limit")
-            if len(head) < 256:
-                head.extend(chunk[: 256 - len(head)])
-            digest.update(chunk)
-            await run_in_threadpool(file.write, chunk)
+    try:
+        async with asyncio.timeout(30):
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MAX_RECORDING_BYTES:
+                    raise HTTPException(413, "Recording exceeds the upload limit")
+                if len(head) < 256:
+                    head.extend(chunk[: 256 - len(head)])
+                digest.update(chunk)
+                await run_in_threadpool(file.write, chunk)
+    except TimeoutError:
+        raise HTTPException(408, "Recording upload timed out") from None
+    if length and size != int(length):
+        raise HTTPException(400, "Recording length does not match the upload")
     if not audio_header_matches(mime_type, bytes(head)):
         raise HTTPException(415, "Recording does not match its declared audio type")
     await run_in_threadpool(file.seek, 0)
@@ -270,7 +274,7 @@ async def recording_chunks(file: SpooledTemporaryFile[bytes]) -> AsyncIterator[b
         yield chunk
 
 
-@router.put("/{conversation_id}/recording")
+@router.put("/{conversation_id}/recording", max_body_size=MAX_RECORDING_BYTES)
 async def upload_recording(
     conversation_id: UUID,
     owner: VerifiedOwner,
