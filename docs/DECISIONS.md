@@ -67,3 +67,7 @@ The browser clears playback on interruption and the backend discards stale audio
 The default Linux input can be a silent virtual device. Keep system selection under the caller’s control and offer an explicit browser microphone choice. A device change or voice choice takes effect when the user starts the next call. Keep device identifiers and audio samples out of server logs. Per-call metadata and aggregate counters support diagnosis without retaining customer speech.
 
 The public maximum includes a short closing period. The server enforces the session deadline, turn and usage budgets. A failed socket ends the session. Opening another socket starts a fresh Qwen conversation.
+
+### Authenticated loan demo name fallback (2026-12-03)
+
+Clerk accounts may have no usable display name, and the Clerk user lookup may fail. The authenticated demo uses “the account holder” in that case rather than trusting a browser-supplied identity or inventing a name. The existing anonymous public voice API remains separate from the authenticated demo page; whether it should be retired is a later product decision.
