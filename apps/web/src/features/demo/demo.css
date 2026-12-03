@@ -888,6 +888,46 @@
   background: var(--line-strong);
 }
 
+.loan-connection-signal {
+  display: inline-flex;
+  height: 0.875rem;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.loan-connection-signal[data-quality="good"] {
+  color: #16a34a;
+}
+
+.loan-connection-signal[data-quality="unstable"] {
+  color: #bc8304;
+}
+
+.loan-connection-signal[data-quality="poor"] {
+  color: #dc2626;
+}
+
+.loan-connection-signal > [aria-hidden="true"] {
+  width: 3px;
+  height: 5px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.loan-connection-signal > :nth-child(3) {
+  height: 9px;
+}
+
+.loan-connection-signal > :nth-child(4) {
+  height: 13px;
+}
+
+.loan-connection-signal[data-quality="checking"] > [aria-hidden="true"],
+.loan-connection-signal[data-quality="unstable"] > :nth-child(4),
+.loan-connection-signal[data-quality="poor"] > :nth-child(n + 3) {
+  opacity: 0.3;
+}
+
 .loan-call-stage {
   position: relative;
   display: grid;
