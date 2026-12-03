@@ -1,10 +1,11 @@
-/* global AudioWorkletProcessor, registerProcessor, sampleRate */
+/* global AudioWorkletProcessor, currentFrame, registerProcessor, sampleRate */
 
 const captureRate = 16000;
 const playbackRate = 24000;
 const captureSamples = 320;
 const captureWindow = 8;
 const playbackPreroll = 1440;
+const playbackRecovery = 480;
 
 class MicrophoneProcessor extends AudioWorkletProcessor {
   constructor() {
@@ -94,7 +95,12 @@ class PlaybackProcessor extends AudioWorkletProcessor {
         this.reset();
         this.port.postMessage({ type: "cleared", generation: this.generation });
       }
-      if (data.type === "drain") this.draining = this.queued > 0;
+      if (data.type === "stream") this.streaming = true;
+      if (data.type === "drain") {
+        this.streaming = false;
+        this.draining = this.queued > 0;
+        if (!this.queued) this.underrunFrames = 0;
+      }
       if (data.type === "audio") {
         const view = new DataView(data.pcm);
         this.chunks.push(view);
@@ -109,8 +115,10 @@ class PlaybackProcessor extends AudioWorkletProcessor {
     this.index = 0;
     this.fraction = 0;
     this.playing = false;
+    this.streaming = false;
     this.draining = false;
     this.idleFrames = 0;
+    this.underrunFrames = 0;
   }
 
   consume(count) {
@@ -126,21 +134,37 @@ class PlaybackProcessor extends AudioWorkletProcessor {
   process(_inputs, outputs) {
     const output = outputs[0][0];
     if (!this.playing) {
-      if (!this.queued) return true;
+      if (!this.queued) {
+        if (this.underrunFrames) this.underrunFrames += output.length;
+        return true;
+      }
+      // Keep the initial buffer, but resume promptly after a proven supply gap
+      // so the browser does not add a second, full preroll in the middle of speech.
+      const target = this.underrunFrames ? playbackRecovery : playbackPreroll;
       this.idleFrames += output.length;
       if (
-        this.queued < playbackPreroll &&
-        this.idleFrames < sampleRate * 0.06 &&
+        this.queued < target &&
+        this.idleFrames < (target * sampleRate) / playbackRate &&
         !this.draining
-      )
+      ) {
+        if (this.underrunFrames) this.underrunFrames += output.length;
         return true;
+      }
       this.playing = true;
-      this.port.postMessage({ type: "playing", generation: this.generation });
+      this.port.postMessage({
+        type: "playing",
+        generation: this.generation,
+        frame: currentFrame,
+        underrunFrames: this.underrunFrames,
+        queuedSamples: this.queued,
+      });
+      this.underrunFrames = 0;
     }
     for (let i = 0; i < output.length; i++) {
       const chunk = this.chunks[0];
       if (!chunk) {
         this.playing = false;
+        if (this.streaming) this.underrunFrames = output.length - i;
         this.draining = false;
         this.idleFrames = 0;
         this.fraction = 0;
