@@ -234,7 +234,9 @@ def voice_instructions(
     return "\n\n".join(section for section in sections if section)
 
 
-def opening_instructions(definition: AgentDefinition) -> str:
+def opening_instructions(
+    definition: AgentDefinition, *, customer_name: str = DEMO_CUSTOMER
+) -> str:
     if definition.policy_key == "aangan-lap-v1":
         language = {
             "hi": "Speak Hindi.",
@@ -243,7 +245,7 @@ def opening_instructions(definition: AgentDefinition) -> str:
         }.get(definition.language, "")
         return (
             "Speak first now. Greet the caller warmly as the named advisor, say you are an AI "
-            "assistant and this is a demo, ask whether you are speaking with Demo Customer, then "
+            f"assistant and this is a demo, ask whether you are speaking with {customer_name}, then "
             "wait for that answer. Keep it to two short sentences. "
             f"{language} Do not mention the loan offer yet."
         )
