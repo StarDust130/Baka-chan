@@ -17,18 +17,20 @@ const recordingFormats = [
 export class CallRecording {
   private readonly chunks: Blob[] = [];
   private readonly started: number;
-  private readonly result: Promise<Recording | null>;
+  readonly finished: Promise<Recording | null>;
   private finish!: (recording: Recording | null) => void;
   private bytes = 0;
   private stoppedAt?: number;
   private partial = false;
   private timer?: ReturnType<typeof setTimeout>;
   private closed = false;
+  private onCaptureStopped?: () => void;
 
   static start(
     context: AudioContext,
     microphone: AudioNode,
     playback: AudioNode,
+    onCaptureStopped: () => void,
   ): CallRecording | undefined {
     if (typeof MediaRecorder === "undefined") return;
     let mix: MediaStreamAudioDestinationNode | undefined;
@@ -38,19 +40,27 @@ export class CallRecording {
       );
       if (!mimeType) return;
       mix = context.createMediaStreamDestination();
+      mix.channelCount = 1;
+      const input = context.createGain();
+      // Give two simultaneous full-scale inputs room in the recording mix.
+      input.gain.value = 0.5;
       const recorder = new MediaRecorder(mix.stream, {
         mimeType,
         audioBitsPerSecond: 48_000,
       });
-      const recording = new CallRecording(mix, microphone, playback, recorder);
+      const recording = new CallRecording(
+        mix, input, microphone, playback, recorder,
+      );
       try {
-        microphone.connect(mix);
-        playback.connect(mix);
+        input.connect(mix);
+        microphone.connect(input);
+        playback.connect(input);
         recorder.start(1_000);
       } catch (error) {
         recording.complete(false);
         throw error;
       }
+      recording.onCaptureStopped = onCaptureStopped;
       return recording;
     } catch {
       mix?.stream.getTracks().forEach((track) => track.stop());
@@ -59,12 +69,13 @@ export class CallRecording {
 
   private constructor(
     private readonly mix: MediaStreamAudioDestinationNode,
+    private readonly input: GainNode,
     private readonly microphone: AudioNode,
     private readonly playback: AudioNode,
     private readonly recorder: MediaRecorder,
   ) {
     this.started = mix.context.currentTime;
-    this.result = new Promise((resolve) => {
+    this.finished = new Promise((resolve) => {
       this.finish = resolve;
     });
     recorder.ondataavailable = ({ data }) => {
@@ -79,14 +90,13 @@ export class CallRecording {
     recorder.onerror = () => {
       this.partial = true;
       // The recorder can still deliver its final chunk after an error.
-      void this.stop(true);
+      void this.stop();
     };
     recorder.onstop = () => this.complete(true);
   }
 
-  stop(partial: boolean): Promise<Recording | null> {
-    this.partial ||= partial;
-    if (this.closed || this.stoppedAt !== undefined) return this.result;
+  stop(): Promise<Recording | null> {
+    if (this.closed || this.stoppedAt !== undefined) return this.finished;
     this.stoppedAt = this.mix.context.currentTime;
     this.timer = setTimeout(() => this.complete(false), 3_000);
     try {
@@ -94,7 +104,14 @@ export class CallRecording {
     } catch {
       this.complete(false);
     }
-    return this.result;
+    this.notifyStopped();
+    return this.finished;
+  }
+
+  private notifyStopped() {
+    const notify = this.onCaptureStopped;
+    this.onCaptureStopped = undefined;
+    notify?.();
   }
 
   private complete(success: boolean) {
@@ -112,11 +129,12 @@ export class CallRecording {
     }
     for (const node of [this.microphone, this.playback]) {
       try {
-        node.disconnect(this.mix);
+        node.disconnect(this.input);
       } catch {
         // The voice connection may already have disconnected this node.
       }
     }
+    this.input.disconnect();
     this.mix.stream.getTracks().forEach((track) => track.stop());
     const recording =
       success && this.bytes > 0
@@ -131,7 +149,22 @@ export class CallRecording {
           }
         : null;
     this.chunks.length = 0;
+    this.notifyStopped();
     this.finish(recording);
+  }
+}
+
+async function recordingToken(getToken: () => Promise<string | null>) {
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      getToken(),
+      new Promise<never>((_, reject) => {
+        deadline = setTimeout(() => reject(new Error("Recording sign-in timed out")), 5_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(deadline);
   }
 }
 
@@ -149,7 +182,7 @@ export async function uploadCallRecording(
 
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const token = await getToken();
+      const token = await recordingToken(getToken);
       if (!token) return "failed";
       const response = await fetch(url, {
         method: "PUT",
@@ -158,11 +191,26 @@ export async function uploadCallRecording(
           "Content-Type": recording.blob.type,
         },
         body: recording.blob,
-        signal: AbortSignal.timeout(45_000),
+        signal: AbortSignal.timeout(75_000),
       });
-      if (response.ok) return recording.partial ? "partial" : "saved";
-      if (response.status < 500 && ![404, 429].includes(response.status))
+      if (response.ok) {
+        const metadata = (await response.json()) as {
+          recording_status?: unknown;
+          recording_size?: unknown;
+          recording_mime_type?: unknown;
+          recording_duration_ms?: unknown;
+        } | null;
+        if (
+          metadata?.recording_size === recording.blob.size &&
+          metadata.recording_mime_type === recording.blob.type.split(";", 1)[0] &&
+          metadata.recording_duration_ms === recording.durationMs
+        ) {
+          if (metadata.recording_status === "available") return "saved";
+          if (metadata.recording_status === "partial") return "partial";
+        }
+      } else if (response.status < 500 && ![401, 404, 408, 429].includes(response.status)) {
         return "failed";
+      }
     } catch {
       // The same conversation and payload can safely retry a lost response.
     }
@@ -179,7 +227,7 @@ export async function reportRecordingUnavailable(
   getToken: () => Promise<string | null>,
 ): Promise<void> {
   try {
-    const token = await getToken();
+    const token = await recordingToken(getToken);
     if (!token) return;
     await fetch(
       `${apiBase.replace(/\/+$/, "")}/api/v1/conversations/${id}/recording/status`,
