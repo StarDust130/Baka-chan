@@ -3,56 +3,813 @@
 import { useAuth } from "@clerk/nextjs";
 import Image from "next/image";
 import Link from "next/link";
-import { Activity, ArrowUpRight, AudioLines, CalendarDays, CheckCircle2, Clock3, Headphones, Layers3, LockKeyhole, PhoneCall, RefreshCw, UsersRound, Wallet, Zap } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import type { ReactNode } from "react";
-import { loadAnalytics, DETAIL_CAP, type AnalyticsData, type GetToken } from "./analytics-api";
+import { ArrowUpRight, CalendarDays, RefreshCw } from "lucide-react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import {
+  DEMO_ORGANIZATION,
+  loadAnalytics,
+  type AnalyticsCall,
+  type AnalyticsData,
+} from "./analytics-api";
+import {
+  ConversationRequestError,
+  type GetToken,
+} from "../conversations/conversation-api";
 
 const ranges = [7, 14, 30] as const;
-type Range = typeof ranges[number];
-const fmt = new Intl.NumberFormat();
-const dayLabel = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric"});
-function nice(s:string) { return s.replace(/[_-]+/g," ").replace(/^./,x=>x.toUpperCase()); }
-function valid(n:unknown): n is number { return typeof n === "number" && Number.isFinite(n) && n >= 0; }
-function duration(ms:number|null) { if(ms===null) return "—"; const sec=Math.round(ms/1000); return sec>=3600 ? `${Math.floor(sec/3600)}h ${Math.floor(sec%3600/60)}m` : `${Math.floor(sec/60)}m ${sec%60}s`; }
-function percent(n:number,d:number) {return d ? `${(100*n/d).toFixed(1)}%` : "—";}
-function localRange(days:Range) { const end=new Date(); end.setHours(24,0,0,0); const start=new Date(end); start.setDate(start.getDate()-days); return {start:+start,end:+end}; }
-function dayKey(d:Date) {return `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`;}
-function grouped(values:string[]) {const counts=new Map<string,number>(); for(const v of values) counts.set(v,(counts.get(v)??0)+1); return [...counts].sort((a,b)=>b[1]-a[1]);}
-function Panel({title,sub,children,action}:{title:string;sub?:string;children:ReactNode;action?:ReactNode}) {return <section className="an-panel"><header className="an-panel-head"><div><h2>{title}</h2>{sub&&<p>{sub}</p>}</div>{action}</header>{children}</section>;}
-function Metric({label,value,note,icon}:{label:string;value:string;note:string;icon:ReactNode}){return <article className="an-metric"><div className="an-metric-top"><span>{label}</span><span className="an-metric-icon">{icon}</span></div><strong>{value}</strong><p>{note}</p></article>;}
-function Rows({rows,total,empty}:{rows:[string,number][];total:number;empty:string}){return rows.length ? <div className="an-breakdown">{rows.map(([label,n])=><div key={label} className="an-breakdown-row"><div><span><i data-status={label}/>{nice(label)}</span><strong>{fmt.format(n)} <small>· {percent(n,total)}</small></strong></div><div className="an-track"><span data-status={label} style={{width:`${total?100*n/total:0}%`}}/></div></div>)}</div>:<p className="an-empty-small">{empty}</p>;}
+type Range = (typeof ranges)[number];
+const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+const dayLabel = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+});
+const callLabel = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+const unavailable = "—";
 
-function ActivityChart({data,start,days}:{data:AnalyticsData;start:number;days:Range}){
-  const bins=new Map<string,number>();
-  for(const call of data.calls){const key=dayKey(new Date(call.started_at)); bins.set(key,(bins.get(key)??0)+1);}
-  const points=Array.from({length:days},(_,i)=>{const date=new Date(start); date.setDate(date.getDate()+i); return {key:dayKey(date),label:dayLabel.format(date),value:bins.get(dayKey(date))??0};});
-  const max=Math.max(4,...points.map(p=>p.value)); const step=Math.ceil(max/4);const ceiling=step*4;
-  return <div className="an-chart" role="group" aria-label="Daily calls"><div className="an-chart-axis">{[4,3,2,1,0].map(n=><span key={n}>{n*step}</span>)}</div><div className="an-chart-main"><div className="an-chart-grid" aria-hidden="true">{[0,1,2,3,4].map(n=><i key={n}/>)}</div><div className="an-bars">{points.map((p,i)=><div className="an-bar-col" key={p.key}><div className="an-bar-space"><div className="an-bar" style={{height:`${p.value/ceiling*100}%`}} tabIndex={0} aria-label={`${p.label}: ${p.value} calls`}><span className="an-chart-tip">{p.label} · {p.value}</span></div></div><span className="an-bar-label">{days===7||i===0||i===days-1||i%Math.ceil(days/6)===0?p.label:""}</span></div>)}</div></div></div>;
+function localRange(days: Range) {
+  const end = new Date();
+  end.setHours(24, 0, 0, 0);
+  const start = new Date(end);
+  start.setDate(start.getDate() - days);
+  return { start: +start, end: +end, days };
 }
 
-function Roadmap(){return <section className="an-roadmap"><div className="an-roadmap-header"><div><p className="an-kicker">Beyond the demo</p><h2>More insights are on the way.</h2><p>As you connect more agents and channels, your analytics workspace will grow with you.</p></div><picture><source media="(prefers-reduced-motion: reduce)" srcSet="/static/analytics-signal.png"/><Image src="/gif/dashboard-gif/analytics-signal.gif" width={240} height={160} alt="" unoptimized/></picture></div><div className="an-roadmap-grid">{[{title:"Agent comparison",desc:"Compare performance across your deployed agents.",icon:<UsersRound size={20}/>},{title:"Usage & billing",desc:"Actual model costs, token usage and spending trends.",icon:<Wallet size={20}/>},{title:"Channel analytics",desc:"Web, phone and messaging in one view.",icon:<Layers3 size={20}/>}].map(item=><article key={item.title}><div className="an-future-top"><span className="an-future-icon">{item.icon}</span><span className="an-soon"><LockKeyhole size={11}/> Coming soon</span></div><h3>{item.title}</h3><p>{item.desc}</p></article>)}</div></section>;}
+type Bounds = ReturnType<typeof localRange>;
 
-function Workspace({apiBase,getToken}:{apiBase:string;getToken:GetToken}){
- const [days,setDays]=useState<Range>(7);const [revision,setRevision]=useState(0);
- const bounds=useMemo(()=>localRange(days),[days,revision]);
- const key=`${apiBase}:${days}:${revision}:${bounds.start}`;
- const [result,setResult]=useState<{key:string;data?:AnalyticsData;error?:string}>({key:""});
- useEffect(()=>{const ctrl=new AbortController();let disposed=false;const timer=window.setTimeout(()=>ctrl.abort("timeout"),45000);void loadAnalytics(apiBase,getToken,ctrl.signal,bounds.start,bounds.end).then(data=>{if(!disposed&&!ctrl.signal.aborted)setResult({key,data});}).catch((error:unknown)=>{if(!disposed)setResult({key,error:ctrl.signal.reason==="timeout"?"The analytics request timed out. Try a shorter range or refresh.":error instanceof Error?error.message:"Could not load analytics."});}).finally(()=>window.clearTimeout(timer));return()=>{disposed=true;ctrl.abort();window.clearTimeout(timer);};},[apiBase,getToken,bounds,key]);
- const current=result.key===key?result:undefined;const data=current?.data;
- const stats=useMemo(()=>{if(!data)return null;const calls=data.calls;const durations=calls.map(c=>c.duration_ms).filter(valid);const total=durations.reduce((a,b)=>a+b,0);const completed=calls.filter(c=>c.status==="completed"&&c.ended_at!==null).length;const ended=calls.filter(c=>c.ended_at!==null).length;const recordings=calls.filter(c=>["available","partial"].includes(c.recording_status)).length;
- let weighted=0,samples=0;const outcomeValues:string[]=[];for(const detail of data.details){const mean=detail.metrics.average_response_latency_ms;const count=detail.metrics.response_latency_samples;if(valid(mean)&&valid(count)&&count>0){weighted+=mean*count;samples+=count;}const outcome=detail.outcome.result;outcomeValues.push(typeof outcome==="string"&&outcome?outcome:"Not recorded");}
- return {completed,ended,recordings,total,avg:durations.length?total/durations.length:null,durations:durations.length,latency:samples?Math.round(weighted/samples):null,samples,outcomes:grouped(outcomeValues),statuses:grouped(calls.map(c=>c.status)),languages:grouped(calls.map(c=>c.language||"Unknown"))};},[data]);
- return <div className="dashboard-content an-page"><div className="an-inner"><header className="an-heading"><div><p className="an-kicker">Monitor / Analytics</p><h1>Analytics<span>.</span></h1><p>Understand how your voice conversations perform.</p></div><div className="an-actions"><label className="an-select"><CalendarDays size={16}/><select aria-label="Date range" value={days} onChange={e=>setDays(Number(e.target.value) as Range)}>{ranges.map(n=><option value={n} key={n}>Last {n} days</option>)}</select></label><button className="an-button" onClick={()=>setRevision(r=>r+1)} disabled={!current}><RefreshCw size={16}/> Refresh</button></div></header>
- <div className="an-scope"><span className="an-scope-icon"><AudioLines size={21}/></span><div><strong>Aangan Loan Assistant</strong><p>Demo agent · Your saved calls only</p></div><span className="an-live"><i/> Demo analytics</span><Link href="/dashboard/conversations" className="an-link">View logs <ArrowUpRight size={15}/></Link></div>
- <div className="an-caption"><span>{dayLabel.format(new Date(bounds.start))} – {dayLabel.format(new Date(bounds.end-1))} · Local time</span><span>Based on recorded conversation data</span></div>
- {!current?<div className="an-state" role="status"><RefreshCw className="an-spin" size={21}/><h2>Loading analytics</h2><p>Retrieving your saved demo conversations.</p></div>:current.error?<div className="an-state" role="alert"><Activity size={24}/><h2>Analytics unavailable</h2><p>{current.error}</p><button className="an-button" onClick={()=>setRevision(r=>r+1)}>Try again</button></div>:data&&stats?<>
- {data.historyCapped&&<p className="an-warning" role="status">History scan reached 500 records. All figures below cover the loaded subset only; use a shorter range for better coverage.</p>}
- {!data.calls.length&&<div className="an-zero"><AudioLines size={22}/><div><strong>No saved demo calls in this period.</strong><p>Start a signed-in demo call to see real analytics here.</p></div><Link href="/demo/loan-agent" className="an-link">Try live demo <ArrowUpRight size={15}/></Link></div>}
- <div className="an-metrics"><Metric label="Total calls" value={fmt.format(data.calls.length)} note="Saved conversations" icon={<PhoneCall size={17}/>}/><Metric label="Completion rate" value={percent(stats.completed,stats.ended)} note={`${stats.completed} completed / ${stats.ended} with end time`} icon={<CheckCircle2 size={17}/>}/><Metric label="Avg. call duration" value={duration(stats.avg)} note={`${stats.durations} measured calls`} icon={<Clock3 size={17}/>}/><Metric label="Avg. response latency" value={stats.latency===null?"—":`${fmt.format(stats.latency)} ms`} note={`${stats.samples} measured responses · detail sample`} icon={<Zap size={17}/>}/><Metric label="Total call duration" value={stats.durations?duration(stats.total):"—"} note="Measured duration, not speech time" icon={<Activity size={17}/>}/><Metric label="Recordings" value={fmt.format(stats.recordings)} note="Available or partial" icon={<Headphones size={17}/>}/></div>
- <div className="an-main-grid"><Panel title="Conversation activity" sub="Saved calls started each day" action={<span className="an-chart-key"><i/> Calls</span>}><ActivityChart data={data} start={bounds.start} days={days}/></Panel><Panel title="Call status" sub="Lifecycle status, not business success"><Rows rows={stats.statuses} total={data.calls.length} empty="No calls to break down."/></Panel></div>
- <div className="an-main-grid an-main-grid--equal"><Panel title="Business outcomes" sub={`Latest ${data.details.length} loaded ended calls · max ${DETAIL_CAP}`}><Rows rows={stats.outcomes} total={data.details.length} empty="No recorded outcomes available."/>{data.detailFailed>0&&<p className="an-warning">{data.detailFailed} detail requests failed. Outcome and latency coverage is incomplete.</p>}</Panel><Panel title="Configured languages" sub="Session language setting, not detected speech"><Rows rows={stats.languages} total={data.calls.length} empty="No language information yet."/></Panel></div>
- <p className="an-data-note">Latency and business outcomes use a bounded sample of up to {DETAIL_CAP} ended calls. Completion rate uses calls with a known end time. Missing measurements are excluded, never estimated.</p>
- </>:null}<Roadmap/></div></div>;
+function dayKey(date: Date) {
+  return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
 }
-export function AnalyticsDashboard({apiBase}:{apiBase:string}){const {isLoaded,isSignedIn,userId,orgId,getToken}=useAuth();if(!isLoaded)return <div className="dashboard-content an-page"><div className="an-state" role="status">Loading workspace…</div></div>;if(!isSignedIn||!orgId)return <div className="dashboard-content an-page"><div className="an-state">Sign in and select a workspace to view analytics.</div></div>;return <Workspace key={`${userId}:${orgId}`} apiBase={apiBase} getToken={getToken}/>;}
+
+function readable(value: string) {
+  return value
+    .replace(/[_-]+/g, " ")
+    .replace(/^./, (letter) => letter.toUpperCase());
+}
+
+function measurement(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null;
+}
+
+function median(values: number[]) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  if (!sorted.length) return null;
+  return sorted.length % 2
+    ? sorted[middle]
+    : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+function ms(value: number | null) {
+  return value === null ? unavailable : `${number.format(value)} ms`;
+}
+
+function duration(value: number | null) {
+  if (value === null) return unavailable;
+  const seconds = Math.round(value / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return hours ? `${hours}h ${minutes}m` : `${minutes}m ${seconds % 60}s`;
+}
+
+function percent(count: number, total: number) {
+  return total ? `${Math.round((100 * count) / total)}%` : unavailable;
+}
+
+type Observation = {
+  turn: number | null;
+  response: number | null;
+  forwarding: number | null;
+};
+
+function observations(call: AnalyticsCall): Observation[] {
+  const rows = call.metrics.response_observations;
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap((row: unknown) => {
+    if (typeof row !== "object" || !row) return [];
+    const values = row as Record<string, unknown>;
+    return [
+      {
+        turn: measurement(values.turn_number),
+        response: measurement(values.response_latency_ms),
+        forwarding: measurement(values.audio_forwarding_ms),
+      },
+    ];
+  });
+}
+
+function summarize(calls: AnalyticsCall[]) {
+  const outcomes = new Map<string, number>();
+  const durations: number[] = [];
+  const responses: number[] = [];
+  const forwarded: number[] = [];
+  let finished = 0;
+  let completed = 0;
+  let recordings = 0;
+  let partial = 0;
+  let persistenceSamples = 0;
+  let cleanWrites = 0;
+  for (const call of calls) {
+    if (call.ended_at !== null) {
+      finished++;
+      if (call.status === "completed") completed++;
+    }
+    if (call.recording_status === "available") recordings++;
+    if (call.recording_status === "partial") partial++;
+    if (call.connected_at !== null && call.duration_ms !== null) {
+      durations.push(call.duration_ms);
+    }
+
+    const writeFailures = measurement(call.metrics.persistence_failed_attempts);
+    if (writeFailures !== null) {
+      persistenceSamples++;
+      if (!writeFailures) cleanWrites++;
+    }
+    const result = call.outcome.result;
+    if (typeof result === "string" && result) {
+      outcomes.set(result, (outcomes.get(result) ?? 0) + 1);
+    }
+    for (const row of observations(call)) {
+      if (row.response !== null) responses.push(row.response);
+      if (row.forwarding !== null) forwarded.push(row.forwarding);
+    }
+  }
+  return {
+    finished,
+    completed,
+    recordings,
+    partial,
+    durationCount: durations.length,
+    averageDuration: durations.length
+      ? durations.reduce((sum, value) => sum + value, 0) / durations.length
+      : null,
+    outcomes: [...outcomes].sort((a, b) => b[1] - a[1]),
+    responseCount: responses.length,
+    median: median(responses),
+    fastest: responses.length
+      ? responses.reduce((best, value) => Math.min(best, value))
+      : null,
+    slowest: responses.length
+      ? responses.reduce((worst, value) => Math.max(worst, value))
+      : null,
+    audioForwarding: median(forwarded),
+    forwardingCount: forwarded.length,
+    persistenceSamples,
+    cleanWrites,
+  };
+}
+
+function Section({
+  title,
+  description,
+  action,
+  children,
+}: {
+  title: string;
+  description?: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="an-panel">
+      <header className="an-panel-head">
+        <div>
+          <h2>{title}</h2>
+          {description && <p>{description}</p>}
+        </div>
+        {action}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+function Reading({
+  label,
+  value,
+  note,
+}: {
+  label: string;
+  value: string;
+  note: string;
+}) {
+  return (
+    <div className="an-reading">
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+      <dd className="an-reading-note">{note}</dd>
+    </div>
+  );
+}
+
+type ChartPoint = {
+  key: string;
+  label: string;
+  value: number;
+  axisLabel?: string;
+};
+
+function Chart({
+  points,
+  unit,
+  selected,
+  onSelect,
+}: {
+  points: ChartPoint[];
+  unit: "calls" | "ms";
+  selected?: string | null;
+  onSelect?: (key: string) => void;
+}) {
+  const [inspected, setInspected] = useState<string | null>(null);
+  const max = Math.max(4, ...points.map((point) => point.value));
+  const step = Math.ceil(max / 4);
+  const ceiling = step * 4;
+  const current = points.find((point) => point.key === (inspected ?? selected));
+  const title =
+    unit === "calls"
+      ? "Daily conversation counts"
+      : "Response times by caller turn";
+  return (
+    <div className="an-chart">
+      <p className="an-chart-readout" aria-live="polite">
+        {current ? (
+          <>
+            <strong>{current.label}</strong>{" "}
+            <span>
+              {number.format(current.value)} {unit}
+            </span>
+          </>
+        ) : (
+          <span>
+            {unit === "calls"
+              ? "Select a day to find its calls."
+              : "Focus a turn to inspect its response time."}
+          </span>
+        )}
+      </p>
+      <div className="an-chart-plot" aria-label={title} role="group">
+        <div className="an-axis" aria-hidden="true">
+          {[4, 3, 2, 1, 0].map((value) => (
+            <span key={value}>{number.format(value * step)}</span>
+          ))}
+        </div>
+        <div className="an-plot-area">
+          <div className="an-gridlines" aria-hidden="true">
+            {[4, 3, 2, 1, 0].map((value) => (
+              <i key={value} />
+            ))}
+          </div>
+          <div className="an-columns">
+            {points.map((point) => (
+              <div className="an-column" key={point.key}>
+                <button
+                  type="button"
+                  className="an-bar-button"
+                  aria-label={`${point.label}, ${number.format(point.value)} ${unit}`}
+                  aria-pressed={onSelect ? selected === point.key : undefined}
+                  onPointerEnter={() => setInspected(point.key)}
+                  onPointerLeave={() => setInspected(null)}
+                  onFocus={() => setInspected(point.key)}
+                  onBlur={() => setInspected(null)}
+                  onClick={() =>
+                    onSelect ? onSelect(point.key) : setInspected(point.key)
+                  }
+                >
+                  <span
+                    className="an-bar"
+                    style={{ height: `${(point.value / ceiling) * 100}%` }}
+                  />
+                </button>
+                <span className="an-column-label" aria-hidden="true">
+                  {point.axisLabel}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function activityPoints(calls: AnalyticsCall[], bounds: Bounds): ChartPoint[] {
+  const bins = new Map<string, number>();
+  for (const call of calls) {
+    const key = dayKey(new Date(call.started_at));
+    bins.set(key, (bins.get(key) ?? 0) + 1);
+  }
+  return Array.from({ length: bounds.days }, (_, index) => {
+    const date = new Date(bounds.start);
+    date.setDate(date.getDate() + index);
+    const key = dayKey(date);
+    const label = dayLabel.format(date);
+    const showLabel =
+      bounds.days === 7 || index % Math.ceil(bounds.days / 5) === 0;
+    return {
+      key,
+      label,
+      value: bins.get(key) ?? 0,
+      axisLabel: showLabel ? label : undefined,
+    };
+  });
+}
+
+function turnPoints(call: AnalyticsCall | null): ChartPoint[] {
+  if (!call) return [];
+  const measured = observations(call).flatMap(({ turn, response }) =>
+    turn === null || response === null ? [] : [{ turn, response }],
+  );
+  return measured.map(({ turn, response }, index) => ({
+    key: String(turn),
+    label: `Turn ${turn}`,
+    value: response,
+    axisLabel:
+      index % Math.ceil(measured.length / 8) === 0 ? String(turn) : undefined,
+  }));
+}
+
+function Outcomes({
+  outcomes,
+  total,
+}: {
+  outcomes: [string, number][];
+  total: number;
+}) {
+  if (!outcomes.length)
+    return (
+      <p className="an-muted">
+        No business outcomes were saved for this period.
+      </p>
+    );
+  return (
+    <ul className="an-outcomes">
+      {outcomes.map(([label, count]) => (
+        <li key={label}>
+          <div>
+            <strong>{readable(label)}</strong>
+            <span>
+              {number.format(count)} · {percent(count, total)}
+            </span>
+          </div>
+          <div className="an-outcome-track" aria-hidden="true">
+            <i style={{ width: percent(count, total) }} />
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ComingSoon() {
+  return (
+    <section className="an-roadmap">
+      <div>
+        <h2>Coming soon</h2>
+        <ul>
+          <li>Multi-agent comparisons</li>
+          <li>Usage and billing</li>
+          <li>Channel performance</li>
+          <li>Advanced conversion analytics</li>
+        </ul>
+      </div>
+      <picture>
+        <source
+          media="(prefers-reduced-motion: reduce)"
+          srcSet="/static/asha-performance.png"
+        />
+        <Image
+          src="/gif/dashboard-gif/asha-performance.gif"
+          width={240}
+          height={160}
+          alt=""
+          unoptimized
+        />
+      </picture>
+    </section>
+  );
+}
+
+function Skeleton() {
+  return (
+    <div className="an-skeleton" role="status" aria-label="Loading analytics">
+      <div aria-hidden="true" />
+      <div aria-hidden="true" />
+      <div aria-hidden="true" />
+    </div>
+  );
+}
+
+function agentKey(call: AnalyticsCall) {
+  return `${call.organization_id}:${call.agent_id}`;
+}
+
+function Report({ data, bounds }: { data: AnalyticsData; bounds: Bounds }) {
+  const [agent, setAgent] = useState("");
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [selectedCall, setSelectedCall] = useState("");
+  const callInputId = useId();
+  const agents = useMemo(() => {
+    const options = new Map<string, string>();
+    for (const call of data.calls) {
+      options.set(
+        agentKey(call),
+        call.organization_id === DEMO_ORGANIZATION
+          ? "Asha · Aangan Capital"
+          : call.agent_name,
+      );
+    }
+    return options;
+  }, [data.calls]);
+  const fallbackAgent =
+    [...agents.keys()].find((key) => key.startsWith(`${DEMO_ORGANIZATION}:`)) ??
+    agents.keys().next().value;
+  const activeAgent = agents.has(agent) ? agent : fallbackAgent;
+  const calls = useMemo(
+    () => data.calls.filter((call) => agentKey(call) === activeAgent),
+    [activeAgent, data.calls],
+  );
+  const stats = useMemo(() => summarize(calls), [calls]);
+  const activity = useMemo(
+    () => activityPoints(calls, bounds),
+    [bounds, calls],
+  );
+  const filteredCalls = selectedDay
+    ? calls.filter((call) => dayKey(new Date(call.started_at)) === selectedDay)
+    : calls;
+  const inspectedCall =
+    filteredCalls.find((call) => call.id === selectedCall) ??
+    filteredCalls.find((call) =>
+      observations(call).some(
+        (row) => row.turn !== null && row.response !== null,
+      ),
+    ) ??
+    filteredCalls[0] ??
+    null;
+  const turns = turnPoints(inspectedCall);
+  const historicalMean = inspectedCall
+    ? measurement(inspectedCall.metrics.average_response_latency_ms)
+    : null;
+  const outcomeTotal = stats.outcomes.reduce(
+    (sum, [, count]) => sum + count,
+    0,
+  );
+  const chosenDay = activity.find((point) => point.key === selectedDay);
+
+  return (
+    <>
+      <div className="an-scope">
+        <div>
+          {agents.size > 1 ? (
+            <label className="an-agent">
+              Agent
+              <select
+                value={activeAgent}
+                onChange={(event) => {
+                  setAgent(event.target.value);
+                  setSelectedCall("");
+                  setSelectedDay(null);
+                }}
+              >
+                {[...agents].map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <strong>
+              {activeAgent ? agents.get(activeAgent) : "Asha · Aangan Capital"}
+            </strong>
+          )}
+          <span>
+            {dayLabel.format(bounds.start)} – {dayLabel.format(bounds.end - 1)}{" "}
+            · Local time
+          </span>
+        </div>
+        <Link href="/dashboard/conversations">
+          View conversations <ArrowUpRight size={15} />
+        </Link>
+      </div>
+
+      {data.history_capped && (
+        <p className="an-notice">
+          This report includes the latest 500 saved calls in this period. Choose
+          a shorter date range for fuller coverage.
+        </p>
+      )}
+      {!calls.length && (
+        <div className="an-empty">
+          <h2>No calls in this period</h2>
+          <p>Try a longer date range or start a signed-in call with Asha.</p>
+          <Link href="/demo/loan-agent">
+            Open live demo <ArrowUpRight size={15} />
+          </Link>
+        </div>
+      )}
+
+      <dl className="an-overview">
+        <Reading
+          label="Conversations"
+          value={number.format(calls.length)}
+          note="Saved calls started in this period"
+        />
+        <Reading
+          label="Completion rate"
+          value={percent(stats.completed, stats.finished)}
+          note={`${stats.completed} of ${stats.finished} calls with an end time`}
+        />
+        <Reading
+          label="Average call length"
+          value={duration(stats.averageDuration)}
+          note={`${stats.durationCount} calls with a duration`}
+        />
+        <Reading
+          label="Median response"
+          value={ms(stats.median)}
+          note={`${stats.responseCount} measured caller turns · server-side`}
+        />
+      </dl>
+
+      <div className="an-split">
+        <Section
+          title="Conversation activity"
+          description="Calls started by day"
+        >
+          <Chart
+            points={activity}
+            unit="calls"
+            selected={selectedDay}
+            onSelect={(day) => {
+              setSelectedDay(day === selectedDay ? null : day);
+              setSelectedCall("");
+            }}
+          />
+        </Section>
+        <Section
+          title="Business outcomes"
+          description={
+            outcomeTotal
+              ? `${outcomeTotal} of ${calls.length} calls have a recorded outcome.`
+              : undefined
+          }
+        >
+          <Outcomes outcomes={stats.outcomes} total={outcomeTotal} />
+        </Section>
+      </div>
+
+      <Section
+        title="Response times"
+        description="From the speech-end signal reaching the server to the first audio it sends. Browser playback adds its own delay."
+      >
+        <dl className="an-response-overview">
+          <Reading
+            label="Fastest response"
+            value={ms(stats.fastest)}
+            note="Shortest measured caller turn"
+          />
+          <Reading
+            label="Slowest response"
+            value={ms(stats.slowest)}
+            note="Longest measured caller turn"
+          />
+        </dl>
+        <div className="an-call-tools">
+          <label htmlFor={callInputId}>Conversation</label>
+          <select
+            id={callInputId}
+            value={inspectedCall?.id ?? ""}
+            disabled={!filteredCalls.length}
+            onChange={(event) => setSelectedCall(event.target.value)}
+          >
+            {!filteredCalls.length && (
+              <option value="">No calls available</option>
+            )}
+            {filteredCalls.map((call) => (
+              <option key={call.id} value={call.id}>
+                {callLabel.format(new Date(call.started_at))} ·{" "}
+                {readable(call.status)}
+              </option>
+            ))}
+          </select>
+          {chosenDay && (
+            <button
+              className="an-control"
+              onClick={() => {
+                setSelectedDay(null);
+                setSelectedCall("");
+              }}
+            >
+              Clear {chosenDay.label} filter
+            </button>
+          )}
+        </div>
+        {turns.length > 0 ? (
+          <Chart points={turns} unit="ms" />
+        ) : (
+          <p className="an-muted">
+            {historicalMean !== null
+              ? `This call saved an average of ${ms(historicalMean)}. Individual turn times are unavailable.`
+              : "No individual response times are available for this call."}
+          </p>
+        )}
+      </Section>
+
+      <Section title="Operational measurements">
+        <dl className="an-operations">
+          <Reading
+            label="Audio forwarding"
+            value={ms(stats.audioForwarding)}
+            note={`Median time between the API receiving and sending the first audio chunk · ${stats.forwardingCount} responses`}
+          />
+          <Reading
+            label="Persistence reliability"
+            value={percent(stats.cleanWrites, stats.persistenceSamples)}
+            note={
+              stats.persistenceSamples
+                ? `${stats.cleanWrites} of ${stats.persistenceSamples} saved calls with write tracking had no database write failures. Calls that could not save are outside this measure.`
+                : "No saved calls in this period report database write attempts."
+            }
+          />
+          <Reading
+            label={
+              data.serverMs !== null ? "Server processing" : "API response time"
+            }
+            value={ms(data.serverMs ?? data.requestMs)}
+            note={
+              data.serverMs !== null
+                ? "Measured server work for the most recent analytics request."
+                : "Time from this browser sending the last analytics request to receiving its response headers."
+            }
+          />
+          <Reading
+            label="Recording availability"
+            value={percent(stats.recordings + stats.partial, calls.length)}
+            note={`${stats.recordings} complete · ${stats.partial} partial · ${calls.length - stats.recordings - stats.partial} unavailable`}
+          />
+        </dl>
+      </Section>
+    </>
+  );
+}
+
+type Snapshot = { key: string; data: AnalyticsData; bounds: Bounds };
+type RequestFailure = { key: string; message: string };
+
+function Workspace({
+  apiBase,
+  getToken,
+}: {
+  apiBase: string;
+  getToken: GetToken;
+}) {
+  const [{ bounds, revision }, setRequest] = useState(() => ({
+    bounds: localRange(7),
+    revision: 0,
+  }));
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [failure, setFailure] = useState<RequestFailure | null>(null);
+  const requestKey = `${apiBase}:${bounds.start}:${revision}`;
+  const error = failure?.key === requestKey ? failure.message : null;
+  const loading = Boolean(apiBase) && snapshot?.key !== requestKey && !error;
+
+  function requestRange(days: Range) {
+    const nextBounds = localRange(days);
+    setRequest((current) => ({
+      bounds: nextBounds,
+      revision: current.revision + 1,
+    }));
+  }
+
+  useEffect(() => {
+    if (!apiBase) return;
+    const controller = new AbortController();
+    let disposed = false;
+    const timer = window.setTimeout(() => controller.abort("timeout"), 30_000);
+    void loadAnalytics(
+      apiBase,
+      getToken,
+      controller.signal,
+      bounds.start,
+      bounds.end,
+    )
+      .then((data) => {
+        if (!disposed && !controller.signal.aborted) {
+          setSnapshot({ key: requestKey, data, bounds });
+          setFailure(null);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (disposed) return;
+        if (
+          cause instanceof ConversationRequestError &&
+          [401, 403].includes(cause.status)
+        ) {
+          setSnapshot(null);
+        }
+        setFailure({
+          key: requestKey,
+          message:
+            controller.signal.reason === "timeout"
+              ? "The analytics request timed out. Try refreshing."
+              : cause instanceof Error
+                ? cause.message
+                : "Could not load analytics.",
+        });
+      })
+      .finally(() => window.clearTimeout(timer));
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [apiBase, bounds, getToken, requestKey]);
+
+  return (
+    <div className="dashboard-content an-page">
+      <div className="an-inner">
+        <header className="an-heading">
+          <div>
+            <h1>
+              Analytics<span>.</span>
+            </h1>
+            <p>Performance across your saved voice conversations.</p>
+          </div>
+          <div className="an-actions">
+            <label className="an-control an-range">
+              <CalendarDays size={16} />
+              <select
+                aria-label="Date range"
+                value={bounds.days}
+                onChange={(event) =>
+                  requestRange(Number(event.target.value) as Range)
+                }
+              >
+                {ranges.map((range) => (
+                  <option key={range} value={range}>
+                    Last {range} days
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              className="an-control"
+              disabled={loading || !apiBase}
+              onClick={() => requestRange(bounds.days)}
+            >
+              <RefreshCw size={16} /> Refresh
+            </button>
+          </div>
+        </header>
+        {loading && snapshot && (
+          <p className="an-notice" role="status">
+            Updating analytics. Showing the last loaded report.
+          </p>
+        )}
+        {(!apiBase || error) && (
+          <div className="an-notice" role="alert">
+            {error ?? "The analytics API is not configured."}
+            {error && snapshot && " Showing the last loaded report."}
+          </div>
+        )}
+        {snapshot ? (
+          <Report
+            data={snapshot.data}
+            bounds={snapshot.bounds}
+            key={snapshot.bounds.start}
+          />
+        ) : (
+          loading && <Skeleton />
+        )}
+        <ComingSoon />
+      </div>
+    </div>
+  );
+}
+
+export function AnalyticsDashboard({ apiBase }: { apiBase: string }) {
+  const { isLoaded, isSignedIn, userId, orgId, sessionId, getToken } = useAuth();
+  if (!isLoaded)
+    return (
+      <div className="dashboard-content an-page">
+        <Skeleton />
+      </div>
+    );
+  if (!isSignedIn)
+    return (
+      <div className="dashboard-content an-page an-empty">
+        Sign in to view your analytics.
+      </div>
+    );
+  return (
+    <Workspace
+      key={JSON.stringify([userId, orgId, sessionId, apiBase])}
+      apiBase={apiBase}
+      getToken={getToken}
+    />
+  );
+}
