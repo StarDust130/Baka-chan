@@ -10,7 +10,7 @@ const links = [
   { href: "#how-it-works", label: "How it works" },
 ];
 
-export function MobileMenu() {
+export function MobileMenu({ signedIn }: { signedIn: boolean | null }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -81,23 +81,23 @@ export function MobileMenu() {
               GitHub
               <GitHubIcon />
             </a>
-            <Link
+            {signedIn === false && <Link
               className="mobile-menu__link"
               href="/sign-in"
               onClick={() => setOpen(false)}
             >
               Sign in
-            </Link>
+            </Link>}
           </nav>
 
-          <Link
+          {signedIn !== null && <Link
             className="btn mobile-menu__cta"
-            href="/sign-up"
+            href={signedIn ? "/dashboard" : "/sign-up"}
             onClick={() => setOpen(false)}
           >
-            Start building
+            {signedIn ? "Dashboard" : "Start building"}
             <ArrowUpRight aria-hidden="true" />
-          </Link>
+          </Link>}
         </div>
       ) : null}
     </div>

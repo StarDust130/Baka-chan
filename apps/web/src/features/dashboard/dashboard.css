@@ -2100,34 +2100,14 @@ html[data-theme="light"] .dashboard-theme-toggle__moon {
   max-height: 100dvh;
   margin: 0;
   padding: 0;
-  transform: translateX(-10px);
   overflow: hidden;
   border: 0;
   background: var(--dashboard-drawer-surface);
   color: var(--fg);
-  opacity: 0;
-  transition:
-    opacity 180ms ease,
-    transform 180ms ease,
-    overlay 180ms allow-discrete,
-    display 180ms allow-discrete;
-}
-
-.dashboard-drawer[open] {
-  transform: translateX(0);
-  opacity: 1;
-}
-
-@starting-style {
-  .dashboard-drawer[open] {
-    transform: translateX(-10px);
-    opacity: 0;
-  }
 }
 
 .dashboard-drawer::backdrop {
   background: color-mix(in oklab, var(--ink) 58%, transparent);
-  backdrop-filter: blur(2px);
   transition:
     background-color 180ms ease,
     backdrop-filter 180ms ease,

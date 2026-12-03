@@ -1,9 +1,23 @@
+"use client";
+
+import { useUser } from "@clerk/nextjs";
 import Link from "next/link";
-import { ArrowUpRight } from "lucide-react";
 import { Brand } from "../../components/shared/brand";
 import { MobileMenu } from "./mobile-menu";
 
 export function SiteHeader() {
+  if (!process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) {
+    return <Header signedIn={false} />;
+  }
+  return <AuthenticatedHeader />;
+}
+
+function AuthenticatedHeader() {
+  const { isLoaded, isSignedIn } = useUser();
+  return <Header signedIn={isLoaded ? Boolean(isSignedIn) : null} />;
+}
+
+function Header({ signedIn }: { signedIn: boolean | null }) {
   return (
     <header className="site-header">
       <div className="shell site-header__inner">
@@ -29,14 +43,14 @@ export function SiteHeader() {
         </nav>
 
         <div className="site-header__actions">
-          <Link className="nav-link" href="/sign-in">
+          {signedIn === false && <Link className="nav-link" href="/sign-in">
             Sign in
-          </Link>
-          <Link className="btn btn--small nav-cta" href="/sign-up">
-            Start building
-            <ArrowUpRight aria-hidden="true" />
-          </Link>
-          <MobileMenu />
+          </Link>}
+          {signedIn !== null && <Link className="btn btn--small nav-cta" href={signedIn ? "/dashboard" : "/sign-up"}>
+            {signedIn ? "Dashboard" : "Start building"}
+
+          </Link>}
+          <MobileMenu signedIn={signedIn} />
         </div>
       </div>
     </header>

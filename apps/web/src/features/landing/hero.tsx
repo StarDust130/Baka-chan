@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowUpRight, AudioLines } from "lucide-react";
+import {  AudioLines } from "lucide-react";
 import { HeroScene } from "./hero-scene";
 
 export function Hero() {
@@ -23,7 +23,7 @@ export function Hero() {
           </p>
           <div className="hero__actions">
             <Link className="btn" href="/sign-up">
-              Start building <ArrowUpRight aria-hidden="true" />
+              Start building
             </Link>
             <Link className="btn btn--ghost" href="/demo/loan-agent">
               <AudioLines aria-hidden="true" /> Try live demo

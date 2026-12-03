@@ -752,7 +752,6 @@ export function DashboardShell({
   const drawerRef = useRef<HTMLDialogElement>(null);
   const drawerTriggerRef = useRef<HTMLButtonElement>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [menuFocused, setMenuFocused] = useState(false);
   const [hireMeDismissed, setHireMeDismissed] = useState(
     initialHireMeDismissed,
   );
@@ -824,7 +823,6 @@ export function DashboardShell({
           if (event.target === event.currentTarget) closeDrawer();
         }}
       >
-        {drawerOpen && (
           <Sidebar
             pathname={pathname}
             collapsed={false}
@@ -832,12 +830,10 @@ export function DashboardShell({
             onDismissHireMe={dismissHireMeCard}
             onClose={closeDrawer}
           />
-        )}
       </dialog>
 
       <div className="dashboard-main">
         <header className="dashboard-topbar">
-          <AnimateIcon animateOnHover animateOnTap asChild>
             <button
               ref={drawerTriggerRef}
               type="button"
@@ -847,16 +843,9 @@ export function DashboardShell({
               aria-controls="dashboard-drawer"
               aria-expanded={drawerOpen}
               onClick={openDrawer}
-              onFocus={() => setMenuFocused(true)}
-              onBlur={() => setMenuFocused(false)}
             >
-              <Menu01
-                animate={menuFocused ? true : undefined}
-                aria-hidden="true"
-                size={18}
-              />
+              <Menu01 aria-hidden="true" size={18} />
             </button>
-          </AnimateIcon>
           <nav aria-label="Breadcrumb">
             <ol className="dashboard-breadcrumbs">
               {breadcrumbs.map((breadcrumb, index) => {

@@ -302,3 +302,10 @@ The full backend suite passed 165 tests with disposable PostgreSQL at migration 
 Reviewed the existing Clerk demo admission, sign-in return path, session ownership, and prompt name injection. The name validator now accepts Unicode combining marks used in Hindi names and rejects control characters and non-name characters; the voice prompt identifies the name as data. Existing voice and persistence changes were retained. The authenticated demo call requirement differs from the original anonymous demo requirement; see DECISIONS.md.
 
 Focused voice route checks: 8 passed, 2 PostgreSQL-dependent skipped. Full backend suite: 143 passed, 22 PostgreSQL-dependent skipped; one existing Starlette deprecation warning. Browser suite: 27 passed. Ruff lint and format checks passed for changed Python files. A live Clerk sign-in, paid provider conversation, database save and recording upload were not exercised.
+# Landing navigation and mobile drawer
+
+- Follow-up: simplified the mobile drawer trigger and removed its opacity transition to avoid a misleading focused X and a potentially invisible drawer. TypeScript and lint passed; browser tests 27 passed; API tests 143 passed and 22 skipped. Mobile device verification remains outstanding.
+
+- Updated landing navigation to show a dashboard link for signed-in users and retain sign-in links for signed-out users. Kept the dashboard mobile drawer mounted and removed backdrop blur to reduce opening work.
+- Checks: web TypeScript and ESLint passed; browser suite 27 passed; API suite 143 passed, 22 skipped. The navigation changes still need a manual mobile and signed-in browser check.
+
