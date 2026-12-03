@@ -1,24 +1,12 @@
-import { ComingSoon } from "../../../features/dashboard/coming-soon";
+import type { Metadata } from "next";
+import { AnalyticsDashboard } from "../../../features/dashboard/analytics/analytics-dashboard";
+import "../../../features/dashboard/analytics/analytics.css";
+
+export const metadata: Metadata = {
+  title: "Analytics",
+  description: "Understand the performance of your voice agents.",
+};
 
 export default function AnalyticsPage() {
-  return (
-    <ComingSoon
-      eyebrow="Monitor"
-      title="Analytics"
-      description="A focused view of conversation activity, response quality and operating costs, using recorded usage rather than estimates."
-      features={[
-        "Monitor conversation volume over time",
-        "Track response latency and completion rates",
-        "Review actual usage and costs",
-        "Compare trends by agent and channel",
-      ]}
-      artwork={{
-        src: "/gif/dashboard-gif/lead-qualification.gif",
-        staticSrc: "/static/lead-qualification.png",
-        width: 160,
-        height: 128,
-        scene: "analytics",
-      }}
-    />
-  );
+  return <AnalyticsDashboard apiBase={process.env.NEXT_PUBLIC_BAKA_API_URL ?? "http://127.0.0.1:8000"} />;
 }
