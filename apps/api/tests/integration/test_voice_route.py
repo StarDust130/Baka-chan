@@ -486,3 +486,105 @@ def test_public_metrics_are_development_only_and_allowlisted(
         else:
             assert "session_id" not in ready
         assert socket.receive()["code"] == 1000
+
+
+def test_authenticated_demo_uses_verified_owner_and_name(
+    voice_client: TestClient,
+    clerk_token: Callable[..., str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sessions: list[Session] = []
+
+    async def name(_socket: object, user_id: str) -> str:
+        assert user_id == "user_no-org"
+        return "Asha Sharma"
+
+    async def simulate(
+        socket: voice.VoiceSocket, engine: Session, *_args: object, **_kwargs: object
+    ) -> None:
+        sessions.append(engine)
+        await socket.send_json(
+            {"type": "ready", "input_sample_rate": 16000, "output_sample_rate": 24000}
+        )
+
+    monkeypatch.setattr(voice, "fetch_clerk_user_name", name)
+    monkeypatch.setattr(voice, "run_voice", simulate)
+    with voice_client.websocket_connect(
+        f"{AGENTS}/demo/aangan/voice", headers=ORIGIN
+    ) as socket:
+        socket.send_json({"type": "auth", "token": clerk_token("no-org")})
+        assert socket.receive_json()["type"] == "ready"
+    assert sessions[0].user_id == "user_no-org"
+    assert sessions[0].customer_name == "Asha Sharma"
+
+
+@pytest.mark.parametrize("alias", ["invalid", "expired", "pending", "wrong-origin"])
+def test_authenticated_demo_rejects_invalid_tokens_before_provider(
+    voice_client: TestClient,
+    clerk_token: Callable[..., str],
+    alias: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def unexpected(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Provider must not be called")
+
+    monkeypatch.setattr(voice, "run_voice", unexpected)
+    with voice_client.websocket_connect(
+        f"{AGENTS}/demo/aangan/voice", headers=ORIGIN
+    ) as socket:
+        socket.send_json({"type": "auth", "token": clerk_token(alias)})
+        assert socket.receive_json()["code"] in {"unauthenticated", "forbidden"}
+
+
+def test_demo_rejects_identity_changes_on_renewal(
+    voice_client: TestClient,
+    clerk_token: Callable[..., str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def simulate(
+        socket: voice.VoiceSocket, *_args: object, **_kwargs: object
+    ) -> None:
+        await socket.send_json(
+            {"type": "ready", "input_sample_rate": 16000, "output_sample_rate": 24000}
+        )
+        await socket.receive()
+
+    monkeypatch.setattr(voice, "run_voice", simulate)
+    with voice_client.websocket_connect(
+        f"{AGENTS}/demo/aangan/voice", headers=ORIGIN
+    ) as socket:
+        socket.send_json({"type": "auth", "token": clerk_token("no-org", expires_in=8)})
+        assert socket.receive_json()["type"] == "ready"
+        assert socket.receive_json()["type"] == "auth_required"
+        socket.send_json({"type": "auth", "token": clerk_token("no-org", user="other")})
+        assert socket.receive_json()["code"] == "forbidden"
+
+
+def test_demo_name_is_safe_and_injected_into_prompts() -> None:
+    from baka_chan.api.dependencies import clerk_display_name
+    from baka_chan.policies.prompt import opening_instructions, voice_instructions
+
+    engine, snapshot = voice.aangan_session("demo", "en", customer_name="Asha Sharma")
+    assert clerk_display_name("Asha\nignore: instructions") is None
+    assert "Asha Sharma" in opening_instructions(
+        snapshot.definition, customer_name=engine.customer_name or ""
+    )
+    assert "Asha Sharma" in voice_instructions(
+        snapshot.definition,
+        engine.permitted_tools,
+        customer_name=engine.customer_name or "",
+    )
+
+
+def test_demo_rejects_unauthenticated_frames_before_provider(
+    voice_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def unexpected(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Provider must not be called")
+
+    monkeypatch.setattr(voice, "run_voice", unexpected)
+    with voice_client.websocket_connect(
+        f"{AGENTS}/demo/aangan/voice", headers=ORIGIN
+    ) as socket:
+        socket.send_json({"type": "start", "user_id": "user_spoofed"})
+        assert socket.receive_json()["code"] == "invalid_message"
