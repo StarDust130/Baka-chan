@@ -1,5 +1,5 @@
 import asyncio
-import re
+import unicodedata
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from math import isfinite
@@ -62,14 +62,20 @@ class ClerkUser:
         return self.session_id == other.session_id and self.user_id == other.user_id
 
 
-_NAME = re.compile(r"[^\w .'’\-]", re.UNICODE)
-
-
 def clerk_display_name(value: object) -> str | None:
     if not isinstance(value, str):
         return None
+    if any(unicodedata.category(char).startswith("C") for char in value):
+        return None
     name = " ".join(value.split())
-    if not name or len(name) > 80 or _NAME.search(name):
+    if (
+        not name
+        or len(name) > 80
+        or any(
+            not (unicodedata.category(char)[0] in {"L", "M"} or char in " .'’-")
+            for char in name
+        )
+    ):
         return None
     return name
 
