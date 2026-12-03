@@ -77,7 +77,7 @@ class Settings(DatabaseSettings):
     allowed_origins: list[AnyHttpUrl] = Field(default_factory=list)
     voice_trace_synthetic_demo: bool = False
     voice_max_connections: int = Field(default=8, ge=1, le=100)
-    voice_max_inference_tokens: int = Field(default=150_000, ge=1, le=10_000_000)
+    voice_max_inference_tokens: int = Field(default=300_000, ge=1, le=10_000_000)
 
     @model_validator(mode="after")
     def validate_connections(self) -> Self:
