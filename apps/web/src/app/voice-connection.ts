@@ -1,3 +1,5 @@
+type VoiceToken = (options: { skipCache: true }) => Promise<string | null>;
+
 export type VoiceEvent = Readonly<Record<string, unknown> & { type: string }>;
 
 type Callbacks = {
@@ -145,7 +147,7 @@ export class VoiceConnection {
   private reportPlaybackDrain = false;
   private pendingPlaybackId?: number;
   private lastFinishedPlaybackId = 0;
-  private refreshing = false;
+  private renewal: "idle" | "fetching" | "awaiting_ack" = "idle";
   private sawEnd = false;
   private endRequested = false;
   private sawError = false;
@@ -170,7 +172,7 @@ export class VoiceConnection {
   async start(
     apiBase: string,
     path: string,
-    getToken?: () => Promise<string | null>,
+    getToken?: VoiceToken,
     language?: StartingLanguage,
     options?: VoiceOptions,
   ) {
@@ -220,7 +222,7 @@ export class VoiceConnection {
         });
       const [media, token] = await Promise.all([
         stream,
-        getToken?.(),
+        getToken?.({ skipCache: true }),
         this.context.resume(),
         this.context.audioWorklet.addModule("/voice-audio.js"),
       ]);
@@ -731,43 +733,47 @@ export class VoiceConnection {
     this.callbacks.event({ type: "browser_activity", activity });
   }
 
-  private async refreshAuth(getToken: () => Promise<string | null>) {
+  private async refreshAuth(getToken: VoiceToken) {
     const socket = this.socket;
-    if (this.refreshing || this.phase !== "ready" || !socket) return;
-    this.refreshing = true;
+    const active = () =>
+      !this.disposed &&
+      (this.phase === "connecting" || this.phase === "ready") &&
+      socket?.readyState === WebSocket.OPEN;
+    if (!socket || !active() || this.renewal === "fetching") return;
+    this.renewal = "fetching";
     try {
-      let token: string | null | undefined;
-      for (let attempt = 0; attempt < 3; attempt++) {
+      for (let attempt = 0; attempt < 3 && active(); attempt++) {
+        let token: string | null;
         try {
-          token = await getToken();
-          break;
+          token = await getToken({ skipCache: true });
         } catch {
-          if (attempt === 2) return;
-          await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
-          if (this.disposed || this.phase !== "ready") return;
+          if (attempt < 2 && active()) {
+            await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+          }
+          continue;
         }
-      }
-      if (
-        this.disposed ||
-        this.phase !== "ready" ||
-        socket.readyState !== WebSocket.OPEN
-      )
+        if (!active()) return;
+        if (!token) {
+          this.fail(
+            "Your sign-in expired. Sign in again and start a fresh session.",
+            "auth_refresh_failed",
+          );
+          return;
+        }
+        try {
+          socket.send(JSON.stringify({ type: "auth", token }));
+        } catch {
+          return; // The socket lifecycle handles transport failures.
+        }
+        this.renewal = "awaiting_ack";
         return;
-      if (!token) throw new Error("Clerk session unavailable");
-      socket.send(JSON.stringify({ type: "auth", token }));
-    } catch {
-      if (!this.disposed && this.phase === "ready") {
-        this.fail(
-          "Your sign-in expired. Sign in again and start a fresh session.",
-          "auth_refresh_failed",
-        );
       }
     } finally {
-      this.refreshing = false;
+      if (this.renewal === "fetching") this.renewal = "idle";
     }
   }
 
-  private receive(data: unknown, getToken?: () => Promise<string | null>) {
+  private receive(data: unknown, getToken?: VoiceToken) {
     if (this.disposed || this.sawEnd) return;
     if (data instanceof ArrayBuffer) {
       if (this.callbacks.diagnostics) {
@@ -933,6 +939,9 @@ export class VoiceConnection {
           "unexpected_authentication",
         );
       void this.refreshAuth(getToken);
+    }
+    if (event.type === "auth_renewed" && this.renewal === "awaiting_ack") {
+      this.renewal = "idle";
     }
     if (event.type === "error") {
       this.sawError = true;

@@ -245,12 +245,17 @@ async function setup(t, onEvent, silentInput = false) {
       void session.start(
         location.origin,
         "/agents/test/versions/1",
-        async () =>
-          ++tokenCalls === 1
-            ? "test-session-token"
-            : window.failRenewal
-              ? null
-              : "refreshed-session-token",
+        async (options) => {
+          window.record.tokenOptions ??= [];
+          window.record.tokenOptions.push(options);
+          if (++tokenCalls === 1 || !options?.skipCache || window.cachedRenewal)
+            return "test-session-token";
+          if (window.temporaryRenewalFailure) {
+            window.temporaryRenewalFailure = false;
+            throw new Error("Network unavailable");
+          }
+          return window.failRenewal ? null : "refreshed-session-token";
+        },
       );
       window.record.contexts.push(session.context);
     };
@@ -612,6 +617,34 @@ test("refreshes auth in place and releases audio when renewal cannot get a token
     window.record.events.find(({ type }) => type === "error"),
   );
   assert.equal(error.code, "auth_refresh_failed");
+});
+
+test("renews before ready and retries a cached token and transient failure during audio", async (t) => {
+  const { page, messages, peer } = await setup(t, () => {});
+  const authCount = () => messages.filter((message) =>
+    typeof message === "string" && JSON.parse(message).type === "auth",
+  ).length;
+  send(peer, { type: "auth_required" });
+  await until(() => authCount() === 2);
+  send(peer, { type: "auth_renewed" });
+  accept(peer);
+  await waitForStatus(page, "ready");
+
+  await page.evaluate(() => { window.cachedRenewal = true; });
+  send(peer, { type: "auth_required" });
+  await until(() => authCount() === 3);
+  assert.ok(messages.includes('{"type":"auth","token":"test-session-token"}'));
+  await page.evaluate(() => {
+    window.cachedRenewal = false;
+    window.temporaryRenewalFailure = true;
+  });
+  const before = countAudio(messages);
+  send(peer, { type: "auth_required" });
+  await until(() => countAudio(messages) > before && authCount() === 4);
+  send(peer, { type: "auth_renewed" });
+  assert.deepEqual(await page.evaluate(() => window.record.tokenOptions),
+    Array.from({ length: 5 }, () => ({ skipCache: true })));
+  assert.equal(await page.evaluate(() => window.record.states.filter((s) => s === "ready").length), 1);
 });
 
 test("reports microphone disconnect and releases browser audio", async (t) => {

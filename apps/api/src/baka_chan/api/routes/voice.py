@@ -54,7 +54,8 @@ router = APIRouter(prefix="/agents", tags=["voice"])
 AANGAN_AGENT_ID = UUID("4cbd0c21-628a-4e4a-aaf3-75b6ac65d38c")
 AANGAN_VERSION = 1
 AUTH_MESSAGE_LIMIT = 9216
-AUTH_RENEWAL_LEAD_SECONDS = 15
+AUTH_RENEWAL_LEAD_SECONDS = 25
+AUTH_RENEWAL_REQUEST_LIMIT = 3
 PUBLIC_CALL_SECONDS = 30 * 60
 PUBLIC_START_WINDOW = 60
 PUBLIC_START_LIMIT = 12
@@ -160,6 +161,9 @@ class VoiceSocket:
         self.public_output = public_output
         self.renew_at = expiry_deadline(session) - AUTH_RENEWAL_LEAD_SECONDS
         self.renewal_requested = False
+        self.renewal_requests = 0
+        self.verification: asyncio.Task[None] | None = None
+        self.logger = socket.app.state.logger
         self.write_lock = asyncio.Lock()
 
     async def send_json(self, data: object, mode: str = "text") -> None:
@@ -179,33 +183,95 @@ class VoiceSocket:
 
     async def receive(self) -> Message:
         while True:
+            loop = asyncio.get_running_loop()
             if (
                 not self.renewal_requested
-                and asyncio.get_running_loop().time() >= self.renew_at
+                and self.renewal_requests < AUTH_RENEWAL_REQUEST_LIMIT
+                and loop.time() >= self.renew_at
             ):
                 self.renewal_requested = True
+                self.renewal_requests += 1
+                self.logger.info(
+                    "voice.auth_renewal_requested",
+                    previous_expiry=self.session.expires_at,
+                    attempt=self.renewal_requests,
+                )
                 await self.send_json({"type": "auth_required"})
-            wait = asyncio.timeout_at(None if self.renewal_requested else self.renew_at)
-            try:
-                async with wait:
-                    frame = await self.socket.receive()
-            except TimeoutError:
-                if not wait.expired():
-                    raise
-                continue
-            if self.renewal_requested and is_authentication_frame(frame):
-                await self.renew(frame["text"])
+            verification = self.verification
+            if verification is not None:
+                incoming = asyncio.create_task(self.socket.receive())
+                try:
+                    await asyncio.wait(
+                        (incoming, verification), return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if verification.done():
+                        self.verification = None
+                        verification.result()
+                    if not incoming.done():
+                        continue
+                    frame = incoming.result()
+                finally:
+                    if not incoming.done():
+                        incoming.cancel()
+                        await asyncio.gather(incoming, return_exceptions=True)
+            else:
+                next_request = (
+                    self.renew_at
+                    if not self.renewal_requested
+                    and self.renewal_requests < AUTH_RENEWAL_REQUEST_LIMIT
+                    else None
+                )
+                wait = asyncio.timeout_at(next_request)
+                try:
+                    async with wait:
+                        frame = await self.socket.receive()
+                except TimeoutError:
+                    if not wait.expired():
+                        raise
+                    continue
+            if is_authentication_frame(frame):
+                if self.renewal_requested and self.verification is None:
+                    self.verification = asyncio.create_task(self.renew(frame["text"]))
                 continue
             return frame
 
+    async def close_renewal(self) -> None:
+        if self.verification is not None:
+            self.verification.cancel()
+            await asyncio.gather(self.verification, return_exceptions=True)
+
+    def retry_renewal(self, reason: str) -> None:
+        self.logger.warning(
+            "voice.auth_renewal_failed",
+            reason=reason,
+            previous_expiry=self.session.expires_at,
+            attempts_exhausted=self.renewal_requests >= AUTH_RENEWAL_REQUEST_LIMIT,
+        )
+        self.renewal_requested = False
+        self.renew_at = asyncio.get_running_loop().time() + 1
+
     async def renew(self, payload: str) -> None:
+        previous_expiry = self.session.expires_at
+        self.logger.info(
+            "voice.auth_renewal_token_received", previous_expiry=previous_expiry
+        )
         try:
             refreshed = await verify_authentication(
                 self.socket, payload, user_only=self.user_only
             )
         except HTTPException as exc:
             _, code = WS_ERRORS.get(exc.status_code, WS_ERRORS[503])
+            self.logger.warning("voice.auth_renewal_verified", valid=False, reason=code)
+            if exc.status_code == 503:
+                self.retry_renewal("verification_unavailable")
+                return
             raise VoiceError(code, str(exc.detail)) from None
+        self.logger.info(
+            "voice.auth_renewal_verified",
+            valid=True,
+            previous_expiry=previous_expiry,
+            new_expiry=refreshed.expires_at,
+        )
         if type(self.session) is not type(refreshed) or (
             self.session.user_id != refreshed.user_id
             or self.session.session_id != refreshed.session_id
@@ -215,6 +281,7 @@ class VoiceSocket:
                 and not self.session.same_principal(refreshed)
             )
         ):
+            self.logger.warning("voice.auth_renewal_failed", reason="principal_changed")
             raise VoiceError(
                 "forbidden", "Voice session identity or organization changed"
             )
@@ -225,12 +292,19 @@ class VoiceSocket:
         ):
             raise VoiceError("unauthenticated", "Voice authentication expired")
         if refreshed.expires_at <= self.session.expires_at:
-            raise VoiceError("unauthenticated", "Voice authentication was not renewed")
+            self.retry_renewal("expiry_not_advanced")
+            return
         deadline = expiry_deadline(refreshed)
         self.lease.reschedule(deadline)
         self.session = refreshed
         self.renew_at = deadline - AUTH_RENEWAL_LEAD_SECONDS
         self.renewal_requested = False
+        self.renewal_requests = 0
+        self.logger.info(
+            "voice.auth_renewal_succeeded",
+            previous_expiry=previous_expiry,
+            new_expiry=refreshed.expires_at,
+        )
         await self.send_json({"type": "auth_renewed"})
 
 
@@ -550,6 +624,7 @@ async def serve_voice(
     )
     engine: Session | None = None
     lease: asyncio.Timeout | None = None
+    authenticated_socket: VoiceSocket | None = None
     deadline: asyncio.Timeout | None = None
     close_code = 1000
     error: dict[str, str] | None = None
@@ -613,23 +688,23 @@ async def serve_voice(
                 with bound_contextvars(session_id=str(engine.id)):
                     async with deadline:
                         if authenticated is not None and lease is not None:
-                            await run_voice(
-                                VoiceSocket(
-                                    socket,
-                                    authenticated,
-                                    lease,
-                                    user_only=user_only,
-                                    public_output=(
-                                        PublicVoiceSocket(
-                                            socket,
-                                            engine.id,
-                                            diagnostics=settings.app_env
-                                            == "development",
-                                        )
-                                        if user_only
-                                        else None
-                                    ),
+                            authenticated_socket = VoiceSocket(
+                                socket,
+                                authenticated,
+                                lease,
+                                user_only=user_only,
+                                public_output=(
+                                    PublicVoiceSocket(
+                                        socket,
+                                        engine.id,
+                                        diagnostics=settings.app_env == "development",
+                                    )
+                                    if user_only
+                                    else None
                                 ),
+                            )
+                            await run_voice(
+                                authenticated_socket,
                                 engine,
                                 snapshot.definition,
                                 settings,
@@ -662,6 +737,7 @@ async def serve_voice(
         error = {"code": code, "message": str(exc.detail)}
     except TimeoutError:
         if lease is not None and lease.expired():
+            logger.warning("voice.auth_renewal_failed", reason="lease_expired")
             close_code = 4401
             error = {
                 "code": "unauthenticated",
@@ -692,6 +768,8 @@ async def serve_voice(
         close_code = 1011
         error = {"code": "internal_error", "message": "Voice session failed"}
     finally:
+        if authenticated_socket is not None:
+            await authenticated_socket.close_renewal()
         if engine is not None:
             engine.close("failure" if error is not None else "disconnect")
         if error is not None:

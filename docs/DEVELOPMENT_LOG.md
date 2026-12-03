@@ -221,3 +221,11 @@ Checks: API `pytest -q`: 131 passed, 14 skipped (PostgreSQL not configured); Ruf
 ### 2026-12-03 — Demo sign-in confirmation
 
 Signed-out callers now see a lock on Start call and a mascot confirmation dialog before the existing Clerk redirect. Signed-in calls use the existing voice path. A temporary simulated-browser check passed both dialog confirmation/Escape and authenticated connection (2 passed). Web typecheck passed. API full suite: 131 passed, 14 skipped without PostgreSQL. The existing full browser suite retains two failures in fixtures for the older anonymous demo UI.
+
+### 2026-12-03 — Voice authentication renewal
+
+The browser bypasses Clerk's token cache at setup and on every WebSocket renewal request, including requests before readiness. Retries for token retrieval errors are bounded. The server requests renewal 25 seconds before expiry, verifies tokens alongside audio ingress, and asks again after a short delay when Clerk verification is unavailable or a verified token does not extend the lease. Each lease permits three requests. Only a verified later expiry for the same principal extends it. Structured renewal events contain status and expiry timestamps without credentials.
+
+Focused checks passed (31 API tests, one PostgreSQL-dependent skip, and two Brave tests). The full API suite passed (135 passed, 14 PostgreSQL-dependent skips), along with Ruff and Pyright. A live three-minute Clerk call was unavailable because the browser access host did not provide an authenticated session.
+
+Frontend typecheck passed. Full Brave suite: 13 passed, two existing anonymous-demo fixtures timed out waiting for Start call.

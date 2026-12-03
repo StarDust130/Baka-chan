@@ -172,7 +172,18 @@ def test_voice_renews_an_active_session_without_forwarding_the_token(
     assert len(leased_voice) == 1
 
 
-@pytest.mark.parametrize("changed", ["user", "session", "organization", "stale"])
+@pytest.mark.parametrize(
+    "changed",
+    [
+        "user",
+        "session",
+        "organization",
+        "invalid",
+        "expired",
+        "wrong-origin",
+        "wrong-issuer",
+    ],
+)
 def test_voice_refuses_to_renew_an_invalid_lease(
     voice_client: TestClient,
     clerk_token: Callable[..., str],
@@ -184,7 +195,10 @@ def test_voice_refuses_to_renew_an_invalid_lease(
         "user": clerk_token("alice"),
         "session": clerk_token("member", session="sess_other"),
         "organization": clerk_token("bob", user="member"),
-        "stale": initial,
+        "invalid": clerk_token("invalid"),
+        "expired": clerk_token("expired"),
+        "wrong-origin": clerk_token("wrong-origin"),
+        "wrong-issuer": clerk_token("wrong-issuer"),
     }[changed]
     with voice_client.websocket_connect(AANGAN, headers=ORIGIN) as socket:
         socket.send_json({"type": "auth", "token": initial})
@@ -192,11 +206,10 @@ def test_voice_refuses_to_renew_an_invalid_lease(
         assert socket.receive_json() == {"type": "auth_required"}
         socket.send_json({"type": "auth", "token": refresh})
         error = socket.receive_json()
-        assert refresh not in str(error)
-        assert error["code"] == (
-            "unauthenticated" if changed == "stale" else "forbidden"
-        )
-        assert socket.receive()["code"] == (4401 if changed == "stale" else 4403)
+        assert error["message"] != refresh
+        invalid = changed in {"invalid", "expired", "wrong-origin", "wrong-issuer"}
+        assert error["code"] == ("unauthenticated" if invalid else "forbidden")
+        assert socket.receive()["code"] == (4401 if invalid else 4403)
     assert len(leased_voice) == 1
 
 
@@ -588,3 +601,50 @@ def test_demo_rejects_unauthenticated_frames_before_provider(
     ) as socket:
         socket.send_json({"type": "start", "user_id": "user_spoofed"})
         assert socket.receive_json()["code"] == "invalid_message"
+
+
+def test_voice_retries_cached_and_unavailable_renewal_without_blocking_audio(
+    voice_client: TestClient,
+    clerk_token: Callable[..., str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    verify = voice.verify_authentication
+    attempt = 0
+    audio_received = asyncio.Event()
+
+    async def verify_with_outage(*args, **kwargs):
+        nonlocal attempt
+        attempt += 1
+        if attempt == 3:
+            await audio_received.wait()
+            raise voice.HTTPException(503, "Authentication is unavailable")
+        return await verify(*args, **kwargs)
+
+    async def simulate(socket, engine, definition, settings):
+        # Exercise renewal before provider readiness, on the same transport.
+        await socket.receive()
+        audio_received.set()
+        await socket.receive()
+        await socket.send_json({"type": "ready"})
+        await socket.receive()
+
+    monkeypatch.setattr(voice, "verify_authentication", verify_with_outage)
+    monkeypatch.setattr(voice, "run_voice", simulate)
+    initial = clerk_token("member", expires_in=10)
+    with voice_client.websocket_connect(AANGAN, headers=ORIGIN) as socket:
+        socket.send_json({"type": "auth", "token": initial})
+        for token in (initial, clerk_token("member", expires_in=15)):
+            assert socket.receive_json() == {"type": "auth_required"}
+            socket.send_json({"type": "auth", "token": token})
+            if token != initial:
+                socket.send_bytes(b"\x00\x00")
+        for expiry in (20, 120):
+            assert socket.receive_json() == {"type": "auth_required"}
+            socket.send_json(
+                {"type": "auth", "token": clerk_token("member", expires_in=expiry)}
+            )
+            assert socket.receive_json() == {"type": "auth_renewed"}
+        socket.send_bytes(b"\x00\x00")
+        assert socket.receive_json() == {"type": "ready"}
+        socket.send_bytes(b"\x00\x00")
+        assert socket.receive()["code"] == 1000
