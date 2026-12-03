@@ -301,7 +301,9 @@ class EmpirioRealtime:
         language: str,
         voice: str,
     ) -> None:
+        started = monotonic()
         _validate_audio(await _expect(self._socket, "session.created"), self._caps)
+        created_at = monotonic()
         transcription = {"model": self._caps.transcription}
         base_language = language.split("-", 1)[0]
         if base_language in {"en", "hi"} and language != "hi-Latn":
@@ -325,6 +327,12 @@ class EmpirioRealtime:
             }
         )
         updated = await _expect(self._socket, "session.updated")
+        if self._log is not None:
+            self._log.info(
+                "voice.provider_initialization_timing",
+                session_created_ms=round((created_at - started) * 1000),
+                session_update_ms=round((monotonic() - created_at) * 1000),
+            )
         _validate_audio(updated, self._caps)
         turn_detection = _object(updated.get("turn_detection"))
         if (
@@ -577,6 +585,11 @@ async def run_voice(
     try:
         async with deadline:
             async with _connect(model, key) as socket:
+                if log is not None:
+                    log.info(
+                        "voice.provider_socket_connected",
+                        elapsed_ms=round((monotonic() - start) * 1000),
+                    )
                 realtime = EmpirioRealtime(socket, QWEN, logger=log)
                 realtime.trace_synthetic = (
                     log is not None

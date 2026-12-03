@@ -53,10 +53,16 @@ MAX_INPUT_FRAME = 6400  # 200 ms of mono PCM16 at 16 kHz
 # PCM is nominally 32,000 B/s. Reserve 5% for browser clock drift and
 # tolerate coalesced delivery without changing the sustained rate or session budget.
 INPUT_BYTES_PER_SECOND = 33_600
-# Start with the original two-second credit; permit up to six seconds of
-# accumulated credit for delayed network/browser/provider delivery.
+# Charge audio by elapsed capture time, not individual delivery gaps. Retain
+# bounded short-window and peak protection for untrusted browser input.
 INPUT_INITIAL_BURST_BYTES = 64_000
-INPUT_BURST_BYTES = 192_000
+INPUT_RATE_WINDOW_SECONDS = 30
+INPUT_BURST_BYTES = 192_000  # six seconds of jitter in the rolling window
+MAX_INPUT_QUEUE_BYTES = 256_000  # eight seconds, including in-flight audio
+MAX_INPUT_QUEUE_FRAMES = 512
+MAX_INPUT_PEAK_BYTES = 320_000  # absolute per-second arrival bucket bound
+INPUT_BACKLOG_NOTICE_SECONDS = 1.0
+INPUT_BACKLOG_MAX_SECONDS = 8.0
 MAX_TURNS = 128
 MAX_RESPONSES = MAX_TURNS * 4
 SOCKET_TIMEOUT = 5
@@ -69,7 +75,12 @@ OUTPUT_BYTES_PER_SECOND = 48_000
 MAX_QUEUED_AUDIO_CHUNKS = 1024
 MAX_QUEUED_AUDIO_BYTES = 24 * OUTPUT_BYTES_PER_SECOND
 AUDIO_REPORT_SECONDS = 5
+# Bound a stalled provider independently of real-time browser playback.
 TERMINAL_WATCHDOG_SECONDS = 12
+TERMINAL_GENERATION_MAX_SECONDS = 35
+TERMINAL_PLAYBACK_MAX_SECONDS = 45
+TERMINAL_PLAYBACK_GRACE_SECONDS = 8
+TERMINAL_WATCHDOG_POLL_SECONDS = 0.25
 REPLY_PROGRESS_TIMEOUT_SECONDS = 12
 FOLLOW_UP_SILENCE_SECONDS = 6
 SILENCE_FOLLOW_UP = (
@@ -95,20 +106,65 @@ def _identifier(namespace: str, value: str) -> str:
     return namespace + hashlib.sha256(value.encode()).hexdigest()
 
 
+def unexpected_transcript_language(text: str, language: str | None) -> bool:
+    """Flag unexpected language evidence; never guess replacement words."""
+    detected = (language or "").strip().lower().replace("_", "-").split("-")[0]
+    expected = {
+        "",
+        "auto",
+        "und",
+        "unknown",
+        "mul",
+        "mixed",
+        "hi",
+        "en",
+        "hin",
+        "eng",
+        "hindi",
+        "english",
+        "hinglish",
+    }
+    # CJK, kana and Hangul are unexpected in this Hindi/English transcript.
+    # Latin-script errors without language metadata cannot be identified reliably.
+    return detected not in expected or bool(re.search(r"[぀-ヿ㐀-鿿가-힯𠀀-𯨟]", text))
+
+
 @dataclass
 class AudioRate:
-    previous: float
+    started_at: float
     allowance: float = INPUT_INITIAL_BURST_BYTES
+    total_bytes: int = 0
+    window_bytes: int = 0
+    buckets: deque[tuple[int, int]] = field(default_factory=deque)
 
     def consume(self, size: int, now: float) -> bool:
-        self.allowance = (
-            min(
-                INPUT_BURST_BYTES,
-                self.allowance + (now - self.previous) * INPUT_BYTES_PER_SECOND,
-            )
-            - size
+        # WebSocket delivery can be bunched by either network hop. A small
+        # token bucket discards credit during stalls, then rejects the catch-up
+        # burst even when the actual captured duration is completely normal.
+        # Bound the whole session, a rolling window, and a peak bucket instead.
+        # One-second aggregation keeps this O(1) amortized with bounded memory.
+        elapsed = max(0.0, now - self.started_at)
+        second = int(elapsed)
+        while self.buckets and self.buckets[0][0] <= second - INPUT_RATE_WINDOW_SECONDS:
+            _, expired = self.buckets.popleft()
+            self.window_bytes -= expired
+        if self.buckets and self.buckets[-1][0] == second:
+            _, previous = self.buckets.pop()
+        else:
+            previous = 0
+        peak = previous + size
+        self.buckets.append((second, peak))
+        self.total_bytes += size
+        self.window_bytes += size
+        self.allowance = min(
+            INPUT_INITIAL_BURST_BYTES
+            + elapsed * INPUT_BYTES_PER_SECOND
+            - self.total_bytes,
+            INPUT_RATE_WINDOW_SECONDS * INPUT_BYTES_PER_SECOND
+            + INPUT_BURST_BYTES
+            - self.window_bytes,
+            MAX_INPUT_PEAK_BYTES - peak,
         )
-        self.previous = now
         return self.allowance >= 0
 
 
@@ -193,6 +249,11 @@ class Conversation:
         self.realtime = realtime
         self.customer_name = engine.customer_name or DEMO_CUSTOMER
         self.events: asyncio.Queue[VoiceEvent] = asyncio.Queue(maxsize=32)
+        self.audio_input: asyncio.Queue[tuple[bytes, float]] = asyncio.Queue(
+            maxsize=MAX_INPUT_QUEUE_FRAMES
+        )
+        self.queued_input_bytes = 0
+        self.input_backlog_reported = False
         self.audio_output: asyncio.Queue[tuple[Response, AudioFrame | None]] = (
             asyncio.Queue(maxsize=MAX_QUEUED_AUDIO_CHUNKS)
         )
@@ -226,6 +287,11 @@ class Conversation:
         self.terminating = False
         self.finishing = False
         self.terminal_receipt: int | None = None
+        self.terminal_started_at: float | None = None
+        self.terminal_generation_progress_at: float | None = None
+        self.terminal_playback_progress_at: float | None = None
+        self.terminal_receipt_at: float | None = None
+        self.terminal_failure_notified = False
         self.audio_failed = False
         self.output_blocked = False
         self.delivery_limited = False
@@ -250,6 +316,7 @@ class Conversation:
 
     async def run(self) -> None:
         self.spawn(self.read_browser())
+        self.spawn(self.forward_microphone())
         self.spawn(self.read_provider())
         self.spawn(self.send_audio())
         if self.public_demo:
@@ -260,12 +327,18 @@ class Conversation:
             self.expected_manual.append(ManualResponse("none", "opening"))
             self.expect_reply_progress()
             try:
+                opening_started = monotonic()
                 await self.realtime.create_response(
                     instructions=opening_instructions(
                         self.definition, customer_name=self.customer_name
                     ),
                     tool_choice="none",
                 )
+                if self.diagnostics:
+                    self.log.info(
+                        "voice.opening_requested",
+                        elapsed_ms=_milliseconds(opening_started),
+                    )
             except Exception:
                 self.expected_manual.clear()
                 raise
@@ -326,6 +399,9 @@ class Conversation:
                         )
                         self.capture_receipt = None
                     if event.id == self.terminal_receipt:
+                        self.log.info(
+                            "voice.terminal_playback_drained", playback_id=event.id
+                        )
                         self.terminating = True
                         break
                     if event.id == self.playback_receipt and self.silence_timer is None:
@@ -387,12 +463,20 @@ class Conversation:
                     self.terminating = True
                     break
                 if isinstance(event, (SpeechStarted, BrowserInterrupt)):
+                    # Late provider VAD must not cancel a validated closing. An
+                    # explicit browser interruption/end still works immediately.
+                    if (
+                        isinstance(event, SpeechStarted)
+                        and self.engine.end_reason == "policy"
+                    ):
+                        continue
                     await self.interrupt(event)
                     if self.engine.end_reason == "policy":
                         self.terminating = True
                     continue
                 if isinstance(event, SpeechStopped):
-                    await self.speech_stopped(event)
+                    if self.engine.end_reason != "policy":
+                        await self.speech_stopped(event)
                     continue
                 if isinstance(event, Transcript):
                     await self.customer_transcript(event)
@@ -493,29 +577,50 @@ class Conversation:
                     self.input_bytes += len(pcm)
                 if self.output_blocked:
                     return
-                if self.demo_ending or self.delivery_limited:
+                if (
+                    self.demo_ending
+                    or self.delivery_limited
+                    or self.engine.end_reason == "policy"
+                ):
+                    # Stop creating VAD turns during a validated closing, but
+                    # continue reading hangup, auth and playback receipts.
                     continue
                 if not 0 < len(pcm) <= MAX_INPUT_FRAME or len(pcm) % 2:
                     raise VoiceError(
                         "invalid_audio", "Microphone frames must be bounded PCM16."
                     )
-                if not rate.consume(len(pcm), monotonic()):
+                received_at = monotonic()
+                if not rate.consume(len(pcm), received_at):
                     self.log.warning(
                         "voice.input_rate_exceeded",
                         frame_bytes=len(pcm),
                         allowance_bytes=round(rate.allowance),
                         rate_bytes_per_second=INPUT_BYTES_PER_SECOND,
-                        burst_bytes=INPUT_BURST_BYTES,
+                        window_bytes=rate.window_bytes,
+                        total_bytes=rate.total_bytes,
                     )
                     raise VoiceError(
                         "audio_rate_limit",
                         "Microphone audio exceeded the streaming rate.",
                     )
-                await self.realtime.audio(pcm)
-                if self.diagnostics:
-                    self.forwarded_frames += 1
-                    self.forwarded_bytes += len(pcm)
-                    self.report_audio()
+                if (
+                    self.audio_input.full()
+                    or self.queued_input_bytes + len(pcm) > MAX_INPUT_QUEUE_BYTES
+                ):
+                    self.log.warning(
+                        "voice.input_backpressure",
+                        queued_bytes=self.queued_input_bytes,
+                        queued_frames=self.audio_input.qsize(),
+                    )
+                    raise VoiceError(
+                        "input_backpressure",
+                        "The voice service could not keep up with the microphone stream.",
+                    )
+                self.queued_input_bytes += len(pcm)
+                self.audio_input.put_nowait((pcm, received_at))
+                # The receiver must never await an upstream audio write. Yield
+                # fairly even when ASGI has many already-buffered frames.
+                await asyncio.sleep(0)
                 continue
             raw = frame.get("text")
             if not raw or len(raw) > 128:
@@ -554,6 +659,57 @@ class Conversation:
                 await self.events.put(BrowserInterrupt())
             else:
                 raise VoiceError("invalid_message", "Voice control message is invalid.")
+
+    async def forward_microphone(self) -> None:
+        """One ordered upstream writer; browser controls remain responsive."""
+        while True:
+            pcm, received_at = await self.audio_input.get()
+            try:
+                if (
+                    self.terminating
+                    or self.output_blocked
+                    or self.demo_ending
+                    or self.delivery_limited
+                    or self.engine.end_reason == "policy"
+                ):
+                    continue
+                delay = monotonic() - received_at
+                if delay > INPUT_BACKLOG_MAX_SECONDS:
+                    self.log.warning(
+                        "voice.input_backpressure",
+                        queue_delay_ms=round(delay * 1000),
+                        queued_bytes=self.queued_input_bytes,
+                    )
+                    raise VoiceError(
+                        "input_backpressure",
+                        "The voice service could not keep up with the microphone stream.",
+                    )
+                if delay >= INPUT_BACKLOG_NOTICE_SECONDS:
+                    if not self.input_backlog_reported:
+                        self.input_backlog_reported = True
+                        self.log.warning(
+                            "voice.input_backlog",
+                            queue_delay_ms=round(delay * 1000),
+                            queued_bytes=self.queued_input_bytes,
+                        )
+                elif self.input_backlog_reported:
+                    self.input_backlog_reported = False
+                    self.log.info("voice.input_backlog_recovered")
+                started = monotonic()
+                await self.realtime.audio(pcm)
+                write_ms = _milliseconds(started)
+                if write_ms >= 250:
+                    self.log.warning(
+                        "voice.provider_audio_write_slow", elapsed_ms=write_ms
+                    )
+                if self.diagnostics:
+                    self.forwarded_frames += 1
+                    self.forwarded_bytes += len(pcm)
+                    self.report_audio()
+            finally:
+                self.queued_input_bytes -= len(pcm)
+                self.audio_input.task_done()
+            await asyncio.sleep(0)
 
     async def read_provider(self) -> None:
         async with aclosing(self.realtime.events()) as events:
@@ -751,10 +907,11 @@ class Conversation:
         turn = self.turns.get(event.item)
         if turn is not None and turn.transcript_seen:
             return
-        unexpected = self.definition.language in {"hi-Latn", "hi", "en"} and (
-            (event.language or "").lower().split("-")[0] in {"zh", "yue", "ja", "ko"}
-            or bool(re.search(r"[㐀-鿿]", event.text))
-        )
+        unexpected = self.definition.language in {
+            "hi-Latn",
+            "hi",
+            "en",
+        } and unexpected_transcript_language(event.text, event.language)
         status = (
             "failed"
             if event.failed or not event.text
@@ -813,6 +970,8 @@ class Conversation:
             or (manual is not None and manual.tool_choice == "stale"),
         )
         self.responses[event.id] = response
+        if response.origin == "terminal_continuation" and not response.stale:
+            self.terminal_generation_progress_at = monotonic()
         self.active_responses.add(event.id)
         if self.capture is not None:
             self.observe(
@@ -867,6 +1026,8 @@ class Conversation:
                 response.largest_chunk_gap = max(response.largest_chunk_gap, gap)
             response.last_chunk_at = event.received_at
         response.audio_started = True
+        if response.origin == "terminal_continuation":
+            self.terminal_generation_progress_at = monotonic()
         self.empty_retries = 0
         self.expect_reply_progress()
         for offset in range(0, len(event.pcm), MAX_OUTPUT_CHUNK):
@@ -914,6 +1075,8 @@ class Conversation:
                     return
             await self.ws.send_bytes(frame.pcm)
             sent_at = monotonic()
+            if self.terminal_started_at is not None and not response.stale:
+                self.terminal_playback_progress_at = sent_at
             if not response.stale:
                 self.playback_end = max(self.playback_end, sent_at) + (
                     len(frame.pcm) / OUTPUT_BYTES_PER_SECOND
@@ -1041,6 +1204,8 @@ class Conversation:
             )
         response.done = True
         response.success = event.success
+        if response.origin == "terminal_continuation" and not response.stale:
+            self.terminal_generation_progress_at = monotonic()
         self.active_responses.discard(event.id)
         if (
             not response.stale
@@ -1119,7 +1284,11 @@ class Conversation:
             ):
                 self.playback_sequence += 1
                 self.terminal_receipt = self.playback_sequence
+                self.terminal_receipt_at = monotonic()
                 receipt["playback_id"] = self.terminal_receipt
+                self.log.info(
+                    "voice.terminal_audio_sent", playback_id=self.terminal_receipt
+                )
                 if self.capture is not None:
                     self.capture_receipt = (
                         self.terminal_receipt,
@@ -1245,6 +1414,10 @@ class Conversation:
         turn = response.turn
         if response.origin == "terminal_continuation" and response.audio_started:
             return
+        if response.followed_up or (
+            self.deferred_reply is not None and self.deferred_reply[0] is response
+        ):
+            return
         if (
             turn is None
             or not self.can_follow_up(response)
@@ -1253,26 +1426,33 @@ class Conversation:
             await self.finish_without_farewell()
             return
         turn.terminal_attempts += 1
-        if turn.terminal_attempts == 1:
-            self.spawn(self.terminal_watchdog())
+        self.start_terminal_watchdog()
         await self.create_follow_up(
             response,
             tool_choice="none",
             instructions=self.state_continuation(
-                "Speak only one short, warm farewell appropriate to the validated outcome. "
-                "Do not call a tool, ask a question, or make a new commitment."
+                "Speak the validated outcome and one warm goodbye in at most two short "
+                "sentences (about 20–30 words). Do not recap the application, repeat "
+                "the offer, call a tool, ask a question, or make a new commitment."
             ),
             origin="terminal_continuation",
         )
         self.clear_reply_wait()
 
     async def finish_without_farewell(self) -> None:
+        if self.terminating or self.terminal_failure_notified:
+            return
+        self.terminal_failure_notified = True
         await self.emit(
             "notice",
             code="closing_audio_unconfirmed",
             message="The call ended before Asha’s goodbye could be confirmed.",
         )
-        await self.events.put(PlaybackDone())
+        self.terminating = True
+        # Wake the event loop if the watchdog called us. Do not wait on a full
+        # queue when the event-loop task itself is handling a failed closing.
+        with suppress(asyncio.QueueFull):
+            self.events.put_nowait(PlaybackDone())
 
     async def wait_for_tools(self, response: Response) -> None:
         await asyncio.gather(*(run.result_sent.wait() for run in response.tools))
@@ -1383,7 +1563,10 @@ class Conversation:
                     " Interest is already accepted. If the latest caller answer "
                     "contains additional not-yet-collected facts and tools are allowed, "
                     "record them first; otherwise ask only the next unresolved question. "
-                    "Never ask whether they want to proceed again."
+                    "Never ask whether they want to proceed again. React to the actual "
+                    "answer naturally. For an important amount or preference, a brief "
+                    "reflection is helpful; otherwise move directly to the next question. "
+                    "Do not echo every field or use the same acknowledgement repeatedly."
                 )
         await self.create_follow_up(
             response,
@@ -1417,7 +1600,9 @@ class Conversation:
             f"Validated outcome: {state.outcome or 'pending'}. "
             f"{next_voice_step(self.definition, state)} "
             "Keep the established language, including any preference the caller requested or confirmed. "
-            "Reply briefly; no repetitive filler or extra invitation after the question."
+            "Listen to the meaning of the caller's answer and reply naturally in one or "
+            "two short sentences. In Hinglish write Hindi words in Devanagari, with "
+            "English terms and spoken numbers. No repeated filler or extra invitation."
         ).strip()
 
     def can_follow_up(self, response: Response) -> bool:
@@ -1460,6 +1645,8 @@ class Conversation:
                 )
             return
         response.followed_up = True
+        if origin == "terminal_continuation":
+            self.terminal_generation_progress_at = monotonic()
         self.expected_manual.append(ManualResponse(tool_choice, origin))
         self.expect_reply_progress()
         if self.diagnostics:
@@ -1478,8 +1665,60 @@ class Conversation:
             self.expected_manual.clear()
             raise
 
+    def start_terminal_watchdog(self) -> None:
+        if self.terminal_started_at is not None:
+            return
+        now = monotonic()
+        self.terminal_started_at = now
+        self.terminal_generation_progress_at = now
+        self.clear_reply_wait()
+        self.clear_silence()
+        self.spawn(self.terminal_watchdog())
+
     async def terminal_watchdog(self) -> None:
-        await asyncio.sleep(TERMINAL_WATCHDOG_SECONDS)
+        """Generation, paced output delivery and browser drain have separate bounds."""
+        started = self.terminal_started_at or monotonic()
+        playback_started: float | None = None
+        while not self.terminating and not self.finishing:
+            now = monotonic()
+            if self.terminal_receipt_at is not None:
+                # Wait for the actual matching browser receipt. The estimated
+                # tail is only a failure deadline, not proof of delivery.
+                if (
+                    now
+                    >= max(self.terminal_receipt_at, self.playback_end)
+                    + TERMINAL_PLAYBACK_GRACE_SECONDS
+                ):
+                    self.log.warning("voice.terminal_playback_ack_timeout")
+                    break
+            elif any(
+                response.origin == "terminal_continuation"
+                and response.done
+                and response.audio_started
+                and not response.stale
+                for response in self.responses.values()
+            ):
+                if playback_started is None:
+                    playback_started = now
+                    self.log.info("voice.terminal_playback_wait")
+                progress = max(
+                    playback_started,
+                    self.terminal_playback_progress_at or playback_started,
+                )
+                if (
+                    now - progress >= TERMINAL_WATCHDOG_SECONDS
+                    or now - playback_started >= TERMINAL_PLAYBACK_MAX_SECONDS
+                ):
+                    self.log.warning("voice.terminal_output_stalled")
+                    break
+            elif (
+                now - (self.terminal_generation_progress_at or started)
+                >= TERMINAL_WATCHDOG_SECONDS
+                or now - started >= TERMINAL_GENERATION_MAX_SECONDS
+            ):
+                self.log.warning("voice.terminal_generation_timeout")
+                break
+            await asyncio.sleep(TERMINAL_WATCHDOG_POLL_SECONDS)
         if not self.terminating and not self.finishing:
             await self.finish_without_farewell()
 
@@ -1586,6 +1825,9 @@ class Conversation:
             failure = "tool_failed"
 
         accepted = resulting_state is not None
+        if accepted and self.engine.end_reason == "policy":
+            # Cover a provider stall even before its terminal tool response.done.
+            self.start_terminal_watchdog()
         payload = self.tool_payload(name, resulting_state, failure, detail)
         if name == "collect_information" and resulting_state is not None:
             submitted = arguments.get("answers")
@@ -1801,6 +2043,8 @@ class Conversation:
             browser_input_bytes=self.input_bytes,
             provider_input_frames=self.forwarded_frames,
             provider_input_bytes=self.forwarded_bytes,
+            input_queue_bytes=self.queued_input_bytes,
+            input_queue_frames=self.audio_input.qsize(),
             browser_output_frames=self.output_frames,
             browser_output_bytes=self.output_bytes,
         )
