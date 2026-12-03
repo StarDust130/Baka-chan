@@ -34,6 +34,16 @@ class ConversationStart:
     voice: str | None = None
 
 
+@dataclass(frozen=True)
+class ConversationEnd:
+    ended_at: datetime
+    status: str
+    termination_reason: str
+    facts: dict[str, object]
+    outcome: dict[str, object]
+    metrics: dict[str, object]
+
+
 async def create_conversation(db: AsyncSession, admission: ConversationStart) -> None:
     values = asdict(admission)
     values.pop("recording_enabled")
@@ -55,7 +65,6 @@ async def create_conversation(db: AsyncSession, admission: ConversationStart) ->
         )
         .on_conflict_do_nothing(index_elements=[ConversationRecord.id])
     )
-    await db.commit()
 
 
 def json_size(value: object) -> int:
@@ -74,78 +83,44 @@ def bounded_rows(rows: list[dict[str, object]]) -> list[dict[str, object]]:
 
 async def save_progress(
     db: AsyncSession,
-    id: UUID,
+    admission: ConversationStart,
     *,
     transcripts: list[dict[str, object]],
     events: list[dict[str, object]],
     transcript_complete: bool,
+    content_truncated: bool = False,
     connected_at: datetime | None = None,
     model: str | None = None,
     voice: str | None = None,
+    end: ConversationEnd | None = None,
 ) -> None:
     saved_transcripts = bounded_rows(transcripts)
     saved_events = bounded_rows(events)
-    truncated = len(saved_transcripts) < len(transcripts) or len(saved_events) < len(
-        events
+    truncated = (
+        content_truncated
+        or len(saved_transcripts) < len(transcripts)
+        or len(saved_events) < len(events)
     )
-    await db.execute(
-        update(ConversationRecord)
-        .where(
-            ConversationRecord.id == id, ConversationRecord.status.in_(ACTIVE_STATUSES)
-        )
-        .values(
-            transcripts=saved_transcripts,
-            events=saved_events,
-            transcript_complete=transcript_complete and not truncated,
-            content_truncated=truncated,
-            connected_at=func.coalesce(ConversationRecord.connected_at, connected_at),
-            status="connected"
-            if connected_at is not None
-            else ConversationRecord.status,
-            model=func.coalesce(model, ConversationRecord.model),
-            voice=func.coalesce(voice, ConversationRecord.voice),
-        )
-    )
-    await db.commit()
-
-
-async def finalize_conversation(
-    db: AsyncSession,
-    id: UUID,
-    *,
-    ended_at: datetime,
-    status: str,
-    termination_reason: str | None,
-    facts: dict[str, object],
-    outcome: dict[str, object],
-    metrics: dict[str, object],
-    transcript_complete: bool,
-) -> None:
-    snapshots = {"facts": facts, "outcome": outcome, "metrics": metrics}
-    bounded = {
-        key: value if json_size(value) <= 250_000 else {}
-        for key, value in snapshots.items()
-    }
-    truncated = bounded != snapshots
-    await db.execute(
-        update(ConversationRecord)
-        .where(
-            ConversationRecord.id == id, ConversationRecord.status.in_(ACTIVE_STATUSES)
-        )
-        .values(
+    connection_time = func.coalesce(ConversationRecord.connected_at, connected_at)
+    terminal_values: dict[str, object] = {}
+    if end is not None:
+        snapshots = {"facts": end.facts, "outcome": end.outcome, "metrics": end.metrics}
+        bounded = {
+            key: value if json_size(value) <= 250_000 else {}
+            for key, value in snapshots.items()
+        }
+        truncated |= bounded != snapshots
+        terminal_values = {
             **bounded,
-            ended_at=ended_at,
-            status=status,
-            termination_reason=termination_reason,
-            duration_ms=case(
+            "ended_at": end.ended_at,
+            "termination_reason": end.termination_reason,
+            "duration_ms": case(
                 (
-                    ConversationRecord.connected_at.is_not(None),
+                    connection_time.is_not(None),
                     cast(
                         func.greatest(
                             0,
-                            func.extract(
-                                "epoch", ended_at - ConversationRecord.connected_at
-                            )
+                            func.extract("epoch", end.ended_at - connection_time)
                             * 1000,
                         ),
                         Integer,
@@ -153,15 +128,34 @@ async def finalize_conversation(
                 ),
                 else_=0,
             ),
-            transcript_complete=~ConversationRecord.content_truncated
-            if transcript_complete
-            else False,
-            content_truncated=True
-            if truncated
-            else ConversationRecord.content_truncated,
+        }
+    status = (
+        end.status
+        if end is not None
+        else "connected"
+        if connected_at is not None
+        else ConversationRecord.status
+    )
+    await db.execute(
+        update(ConversationRecord)
+        .where(
+            ConversationRecord.id == admission.id,
+            ConversationRecord.user_id == admission.user_id,
+            ConversationRecord.organization_id == admission.organization_id,
+            ConversationRecord.status.in_(ACTIVE_STATUSES),
+        )
+        .values(
+            **terminal_values,
+            transcripts=saved_transcripts,
+            events=saved_events,
+            transcript_complete=transcript_complete and not truncated,
+            content_truncated=truncated,
+            connected_at=connection_time,
+            status=status,
+            model=func.coalesce(model, ConversationRecord.model),
+            voice=func.coalesce(voice, ConversationRecord.voice),
         )
     )
-    await db.commit()
 
 
 async def mark_stale(db: AsyncSession, scope: ColumnElement[bool]) -> None:
@@ -179,7 +173,7 @@ async def mark_stale(db: AsyncSession, scope: ColumnElement[bool]) -> None:
             termination_reason="unfinished_session",
             transcript_complete=False,
             recording_status=case(
-                (ConversationRecord.recording_status == "pending", "unavailable"),
+                (ConversationRecord.recording_status == "pending", "failed"),
                 else_=ConversationRecord.recording_status,
             ),
         )
@@ -191,11 +185,6 @@ async def mark_stale(db: AsyncSession, scope: ColumnElement[bool]) -> None:
             ConversationRecord.recording_status == "pending",
             ConversationRecord.ended_at < now - timedelta(minutes=15),
         )
-        .values(
-            recording_status=case(
-                (ConversationRecord.recording_path.is_not(None), "failed"),
-                else_="unavailable",
-            )
-        )
+        .values(recording_status="failed")
     )
     await db.commit()
