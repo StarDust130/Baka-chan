@@ -22,6 +22,7 @@ class SpeechStarted:
 @dataclass(frozen=True)
 class SpeechStopped:
     item: str
+    received_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -34,12 +35,14 @@ class Transcript:
 @dataclass(frozen=True)
 class ResponseStarted:
     id: str
+    received_at: float | None = None
 
 
 @dataclass(frozen=True)
 class AudioFrame:
     id: str
     pcm: bytes
+    received_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,7 @@ class ResponseDone:
     success: bool
     usage: dict[str, int]
     failed: bool = False
+    received_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,21 @@ class DemoDeadline:
     warning: bool
 
 
+@dataclass(frozen=True)
+class PlaybackDrained:
+    id: int
+
+
+@dataclass(frozen=True)
+class SilenceElapsed:
+    id: int
+
+
+@dataclass(frozen=True)
+class ReplyDeadline:
+    generation: int
+
+
 type ProviderEvent = (
     SpeechStarted
     | SpeechStopped
@@ -111,6 +130,9 @@ type VoiceEvent = (
     | BrowserDisconnected
     | PlaybackDone
     | DemoDeadline
+    | PlaybackDrained
+    | SilenceElapsed
+    | ReplyDeadline
     | InferenceLimit
     | VoiceError
 )
