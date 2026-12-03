@@ -180,7 +180,7 @@ export EMBEDDING_CACHE_DIR="$HOME/.cache/baka-chan/embeddings"
 uv run --locked python -m baka_chan.knowledge.provision
 ```
 
-Use the same `EMBEDDING_CACHE_DIR` at startup (it can also go in `.env`). In deployments with ephemeral filesystems, download during the build and include the cache in the runtime image, or mount a persistent model directory and set `EMBEDDING_MODEL_PATH` to it. Each process loads local weights during startup. If weights are missing or loading fails, agent administration stays available and embedding operations return `503`. After fixing the model files, restart the API.
+Use the same `EMBEDDING_CACHE_DIR` at startup (it can also go in `.env`). In deployments with ephemeral filesystems, download during the build and include the cache in the runtime image, or mount a persistent model directory and set `EMBEDDING_MODEL_PATH` to it. Each process loads local weights during startup. If weights are missing or loading fails, readiness reports degraded embeddings. Published knowledge searches can fall back to the pinned lexical index, while embedding-dependent writes return `503`. After fixing the model files, restart the API.
 
 For a few hundred passages per revision, the API uses PostgreSQL full-text ranking and exact pgvector cosine search with rank fusion. Semantic candidates below the configured similarity threshold are excluded. The default threshold of 0.45 was selected for the small English and Hindi regression fixture. Similarity identifies relevant passages and is no guarantee that a passage supports the requested fact.
 
