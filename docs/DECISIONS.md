@@ -44,3 +44,17 @@ Status: decisions from product discussion; verify implementation and provider-sp
 Do not resolve ambiguous policy silently. Distinguish proposed defaults, confirmed requirements, implemented behavior and tested outcomes.
 
 Phase 2 uses integer rupees and whole years. Mixed income requires clarification. A confirmed above-cap request requires a separate cap decision; declining ends the simulation. The adapter must present a clear existing-loan or EMI-reduction intent as a transfer request before submitting other facts from the same utterance. These are provisional demonstration rules pending business review.
+
+## Phase 4 speech control
+
+The live EmpirioLabs alias maps to Qwen 3.8 Omni. The configured capability profile uses server VAD, mono PCM input and text-only tool proposals. The application's approved reply is synthesized by Seed TTS and streamed to the browser. A separate synthesis connection adds latency per reply. It keeps model-generated audio outside the playback path and permits deterministic policy language. For knowledge, the spoken reply requires a matching curated FAQ and otherwise abstains. General grounded paraphrasing remains open.
+
+### Native Qwen audio for the Phase 0–4 audit
+
+The current voice path uses only `qwen3-8-omni-flash-realtime`. The separate synthesis connection described above was an earlier prototype. A live probe verified VAD with automatic response creation disabled, an explicit text tool turn, and explicit native audio on the same connection. The approved reply is compared with the completed provider audio transcript before buffered PCM is released. The comparison reduces the chance of playing unapproved claims and adds a wait for the final transcript. A mismatch fails closed. The provider's transcript is not a substitute for listening tests.
+
+### Public demo input, voices and latency
+
+The default Linux input can be a silent virtual device. Keep system selection under the caller’s control and offer an explicit browser microphone choice. A device change or voice choice takes effect when the user starts the next call. Keep device identifiers and audio samples out of server logs. Per-call metadata and aggregate counters support diagnosis without retaining customer speech.
+
+Only a complete, unambiguous match for the pending categorical question bypasses a model tool proposal. The same transcript evidence and deterministic policy checks still run. Identity, interest and cap acceptance use stage-specific cues. The existing checked native speech path continues to withhold unmatched wording. The complete prompt and prior versions remain in the runtime and historical report.
