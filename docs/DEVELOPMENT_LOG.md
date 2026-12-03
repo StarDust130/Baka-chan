@@ -251,3 +251,37 @@ Backend: 159 passed in isolated PostgreSQL with the pinned model. Chromium: 23 p
 The public Asha page now waits for Clerk and opens a confirmation dialog for signed-out visitors. Call startup uses the authenticated socket only, and the legacy anonymous Asha socket rejects connections before provider setup. The sign-in action uses the existing demo return route.
 
 Isolated PostgreSQL suite: 157 passed. Ruff, Ruff formatting, Pyright and frontend typechecking passed. Frontend lint reported two existing dashboard warnings and zero errors. The Chromium suite passed the sign-in gate, authenticated voice and recording checks. The jitter benchmark reported an extra 2 ms gap in a different variant on the full run and focused rerun. Live Clerk sign-in was not exercised.
+
+### 2026-12-04 — Conversation quality: policy farewells
+
+The realtime driver now preserves accepted outcomes while allowing one farewell retry for empty or tool-only replies. Automatic policy shutdown waits for a matching browser drain receipt or closes with an unconfirmed goodbye notice at the deadline. Manual hangup remains immediate. Simulated provider tests cover tool-only recovery, silent exhaustion, manual hangup, and acknowledgement for decline, disqualification, and handoff.
+
+Backend: 160 passed on disposable PostgreSQL. Ruff, formatting, Pyright and frontend typecheck passed. Chromium: 21 passed, with the existing jitter benchmark and its active-recording subtest failing on an extra 2 ms underrun. Live EmpirioLabs farewell behavior was not verified.
+
+### 2026-12-04 — Conversation review and Analytics V2
+
+The review workspace uses an owner-scoped history projection, server-side search and filters, and a small identity-scoped detail cache. The recording waveform is decoded on user request. Transcript synchronization requires explicit recording-relative cues and keeps historical transcript completion timestamps separate. The current capture pipeline does not supply those cues, so the synchronization test uses known offsets. Signed-in demo users can open their own review pages without selecting a workspace. Post-call links appear after the API confirms the conversation's terminal save.
+
+Analytics uses one bounded owner-scoped request. New voice telemetry retains observed per-turn backend audio latency and ingress-to-send time. Persistence tracking describes saved calls and cannot count unsaved rows. Failed writes, missing metrics and incomplete coverage are identified separately. Two transparent GIFs and static PNG alternatives represent recording review and analytics.
+
+A local HTTPX ASGI harness used disposable PostgreSQL, a fixture Clerk signing key and seven warm repetitions after disposing the pool for a cold sample. The historical analytics waterfall replayed one list and 24 details in groups of four. The optimized request returned nearby rows from both seed runs, so payload sizes and timing samples are directional, not a matched load test.
+
+| Path | Previous cold / warm median | Updated cold / warm median |
+| --- | --- | --- |
+| History | 76.47 / 25.83 ms | 51.01 / 9.65 ms |
+| Detail | 109.47 / 13.51 ms | 22.28 / 8.81 ms |
+| Analytics | 298.96 / 221.00 ms | 19.98 / 7.32 ms |
+
+Example warm history phases from Server-Timing were 0.35 ms Clerk verification, 1.78 ms database initialization, 2.94 ms reconciliation, 1.50 ms query, and 0.27 ms response model preparation. Database initialization includes checkout, connection health and transaction setup. The test excludes production network transit, remote Clerk key fetch, Supabase pooler timing and full browser rendering. The history EXPLAIN probe with sequential scans disabled confirmed the existing owner/start index can serve the descending query (0.038 ms execution on the seed data). This is an index compatibility check on a small table. The old analytics requests transferred 47,670 bytes and the new request 51,108 bytes with more seeded rows. The new projection excludes transcripts, facts and execution events. No pool or transaction safety setting was changed.
+
+The jitter fixture now schedules arrivals on the audio clock to avoid Node and Chromium clock drift. It retains all original gap and audio continuity assertions. Recovery holds a small reserve after a verified underrun so brief scheduling drift does not immediately starve playback again. The focused run preserved all 300 ms at the probe, with one 19.33 ms gap in each recording mode.
+
+Final local checks: 161 backend tests and 26 Chromium tests passed, including both jitter regression assertions, owner isolation, the saved call notification, audio decoding, authorized download byte equality, and measured versus historical analytics. Ruff lint and formatting, Pyright, ESLint, frontend typecheck, and the Next.js production build passed.
+
+### 2026-12-04 — Live demo regression follow-up
+
+Removed the conflicting prompt sentence that told Asha a natural goodbye did not end the call, while the higher-priority rule required `end_session` for that same goodbye. The Hinglish guidance now consistently requires Devanagari for Hindi words, English speech for amounts and durations, English business terms, and feminine grammar. The built-in terminal continuation already disables tool execution and waits for the matching browser playback drain; the simulated voice-engine and Chromium tests continue to cover that lifecycle.
+
+The demo page, Conversation Logs, and Analytics now all depend on `NEXT_PUBLIC_BAKA_API_URL`; the demo no longer substitutes a localhost URL. API client errors distinguish missing configuration, an unreachable backend, collection/analytics endpoint 404s, authorization failures, and missing individual conversations. Local probes confirmed `/api/v1/health` and `/api/v1/ready` return 200, the migration is `0005_conversations`, and both registered conversation routes return the expected 401 without a Clerk token. The authenticated rows and analytics payload could not be checked without a live Clerk browser session. No live Qwen call was made, so generated Hindi/Hinglish pronunciation and a real-call farewell remain unverified.
+
+Focused voice tests: 52 passed before the final prompt example correction. Full backend suite: 140 passed, 22 PostgreSQL-marked tests skipped, one existing Starlette/httpx deprecation warning. Chromium: 27 passed serially. An earlier unrestricted rerun hit three timing flakes; the serial rerun passed all tests. Ruff lint/format, Pyright, ESLint, frontend typecheck, and Next.js production build passed. Browser access through the local UI automation host was unavailable, and no paid provider call was made.
