@@ -17,6 +17,7 @@ from starlette.websockets import WebSocketDisconnect
 from baka_chan.agents.schemas import AgentDefinition
 from baka_chan.engine.session import Event, Rejected, Session, State, Value
 from baka_chan.policies.prompt import (
+    DEMO_CUSTOMER,
     next_voice_step,
     opening_instructions,
 )
@@ -165,6 +166,7 @@ class Conversation:
         self.engine = engine
         self.definition = definition
         self.realtime = realtime
+        self.customer_name = engine.customer_name or DEMO_CUSTOMER
         self.events: asyncio.Queue[VoiceEvent] = asyncio.Queue(maxsize=32)
         self.audio_output: asyncio.Queue[tuple[Response, AudioFrame | None]] = (
             asyncio.Queue(maxsize=MAX_QUEUED_AUDIO_CHUNKS)
@@ -229,7 +231,9 @@ class Conversation:
             self.expect_reply_progress()
             try:
                 await self.realtime.create_response(
-                    instructions=opening_instructions(self.definition),
+                    instructions=opening_instructions(
+                        self.definition, customer_name=self.customer_name
+                    ),
                     tool_choice="none",
                 )
             except Exception:
@@ -919,7 +923,9 @@ class Conversation:
                 instructions=(
                     self.state_continuation(SILENCE_FOLLOW_UP)
                     if self.silence_followed_up
-                    else opening_instructions(self.definition)
+                    else opening_instructions(
+                        self.definition, customer_name=self.customer_name
+                    )
                     if response.turn is None
                     else None
                 ),
@@ -944,7 +950,9 @@ class Conversation:
             await self.create_follow_up(
                 response,
                 tool_choice="none",
-                instructions=opening_instructions(self.definition),
+                instructions=opening_instructions(
+                    self.definition, customer_name=self.customer_name
+                ),
             )
             return
         if not self.can_follow_up(response):
