@@ -1,10 +1,18 @@
+// Keep Clerk responsible for all authentication and verification flows.
+// These classes are scoped to the shared authentication shell in auth.css.
 export const clerkAppearance = {
+  options: {
+    elevation: "flush",
+    autoFocus: false,
+    socialButtonsPlacement: "top",
+    socialButtonsVariant: "blockButton",
+  } as const,
   variables: {
     colorPrimary: "var(--vermilion)",
-    colorBackground: "var(--surface)",
+    colorBackground: "var(--bg)",
     colorForeground: "var(--fg)",
     colorMutedForeground: "var(--text-secondary)",
-    colorInput: "var(--bg)",
+    colorInput: "var(--auth-input-surface)",
     colorInputForeground: "var(--fg)",
     colorPrimaryForeground: "var(--ink)",
     colorNeutral: "var(--fg)",
@@ -16,15 +24,17 @@ export const clerkAppearance = {
   elements: {
     rootBox: "auth-clerk",
     cardBox: "auth-clerk__box",
-    footer: "auth-clerk__footer",
-    dividerLine: "auth-clerk__divider",
     card: "auth-clerk__card",
+    footer: "auth-clerk__footer",
     headerTitle: "auth-clerk__title",
     headerSubtitle: "auth-clerk__subtitle",
+    dividerLine: "auth-clerk__divider",
+    dividerText: "auth-clerk__divider-text",
     formFieldLabel: "auth-clerk__label",
     formFieldInput: "auth-clerk__input",
     formButtonPrimary: "auth-clerk__primary",
     socialButtonsBlockButton: "auth-clerk__social",
     footerActionLink: "auth-clerk__link",
+    formFieldAction: "auth-clerk__link",
   },
 };

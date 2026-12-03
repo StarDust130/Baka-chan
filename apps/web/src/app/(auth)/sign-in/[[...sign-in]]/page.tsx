@@ -7,17 +7,10 @@ import { clerkAppearance } from "../../../../features/auth/clerk-appearance";
 export default async function SignInPage({ searchParams }: { searchParams: Promise<{ demo?: string }> }) {
   const demo = (await searchParams).demo === "1";
   const { userId, orgId } = await auth();
-
-  if (userId) {
-    redirect(demo ? "/demo/loan-agent" : orgId ? "/dashboard" : "/onboarding");
-  }
+  if (userId) redirect(demo ? "/demo/loan-agent" : orgId ? "/dashboard" : "/onboarding");
 
   return (
-    <AuthShell
-      eyebrow="Welcome back"
-      title="Your next idea is waiting."
-      description="Sign in to pick up where your team left off."
-    >
+    <AuthShell eyebrow="Welcome back" title="Good to hear from you" description="Your agents, conversations and insights. All in one workspace.">
       <SignIn
         path="/sign-in"
         routing="path"
