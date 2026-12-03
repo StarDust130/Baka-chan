@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
 from tempfile import SpooledTemporaryFile
+from time import perf_counter
 from typing import Annotated, Literal, cast
 from uuid import UUID
 
@@ -42,6 +43,7 @@ MIME_EXTENSIONS = {"audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a"}
 class Owner:
     user_id: str
     organizations: tuple[str, ...]
+    verification_ms: float
 
     def scope(self) -> ColumnElement[bool]:
         return (Record.user_id == self.user_id) & Record.organization_id.in_(
@@ -55,6 +57,7 @@ async def get_owner(
 ) -> Owner:
     if credentials is None:
         raise unauthorized()
+    started = perf_counter()
     claims, _ = await verified_claims(request, credentials.credentials)
     if claims.get("sts") not in (None, "active"):
         raise HTTPException(403, "An active Clerk session is required")
@@ -62,7 +65,9 @@ async def get_owner(
     if claims.get("o") is not None or claims.get("org_id") is not None:
         access = organization_access_from_claims(claims)
         organizations += (access.organization_id,)
-    return Owner(cast(str, claims["sub"]), organizations)
+    return Owner(
+        cast(str, claims["sub"]), organizations, (perf_counter() - started) * 1000
+    )
 
 
 VerifiedOwner = Annotated[Owner, Depends(get_owner)]
@@ -95,6 +100,7 @@ class ConversationSummary(RecordingMetadata):
     termination_reason: str | None
     transcript_complete: bool
     content_truncated: bool
+    business_outcome: str | None = None
 
 
 class ConversationDetails(ConversationSummary):
@@ -143,6 +149,32 @@ async def owned(
     return record
 
 
+class AnalyticsCall(ConversationSummary):
+    metrics: dict[str, object]
+    outcome: dict[str, object]
+
+
+class AnalyticsPage(BaseModel):
+    calls: list[AnalyticsCall]
+    history_capped: bool
+
+
+# Keep the list projection independent from the large review payloads.
+summary_columns = [
+    getattr(Record, name)
+    for name in ConversationSummary.model_fields
+    if name != "business_outcome"
+]
+outcome_result = Record.outcome["result"].as_string().label("business_outcome")
+
+
+def timing(response: Response, **phases: float) -> None:
+    phases["app"] = sum(phases.values())
+    response.headers["Server-Timing"] = ", ".join(
+        f"{name};dur={elapsed:.2f}" for name, elapsed in phases.items()
+    )
+
+
 @router.get("")
 async def history(
     owner: VerifiedOwner,
@@ -150,30 +182,121 @@ async def history(
     response: Response,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     offset: Annotated[int, Query(ge=0)] = 0,
+    q: Annotated[str | None, Query(max_length=100)] = None,
+    status: Annotated[str | None, Query(max_length=32)] = None,
+    recording: Annotated[str | None, Query(max_length=32)] = None,
+    started_from: datetime | None = None,
+    started_before: datetime | None = None,
 ) -> ConversationPage:
     private(response)
     scope = owner.scope()
-    await mark_stale(db, scope)
-    rows = list(
-        await db.scalars(
-            select(Record)
-            .where(scope)
-            .options(
-                defer(Record.transcripts),
-                defer(Record.events),
-                defer(Record.facts),
-                defer(Record.outcome),
-                defer(Record.metrics),
+    started = perf_counter()
+    await db.connection()
+    connected = perf_counter()
+    changed = await mark_stale(db, scope)
+    reconciled = perf_counter()
+    conditions = [scope]
+    if q and (query := q.strip()):
+        matches = [
+            Record.agent_name.icontains(query, autoescape=True),
+            outcome_result.icontains(query, autoescape=True),
+        ]
+        try:
+            matches.append(Record.id == UUID(query))
+        except ValueError:
+            pass
+        conditions.append(or_(*matches))
+    if status:
+        conditions.append(Record.status == status)
+    if recording == "playable":
+        conditions.append(Record.recording_status.in_(("available", "partial")))
+    elif recording:
+        conditions.append(Record.recording_status == recording)
+    if started_from:
+        conditions.append(Record.started_at >= started_from)
+    if started_before:
+        conditions.append(Record.started_at < started_before)
+    rows = (
+        (
+            await db.execute(
+                select(*summary_columns, outcome_result)
+                .where(*conditions)
+                .order_by(Record.started_at.desc(), Record.id.desc())
+                .limit(limit + 1)
+                .offset(offset)
             )
-            .order_by(Record.started_at.desc(), Record.id.desc())
-            .limit(limit + 1)
-            .offset(offset)
         )
+        .mappings()
+        .all()
     )
-    return ConversationPage(
+    queried = perf_counter()
+    if changed:
+        await db.commit()
+    page = ConversationPage(
         items=[ConversationSummary.model_validate(row) for row in rows[:limit]],
         next_offset=offset + limit if len(rows) > limit else None,
     )
+    timing(
+        response,
+        clerk=owner.verification_ms,
+        db_init=(connected - started) * 1000,
+        reconcile=(reconciled - connected) * 1000,
+        query=(queried - reconciled) * 1000,
+        prepare=(perf_counter() - queried) * 1000,
+    )
+    return page
+
+
+@router.get("/analytics")
+async def analytics(
+    owner: VerifiedOwner,
+    db: Session,
+    response: Response,
+    start: datetime,
+    end: datetime,
+) -> AnalyticsPage:
+    private(response)
+    if start.tzinfo is None or end.tzinfo is None or start >= end:
+        raise HTTPException(422, "Supply an ordered range with time zones")
+    started = perf_counter()
+    await db.connection()
+    connected = perf_counter()
+    cap = 500
+    rows = (
+        (
+            await db.execute(
+                select(*summary_columns, outcome_result, Record.metrics)
+                .where(
+                    owner.scope(),
+                    Record.organization_id == DEMO_ORGANIZATION,
+                    Record.started_at >= start,
+                    Record.started_at < end,
+                )
+                .order_by(Record.started_at.desc(), Record.id.desc())
+                .limit(cap + 1)
+            )
+        )
+        .mappings()
+        .all()
+    )
+    queried = perf_counter()
+    page = AnalyticsPage(
+        calls=[
+            AnalyticsCall.model_validate(
+                {**row, "outcome": {"result": row["business_outcome"]}}
+            )
+            for row in rows[:cap]
+        ],
+        history_capped=len(rows) > cap,
+    )
+    timing(
+        response,
+        clerk=owner.verification_ms,
+        db_init=(connected - started) * 1000,
+        query=(queried - connected) * 1000,
+        prepare=(perf_counter() - queried) * 1000,
+    )
+    return page
 
 
 @router.get("/{conversation_id}")
@@ -182,8 +305,51 @@ async def details(
 ) -> ConversationDetails:
     private(response)
     scope = owner.scope() & (Record.id == conversation_id)
-    await mark_stale(db, scope)
-    return ConversationDetails.model_validate(await owned(db, scope, content=True))
+    started = perf_counter()
+    await db.connection()
+    connected = perf_counter()
+    changed = await mark_stale(db, scope)
+    reconciled = perf_counter()
+    row = await owned(db, scope, content=True)
+    queried = perf_counter()
+    payload = ConversationDetails.model_validate(row)
+    if changed:
+        await db.commit()
+    timing(
+        response,
+        clerk=owner.verification_ms,
+        db_init=(connected - started) * 1000,
+        reconcile=(reconciled - connected) * 1000,
+        query=(queried - reconciled) * 1000,
+        prepare=(perf_counter() - queried) * 1000,
+    )
+    return payload
+
+
+class SaveState(BaseModel):
+    ended_at: datetime | None
+    recording_status: str
+
+
+@router.get("/{conversation_id}/save-state")
+async def save_state(
+    conversation_id: UUID, owner: VerifiedOwner, db: Session, response: Response
+) -> SaveState:
+    private(response)
+    row = (
+        (
+            await db.execute(
+                select(Record.ended_at, Record.recording_status).where(
+                    owner.scope(), Record.id == conversation_id
+                )
+            )
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        raise HTTPException(404, "Conversation not found")
+    return SaveState.model_validate(row)
 
 
 @router.get("/{conversation_id}/recording")
