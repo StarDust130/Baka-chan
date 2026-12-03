@@ -76,23 +76,23 @@ TURNS = {
         "You have a preliminary loan against property offer up to ₹75 lakh. Would you like to hear more?",
         "आपकी संपत्ति पर 75 लाख रुपये तक के लोन का शुरुआती ऑफ़र है। क्या आप आगे बात करना चाहेंगे?",
     ),
-    "property_type": ("What kind of property is it?", "आपकी संपत्ति किस प्रकार की है?"),
+    "property_type": ("What kind of property is it?", "आपकी प्रॉपर्टी किस तरह की है?"),
     "ownership": (
         "Do you own it alone or jointly?",
-        "यह आपके अकेले के नाम पर है या साझा है?",
+        "प्रॉपर्टी सिर्फ़ आपके नाम पर है या किसी और के साथ जॉइंट है?",
     ),
     "original_documents": (
         "Do you have the original property documents?",
-        "क्या संपत्ति के मूल कागज़ आपके पास हैं?",
+        "प्रॉपर्टी के ओरिजिनल डॉक्यूमेंट्स आपके पास हैं?",
     ),
-    "loan_amount": ("How much would you like to borrow?", "आपको कितनी राशि चाहिए?"),
+    "loan_amount": ("How much would you like to borrow?", "आपको कितना लोन चाहिए?"),
     "occupation": (
         "Are you salaried or self-employed?",
         "आप नौकरी करते हैं या अपना काम करते हैं?",
     ),
     "income_mode": (
         "Do you receive your income through the bank or in cash?",
-        "आपकी आमदनी बैंक में आती है या नकद मिलती है?",
+        "आपकी इनकम बैंक में आती है या कैश में?",
     ),
     "market_value": (
         "What do you estimate the property is worth?",
