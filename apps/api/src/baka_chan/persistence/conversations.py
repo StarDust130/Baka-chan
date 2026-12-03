@@ -3,9 +3,10 @@
 import json
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
+from typing import cast as type_cast
 from uuid import UUID
 
-from sqlalchemy import Integer, case, cast, func, update
+from sqlalchemy import CursorResult, Integer, case, cast, func, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
@@ -158,9 +159,9 @@ async def save_progress(
     )
 
 
-async def mark_stale(db: AsyncSession, scope: ColumnElement[bool]) -> None:
+async def mark_stale(db: AsyncSession, scope: ColumnElement[bool]) -> bool:
     now = datetime.now(UTC)
-    await db.execute(
+    unfinished = await db.execute(
         update(ConversationRecord)
         .where(
             scope,
@@ -178,7 +179,7 @@ async def mark_stale(db: AsyncSession, scope: ColumnElement[bool]) -> None:
             ),
         )
     )
-    await db.execute(
+    recording = await db.execute(
         update(ConversationRecord)
         .where(
             scope,
@@ -187,4 +188,7 @@ async def mark_stale(db: AsyncSession, scope: ColumnElement[bool]) -> None:
         )
         .values(recording_status="failed")
     )
-    await db.commit()
+    return (
+        type_cast(CursorResult[tuple[()]], unfinished).rowcount != 0
+        or type_cast(CursorResult[tuple[()]], recording).rowcount != 0
+    )
