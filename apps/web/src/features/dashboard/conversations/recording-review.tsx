@@ -647,6 +647,9 @@ export function TranscriptPanel({
                   ) : (
                     <time>{observedTime(item)}</time>
                   )}
+                  {item.transcription_status === "unreliable" && (
+                    <span>Transcription uncertain</span>
+                  )}
                   {item.delivery && item.delivery !== "delivered" && (
                     <span>{speakerName(item.delivery)}</span>
                   )}
