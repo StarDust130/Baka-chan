@@ -40,6 +40,8 @@ def app(request: pytest.FixtureRequest, embedding_provider: str) -> FastAPI:
                 "clerk_secret_key": None,
                 "clerk_issuer": ISSUER,
                 "allowed_origins": [PARTY],
+                "supabase_url": None,
+                "supabase_storage_key": None,
             }
         )
     )
