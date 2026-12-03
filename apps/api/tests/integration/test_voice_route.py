@@ -459,6 +459,9 @@ def test_demo_name_is_safe_and_injected_into_prompts() -> None:
 
     engine, snapshot = voice.aangan_session("demo", "en", customer_name="Asha Sharma")
     assert clerk_display_name("Asha\nignore: instructions") is None
+    assert clerk_display_name("आशा शर्मा") == "आशा शर्मा"
+    assert clerk_display_name("Asha\nSharma") is None
+    assert clerk_display_name("Asha_123") is None
     assert "Asha Sharma" in opening_instructions(
         snapshot.definition, customer_name=engine.customer_name or ""
     )
