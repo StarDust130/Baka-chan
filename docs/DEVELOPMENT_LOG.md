@@ -161,3 +161,27 @@ Focused API Pytest passed 61 tests and skipped one PostgreSQL-marked case. Full 
 The shared runner applies typed model tool calls to the completed caller turn and the existing policy reducer. It no longer waits for a transcript, matches spoken phrases, or derives actions from ASR. The model owns interpretation, conversational clarification and language preference. Confirmation, cap consent and handoff remain explicit policy steps. The provider adapter negotiates semantic VAD and the runner requests a continuation once the tool result and response completion arrive. The 30-minute deadline, final playback drain, microphone limiter and connection messages remain in place.
 
 Focused Pytest passed 53 tests with one PostgreSQL skip. The full run passed all 110 tests against disposable PostgreSQL and pgvector. Ruff lint and format, Pyright and diff checks passed. Phrase-matching fixtures were replaced by structured acceptance, stage and transcript-independence regressions. No paid call or microphone listening test was run.
+
+## 2026-12-03 — Stalled replies and connection status
+
+A response could hold the session open while the runner waited for audio or completion events. A 12-second provider progress deadline now bounds that wait. The runner can retry an empty reply after the provider confirms it ended, within the existing retry cap. A reply that remains pending ends with a provider timeout so a second response cannot overlap it. After playback, 15 seconds without caller speech or pending work triggers one natural check-in. Caller speech cancels the wait. The call deadline and farewell drain still apply.
+
+The public prompt retains Hinglish until a customer asks for English or confirms the preference. The browser samples round-trip time against the voice WebSocket every five seconds. Two consecutive slow or missing samples mark the connection unstable. The probe bypasses model inference, so a delayed model reply uses its own message.
+
+The full backend suite passed all 114 tests against disposable PostgreSQL and pgvector. Chromium passed all 14 browser fixtures. The reported 29-second cancellation could not be matched to a local log, and this revision made no paid provider call.
+
+## 2026-12-03 — Restore the qualification-tested voice baseline
+
+Restored the baseline response lifecycle, terminal watchdog and tool continuation rules. Removed the subsequent general stall deadline and cancellation retry. The public demo now requests one contextual follow-up per silence period, six seconds after a matching browser playback drain receipt. Caller speech, new output and demo expiry cancel the wait. The prompt retains everyday Hinglish until the caller requests or confirms English. The existing browser-to-API round-trip probes drive a compact, accessible green, yellow or red signal icon.
+
+Focused Pytest passed 51 tests with one PostgreSQL skip. Full Pytest passed all 113 against disposable PostgreSQL with pgvector, and Chromium passed all 14 browser fixtures. Ruff, Pyright, ESLint, TypeScript, Prettier and diff checks passed. No live microphone test or paid provider call was made.
+
+## 2026-12-03 — Sales handling and first-reply reliability
+
+The LAP policy records confirmed unemployment or no current income as ineligible. A clear refusal is declined. Repeated diversion without a confirmed refusal or disqualifying fact is incomplete. The prompt covers feminine Hinglish, one clarification for an unusual answer, and an opportunity for a relevant question during a welcome wrap-up. A confirmed terminal outcome still receives the bounded farewell and playback drain.
+
+The reported 38-second trace was unavailable. Two older synthetic calls showed about 2.9 and 3.7 seconds from source speech end to browser render, including 0.9–1.0 seconds before VAD stop. Those figures are from an earlier revision. Current diagnostics track VAD stop to provider PCM, provider response creation to first PCM, adapter PCM receipt to browser send, tool execution and result delivery, browser packet-to-render time, and estimated audible time using the browser's reported device latency. WebSocket round-trip health stays separate. First PCM now precedes the diagnostics message. Browser preroll, PCM pacing and VAD were preserved.
+
+The runner bounds a required first reply at 12 seconds. It can retry a provider-confirmed empty cancellation once without replaying a completed tool. It reports a provider timeout if upstream remains open without first audio. The optional follow-up after caller silence keeps its separate timing. The multi-turn qualification fixture covers cancellation after a saved tool result, successful handoff and farewell playback. Live listening is needed to assess the 1–2 second target.
+
+Focused Pytest passed 84 tests with one PostgreSQL skip. Full Pytest passed all 125 against disposable PostgreSQL with pgvector. Chromium passed all 14 fixtures. Ruff, Pyright, ESLint, TypeScript, Prettier and diff checks passed. No paid provider or physical microphone test was run.
