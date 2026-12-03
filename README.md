@@ -230,9 +230,9 @@ pnpm install --frozen-lockfile
 pnpm --filter @baka-chan/web dev
 ```
 
-Open `http://localhost:3000/demo/loan-agent` and select **Start call**. The public Aangan demo uses synthetic information and simulated outcomes. Set `EMPIRIO_MODEL=qwen3-8-omni-flash-realtime` and the server-side `EMPIRIOLABS_API_KEY` in `apps/api/.env`. Clerk is used for private routes.
+Open `http://localhost:3000/demo/loan-agent` and select **Start call**. The public Aangan demo uses synthetic information and simulated outcomes. Calls have a 30-minute maximum. The call interface gives a one-minute warning and Asha closes near the deadline. Voice usage and turn limits can end a call earlier. Set `EMPIRIO_MODEL=qwen3-8-omni-flash-realtime` and the server-side `EMPIRIOLABS_API_KEY` in `apps/api/.env`. Clerk is used for private routes.
 
-On Linux, choose the physical microphone if the system default is a loopback. During a development call, open **Session diagnostics** and check that RMS and peak rise when you speak. Microphone and voice selections apply when you start the next call. See the [manual testing guide](docs/PHASE_04_TESTING.md) and [audit](docs/AUDIT_PHASES_0_4.md) for actual results and limitations.
+On Linux, choose the physical microphone if the system default is a loopback. During a development call, open **Session diagnostics** and check that RMS and peak rise when you speak. Microphone and voice selections apply when you start the next call. See the [Phase 0–4 audit](docs/AUDIT_PHASES_0_4.md) for actual results and limitations.
 
 ## 🗺️ Roadmap
 
@@ -240,7 +240,7 @@ On Linux, choose the physical microphone if the system default is a loopback. Du
 - [x] Phase 1 — Backend application and persistent agent definitions (verified locally)
 - [x] Phase 2 — Offline generic runtime, state, tools and LAP policy
 - ✅ Phase 3 — Versioned text knowledge and bounded conversation context
-- 🚧 Phase 4 — Realtime Aangan voice demo. See the [test guide](docs/PHASE_04_TESTING.md) and [engineering report](docs/PHASE_04_REPORT.md).
+- 🚧 Phase 4 — Realtime Aangan voice demo. See the [Phase 0–4 audit](docs/AUDIT_PHASES_0_4.md).
 - [ ] Phase 5 — Browser transport and secure shareable sessions
 - [ ] Phase 6 — Exotel outbound calling (conditional)
 - [ ] Phase 7 — Persistence, monitoring, deployment and evaluation gates
