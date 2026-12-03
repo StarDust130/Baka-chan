@@ -1,15 +1,23 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import Image from "next/image";
+import { useAuth } from "@clerk/nextjs";
+import { useRouter } from "next/navigation";
+import "./demo.css";
 import {
-  ArrowUpRight,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+} from "react";
+import {
+  LockKeyhole,
   Mic,
   MicOff,
   Phone,
   PhoneOff,
-  Volume2,
-  VolumeX,
 } from "lucide-react";
 import { AnimateIcon } from "@animate-ui/react/icons";
 import {
@@ -17,7 +25,6 @@ import {
   type BrowserAudioDiagnostics,
   type VoiceConnectionQuality,
 } from "../../app/voice-connection";
-import { AudioLines } from "../../components/animate-ui/icons/hugeicons/audio-lines";
 import { PhoneCall } from "../../components/animate-ui/icons/hugeicons/phone-call";
 import { Brand } from "../../components/shared/brand";
 import { ThemeToggle } from "../../components/shared/theme-switcher";
@@ -44,7 +51,7 @@ const callStateLabels: Record<LoanCallState, string> = {
   connecting: "Connecting",
   listening: "Listening",
   thinking: "Preparing response",
-  speaking: "Aangan is speaking",
+  speaking: "Asha is speaking",
   interrupted: "Interrupted",
   ending: "Ending call",
   disconnected: "Call failed",
@@ -65,96 +72,276 @@ const connectionQualityLabels: Record<VoiceConnectionQuality, string> = {
   poor: "Connection poor",
 };
 
-function useSmoothLevel(ref: RefObject<HTMLDivElement | null>, target: number) {
-  const valueRef = useRef(0);
-
-  useEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-
-    const updateVariables = (level: number) => {
-      node.style.setProperty("--level", level.toFixed(3));
-      node.style.setProperty("--sphere-scale", (1 + level * 0.05).toFixed(3));
-      node.style.setProperty("--halo-scale", (0.9 + level * 0.2).toFixed(3));
-    };
-
-    const prefersReducedMotion = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    if (prefersReducedMotion || Math.abs(valueRef.current - target) < 0.002) {
-      valueRef.current = target;
-      updateVariables(target);
-      return;
-    }
-
-    let frame = 0;
-    const animateLevel = () => {
-      const difference = target - valueRef.current;
-      const next =
-        Math.abs(difference) < 0.002
-          ? target
-          : valueRef.current + difference * 0.16;
-      valueRef.current = next;
-      updateVariables(next);
-
-      if (next !== target) frame = window.requestAnimationFrame(animateLevel);
-    };
-
-    frame = window.requestAnimationFrame(animateLevel);
-    return () => window.cancelAnimationFrame(frame);
-  }, [ref, target]);
-}
-
+// Visual-only spring. The stable outer hit area never moves and pointer events
+// never cause React state updates or touch the audio transport.
 export function CallVisualizer({
   state,
   audioLevel = 0,
   microphoneLevel,
   agentAudioLevel,
   muted = false,
+  levelSink,
 }: {
   state: LoanCallState;
   audioLevel?: number;
   microphoneLevel?: number;
   agentAudioLevel?: number;
   muted?: boolean;
+  levelSink?: RefObject<((microphone: number, speaker: number) => void) | null>;
 }) {
-  const sphereRef = useRef<HTMLDivElement>(null);
-  const normalizeLevel = (value: number) =>
-    Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
+  const surface = useRef<HTMLDivElement>(null);
+  const elastic = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: number; x: number; y: number; limit: number } | null>(null);
+  const bounds = useRef<DOMRect | null>(null);
+  const target = useRef({ x: 0, y: 0, press: 0, level: 0 });
+  const wake = useRef<() => void>(() => {});
+  const reduced = useRef(false);
 
-  const level = muted
-    ? 0
-    : state === "listening"
-      ? normalizeLevel(microphoneLevel ?? audioLevel)
-      : state === "speaking"
-        ? normalizeLevel(agentAudioLevel ?? audioLevel)
-        : 0;
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const current = { x: 0, y: 0, press: 0, level: 0 };
+    const speed = { x: 0, y: 0, press: 0, level: 0 };
+    let frame = 0;
+    let previous = 0;
+    const keys = ["x", "y", "press", "level"] as const;
+    function render(time: number) {
+      frame = 0;
+      if (reduced.current || !elastic.current) return;
+      // 30 fps is sufficient for this soft, decorative motion. Audio transport
+      // remains independent; do not force a DOM update every display frame.
+      if (previous && time - previous < 32) {
+        frame = window.requestAnimationFrame(render);
+        return;
+      }
+      const dt = previous ? Math.min(0.05, (time - previous) / 1000) : 1 / 30;
+      previous = time;
+      // Substeps keep the spring stable even when a browser drops a frame.
+      const steps = Math.max(1, Math.ceil(dt * 120));
+      for (let i = 0; i < steps; i++) {
+        for (const key of keys) {
+          const stiffness = key === "level" ? 160 : 210;
+          const damping = key === "level" ? 25 : drag.current ? 26 : 17;
+          speed[key] += (stiffness * (target.current[key] - current[key]) - damping * speed[key]) * dt / steps;
+          current[key] += speed[key] * dt / steps;
+        }
+      }
+      const level = Math.max(0, Math.min(1, current.level));
+      const scale = 1 + level * .105 - current.press * .075;
+      const stretchX = Math.min(.14, Math.abs(current.x) * .003);
+      const stretchY = Math.min(.14, Math.abs(current.y) * .003);
+      elastic.current.style.transform = `translate3d(${current.x.toFixed(2)}px, ${current.y.toFixed(2)}px, 0) rotate(${(current.x * .18).toFixed(2)}deg) scale(${(scale + stretchX - stretchY * .42).toFixed(4)}, ${(scale + stretchY - stretchX * .42).toFixed(4)})`;
+      const moving = keys.some((key) => Math.abs(target.current[key] - current[key]) > .001 || Math.abs(speed[key]) > .01);
+      if (moving) frame = window.requestAnimationFrame(render);
+      else previous = 0;
+    }
+    wake.current = () => {
+      if (!frame && !reduced.current) frame = window.requestAnimationFrame(render);
+    };
+    const syncMotion = () => {
+      reduced.current = media.matches;
+      if (media.matches) {
+        window.cancelAnimationFrame(frame);
+        frame = 0;
+        previous = 0;
+        target.current.x = target.current.y = target.current.press = 0;
+        for (const key of keys) { current[key] = 0; speed[key] = 0; }
+        if (elastic.current) elastic.current.style.transform = "";
+      } else wake.current();
+    };
+    syncMotion();
+    media.addEventListener("change", syncMotion);
+    return () => {
+      media.removeEventListener("change", syncMotion);
+      window.cancelAnimationFrame(frame);
+      wake.current = () => {};
+    };
+  }, []);
 
-  useSmoothLevel(sphereRef, level);
+  const rawLevel = muted ? 0 : state === "listening"
+    ? microphoneLevel ?? audioLevel
+    : state === "speaking" ? agentAudioLevel ?? audioLevel : 0;
+  const level = Number.isFinite(rawLevel) ? Math.min(1, Math.max(0, rawLevel)) : 0;
+  const latestLevels = useRef({ microphone: 0, speaker: 0 });
+  useEffect(() => {
+    // The live path bypasses React state. Existing scalar props still work
+    // for standalone uses of CallVisualizer.
+    if (!levelSink) {
+      target.current.level = level;
+      wake.current();
+      return;
+    }
+    function update(microphone: number, speaker: number) {
+      latestLevels.current = { microphone, speaker };
+      const raw = muted ? 0 : state === "listening" ? microphone : state === "speaking" ? speaker : 0;
+      const next = Number.isFinite(raw) ? Math.round(Math.max(0, Math.min(1, raw)) * 40) / 40 : 0;
+      if (next === target.current.level) return;
+      target.current.level = next;
+      wake.current();
+    }
+    levelSink.current = update;
+    update(latestLevels.current.microphone, latestLevels.current.speaker);
+    return () => { if (levelSink.current === update) levelSink.current = null; };
+  }, [level, levelSink, state, muted]);
+
+  function hover(event: ReactPointerEvent<HTMLDivElement>) {
+    if (reduced.current || !event.isPrimary) return;
+    const origin = drag.current;
+    if (origin) {
+      if (origin.id !== event.pointerId) return;
+      target.current.x = origin.limit * Math.tanh((event.clientX - origin.x) / 66);
+      target.current.y = origin.limit * Math.tanh((event.clientY - origin.y) / 66);
+    } else if (event.pointerType === "mouse") {
+      const box = bounds.current ?? event.currentTarget.getBoundingClientRect();
+      target.current.x = 12 * Math.max(-1, Math.min(1, (event.clientX - box.left - box.width / 2) / (box.width / 2)));
+      target.current.y = 12 * Math.max(-1, Math.min(1, (event.clientY - box.top - box.height / 2) / (box.height / 2)));
+    }
+    wake.current();
+  }
+  function beginDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    if (reduced.current || !event.isPrimary || event.button !== 0 || drag.current) return;
+    const node = event.currentTarget;
+    drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, limit: Math.min(48, node.clientWidth * .14) };
+    node.setPointerCapture(event.pointerId);
+    node.dataset.dragging = "true";
+    target.current.x = target.current.y = 0;
+    target.current.press = 1;
+    wake.current();
+  }
+  function resetHover() {
+    if (drag.current) return;
+    bounds.current = null;
+    target.current.x = target.current.y = target.current.press = 0;
+    wake.current();
+  }
+  function finishDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    if (drag.current?.id !== event.pointerId) return;
+    drag.current = null;
+    delete event.currentTarget.dataset.dragging;
+    resetHover();
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  }
 
   return (
     <div
-      ref={sphereRef}
+      ref={surface}
       className="voice"
       data-state={state}
       data-muted={muted}
+      onPointerEnter={(event) => { bounds.current = event.currentTarget.getBoundingClientRect(); }}
+      onPointerLeave={resetHover}
+      onPointerDown={beginDrag}
+      onPointerMove={hover}
+      onPointerUp={finishDrag}
+      onPointerCancel={finishDrag}
+      onLostPointerCapture={finishDrag}
       role="img"
       aria-label={`Aangan voice, ${callStateLabels[state].toLowerCase()}`}
     >
       <span className="voice__halo" aria-hidden="true" />
       <span className="voice__pulse" aria-hidden="true" />
-      <span className="voice__sphere" aria-hidden="true">
-        <span className="voice__fluid voice__fluid--one" />
-        <span className="voice__fluid voice__fluid--two" />
-        <span className="voice__fluid voice__fluid--three" />
-        <span className="voice__fluid voice__fluid--shadow" />
-        <span className="voice__shade" />
-        <span className="voice__grain" />
-        <span className="voice__dither" />
-        <span className="voice__rim" />
-      </span>
+      <div ref={elastic} className="voice__elastic" aria-hidden="true">
+        <span className="voice__sphere">
+          <span className="voice__fluid voice__fluid--one" />
+          <span className="voice__fluid voice__fluid--two" />
+          <span className="voice__fluid voice__fluid--three" />
+          <span className="voice__shade" />
+          <span className="voice__rim" />
+        </span>
+      </div>
     </div>
   );
+}
+
+// Local phone cues only. The dial cue finishes before microphone capture starts;
+// the hang-up cue runs after VoiceConnection has disposed its audio resources.
+function useCallSounds() {
+  const audio = useRef<AudioContext | null>(null);
+  const active = useRef<OscillatorNode[]>([]);
+  const cancelCue = useRef<(() => void) | null>(null);
+
+  function stop() {
+    cancelCue.current?.();
+    for (const tone of active.current) {
+      try { tone.stop(); } catch { /* already ended */ }
+    }
+    active.current = [];
+  }
+
+  function play(kind: "start" | "end"): Promise<void> {
+    stop();
+    let ctx: AudioContext;
+    try {
+      if (!audio.current || audio.current.state === "closed") {
+        audio.current = new AudioContext();
+      }
+      ctx = audio.current;
+    } catch {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      let finished = false;
+      let guard = 0;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        window.clearTimeout(deadline);
+        window.clearTimeout(guard);
+        if (cancelCue.current === finish) cancelCue.current = null;
+        resolve();
+      };
+      // A sound failure must never block starting a real call.
+      const deadline = window.setTimeout(() => {
+        if (cancelCue.current === finish) stop();
+      }, 240);
+      cancelCue.current = finish;
+      const schedule = () => {
+        if (finished || ctx.state !== "running") { finish(); return; }
+        try {
+          const tone = ctx.createOscillator();
+          const gain = ctx.createGain();
+          const at = ctx.currentTime + 0.006;
+          const duration = kind === "start" ? 0.105 : 0.16;
+          tone.type = "sine";
+          tone.frequency.setValueAtTime(kind === "start" ? 580 : 660, at);
+          tone.frequency.exponentialRampToValueAtTime(
+            kind === "start" ? 880 : 350, at + duration * 0.8,
+          );
+          gain.gain.setValueAtTime(0.0001, at);
+          gain.gain.exponentialRampToValueAtTime(0.12, at + 0.012);
+          gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+          tone.connect(gain).connect(ctx.destination);
+          active.current.push(tone);
+          tone.onended = () => {
+            tone.disconnect();
+            gain.disconnect();
+            active.current = active.current.filter((item) => item !== tone);
+            if (!finished) {
+              // Small acoustic tail before opening a microphone in speaker mode.
+              guard = window.setTimeout(finish, kind === "start" ? 45 : 0);
+            }
+          };
+          tone.start(at);
+          tone.stop(at + duration);
+        } catch { stop(); }
+      };
+      // Resume synchronously from the start-button gesture when required.
+      if (ctx.state === "running") schedule();
+      else void ctx.resume().then(schedule, finish);
+    });
+  }
+
+  useEffect(() => () => {
+    stop();
+    const ctx = audio.current;
+    audio.current = null;
+    if (ctx && ctx.state !== "closed") void ctx.close().catch(() => {});
+  }, []);
+
+  return {
+    playStart: () => play("start"),
+    playEnd: () => { void play("end"); },
+    stop,
+  };
 }
 
 export function CallTimer({
@@ -199,7 +386,7 @@ export function CallTimer({
 }
 
 const BASE_CIRCLE =
-  "flex h-12 w-12 items-center justify-center rounded-full text-ink transition-colors duration-150 active:scale-95 disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas";
+  "loan-experience__control flex h-12 w-12 items-center justify-center rounded-full text-ink transition-colors duration-150 active:scale-95 disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas";
 
 const IDLE_CIRCLE =
   "bg-ink/5 hover:bg-ink/10 dark:bg-white/10 dark:hover:bg-white/15";
@@ -210,14 +397,14 @@ const MUTED_CIRCLE =
 export function CallControls({
   state,
   microphoneMuted = false,
-  speakerMuted = false,
+  signInRequired = false,
   onStartCall,
   onToggleMicrophone,
-  onToggleSpeaker,
   onEndCall,
 }: {
   state: LoanCallState;
   microphoneMuted?: boolean;
+  signInRequired?: boolean;
   speakerMuted?: boolean;
   onStartCall?: () => void;
   onToggleMicrophone?: () => void;
@@ -243,8 +430,12 @@ export function CallControls({
             aria-label={startLabel}
             className={START_CALL_CLASS}
           >
-            <PhoneCall aria-hidden="true" size={18} />
-            {startLabel}
+            {signInRequired ? (
+              <LockKeyhole aria-hidden="true" size={20} />
+            ) : (
+              <PhoneCall aria-hidden="true" size={20} />
+            )}
+            <span>{startLabel}</span>
           </button>
         </AnimateIcon>
       </div>
@@ -284,7 +475,7 @@ export function CallControls({
       role="group"
       aria-label="Call controls"
     >
-      <div className="flex w-14 flex-col items-center gap-2">
+      <div className="loan-experience__control-item flex flex-col items-center gap-2">
         <AnimateIcon animateOnHover animateOnTap asChild>
           <button
             type="button"
@@ -304,45 +495,23 @@ export function CallControls({
           </button>
         </AnimateIcon>
         <span className="text-[11px] text-ink-muted">
-          {microphoneMuted ? "Mic off" : "Mic"}
+          {microphoneMuted ? "Unmute" : "Mute"}
         </span>
       </div>
 
-      <div className="flex w-16 flex-col items-center gap-2">
+      <div className="loan-experience__control-item flex flex-col items-center gap-2">
         <AnimateIcon animateOnHover animateOnTap asChild>
           <button
             type="button"
             aria-label="End call"
             disabled={!onEndCall}
             onClick={onEndCall}
-            className="flex h-14 w-14 items-center justify-center rounded-full bg-accent text-white shadow-[0_8px_24px_-12px_rgba(237,67,43,0.65)] transition-colors duration-150 hover:bg-accent-hover active:scale-95 disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+            className="loan-experience__end flex h-14 w-14 items-center justify-center rounded-full bg-accent text-white shadow-[0_8px_24px_-12px_rgba(237,67,43,0.65)] transition-colors duration-150 hover:bg-accent-hover active:scale-95 disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
           >
             <PhoneOff aria-hidden="true" size={22} />
           </button>
         </AnimateIcon>
         <span className="text-[11px] text-ink-muted">End call</span>
-      </div>
-
-      <div className="flex w-14 flex-col items-center gap-2">
-        <AnimateIcon animateOnHover animateOnTap asChild>
-          <button
-            type="button"
-            aria-label={speakerMuted ? "Unmute speaker" : "Mute speaker"}
-            aria-pressed={speakerMuted}
-            disabled={!onToggleSpeaker}
-            onClick={onToggleSpeaker}
-            className={`${BASE_CIRCLE} ${speakerMuted ? MUTED_CIRCLE : IDLE_CIRCLE}`}
-          >
-            {speakerMuted ? (
-              <VolumeX aria-hidden="true" size={18} />
-            ) : (
-              <Volume2 aria-hidden="true" size={18} />
-            )}
-          </button>
-        </AnimateIcon>
-        <span className="text-[11px] text-ink-muted">
-          {speakerMuted ? "Speaker off" : "Speaker"}
-        </span>
       </div>
     </div>
   );
@@ -367,7 +536,7 @@ type LoanAgentDemoProps = {
 };
 
 const START_CALL_CLASS =
-  "inline-flex h-12 items-center justify-center gap-2 rounded-full bg-call-ready px-6 text-sm font-medium text-white shadow-[0_8px_24px_-12px_rgba(38,115,79,0.5)] transition-colors duration-150 hover:bg-call-ready-hover active:scale-[0.98] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-call-ready focus-visible:ring-offset-2 focus-visible:ring-offset-canvas";
+  "loan-experience__start inline-flex h-12 items-center justify-center gap-2 rounded-full bg-call-ready px-6 text-sm font-medium text-white shadow-[0_8px_24px_-12px_rgba(38,115,79,0.5)] transition-colors duration-150 hover:bg-call-ready-hover active:scale-[0.98] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-call-ready focus-visible:ring-offset-2 focus-visible:ring-offset-canvas";
 
 const initialDiagnostics = {
   speechStarts: 0,
@@ -383,10 +552,7 @@ const initialDiagnostics = {
   sessionId: null as string | null,
 };
 
-const aanganPath = "/agents/public/aangan";
-
-type VoiceChoice = { name: string; gender?: string; description?: string };
-type VoiceCatalog = { default: string; voices: VoiceChoice[] };
+const aanganPath = "/agents/demo/aangan";
 
 function measuredNumber(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0
@@ -402,6 +568,9 @@ function diagnosticCode(value: unknown) {
 
 function publicCallError(code: unknown) {
   switch (code) {
+    case "unauthenticated":
+    case "auth_refresh_failed":
+      return "Your sign-in expired. Sign in again to start a call.";
     case "microphone_denied":
     case "microphone_unavailable":
     case "microphone_device_unavailable":
@@ -417,6 +586,8 @@ function publicCallError(code: unknown) {
       return "Your internet connection was lost.";
     case "upload_backpressure":
       return "Your connection is unstable.";
+    case "audio_rate_limit":
+      return "Microphone audio arrived too quickly. Close heavy tabs and try again.";
     case "provider_usage_limit":
       return "The voice service reached its usage limit.";
     case "audio_unavailable":
@@ -444,9 +615,17 @@ function publicCallError(code: unknown) {
 export function LoanAgentDemo({
   phone,
   apiBase,
-  showDiagnostics = false,
+  showDiagnostics: diagnosticsRequested = false,
 }: LoanAgentDemoProps) {
+  const showDiagnostics =
+    diagnosticsRequested && process.env.NODE_ENV === "development";
+  const { isLoaded, isSignedIn, getToken } = useAuth();
+  const router = useRouter();
+  const signInDialog = useRef<HTMLDialogElement>(null);
   const connection = useRef<VoiceConnection | null>(null);
+  const callSounds = useCallSounds();
+  const pendingStart = useRef<symbol | null>(null);
+  const orbLevelSink = useRef<((microphone: number, speaker: number) => void) | null>(null);
   const [callState, setCallState] = useState<LoanCallState>("idle");
   const [connectionQuality, setConnectionQuality] =
     useState<VoiceConnectionQuality>("checking");
@@ -457,19 +636,13 @@ export function LoanAgentDemo({
   const [callNotice, setCallNotice] = useState<string | null>(null);
   const [callError, setCallError] = useState<string | null>(null);
   const [microphoneMuted, setMicrophoneMuted] = useState(false);
-  const [speakerMuted, setSpeakerMuted] = useState(false);
   const [microphoneLevel, setMicrophoneLevel] = useState(0);
   const [agentAudioLevel, setAgentAudioLevel] = useState(0);
   const [diagnostics, setDiagnostics] = useState(initialDiagnostics);
   const [audioDiagnostics, setAudioDiagnostics] =
     useState<BrowserAudioDiagnostics | null>(null);
   const [silentInput, setSilentInput] = useState(false);
-  const [catalog, setCatalog] = useState<VoiceCatalog | null>(null);
-  const [catalogUnavailable, setCatalogUnavailable] = useState(false);
-  const [voice, setVoice] = useState("");
-  const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([]);
-  const [microphoneId, setMicrophoneId] = useState("");
-  const muted = callState === "speaking" ? speakerMuted : microphoneMuted;
+  const muted = callState === "speaking" ? false : microphoneMuted;
   const connected = connectedStates.includes(callState);
   const inCall =
     connected || callState === "connecting" || callState === "ending";
@@ -477,74 +650,9 @@ export function LoanAgentDemo({
     callState === "listening" && microphoneMuted
       ? "Microphone muted"
       : callStateLabels[callState];
-  const selectedVoice = catalog?.voices.find(
-    (choice) => choice.name === (voice || catalog.default),
-  );
-  const selectedMicrophone = microphones.some(
-    (device) => device.deviceId === microphoneId,
-  )
-    ? microphoneId
-    : "";
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const deadline = window.setTimeout(() => controller.abort(), 5_000);
-    let active = true;
-    void fetch(`${apiBase.replace(/\/+$/, "")}/api/v1${aanganPath}/voices`, {
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("Voice catalog unavailable");
-        const data: VoiceCatalog = await response.json();
-        if (!data.voices?.some((choice) => choice.name === data.default))
-          throw new Error("Invalid voice catalog");
-        if (active) {
-          setCatalog(data);
-          setCatalogUnavailable(false);
-        }
-      })
-      .catch(() => {
-        if (active) setCatalogUnavailable(true);
-      })
-      .finally(() => window.clearTimeout(deadline));
-    return () => {
-      active = false;
-      window.clearTimeout(deadline);
-      controller.abort();
-    };
-  }, [apiBase]);
-
-  useEffect(() => {
-    const devices = navigator.mediaDevices;
-    if (!devices?.enumerateDevices) return;
-    let active = true;
-    const refresh = async () => {
-      try {
-        const available = await devices.enumerateDevices();
-        if (active)
-          setMicrophones(
-            available.filter(
-              (device) =>
-                device.kind === "audioinput" &&
-                device.deviceId &&
-                device.deviceId !== "default" &&
-                device.deviceId !== "communications",
-            ),
-          );
-      } catch {
-        if (active) setMicrophones([]);
-      }
-    };
-    void refresh();
-    devices.addEventListener("devicechange", refresh);
-    return () => {
-      active = false;
-      devices.removeEventListener("devicechange", refresh);
-    };
-  }, [inCall, connectedAt]);
-
   useEffect(
     () => () => {
+      pendingStart.current = null;
       const session = connection.current;
       connection.current = null;
       session?.dispose();
@@ -552,8 +660,19 @@ export function LoanAgentDemo({
     [],
   );
 
-  function startCall() {
-    if (connection.current) return;
+  async function startCall() {
+    if (connection.current || pendingStart.current) return;
+    if (!isLoaded) {
+      setCallError("Sign-in is still loading. Please try again.");
+      return;
+    }
+    if (!isSignedIn) {
+      signInDialog.current?.showModal();
+      return;
+    }
+    const attempt = Symbol("call-start");
+    pendingStart.current = attempt;
+    setCallState("connecting");
     if (showDiagnostics) {
       setStartedAt(Date.now());
       setDiagnostics(initialDiagnostics);
@@ -566,13 +685,20 @@ export function LoanAgentDemo({
     setDemoTimeNotice(null);
     setCallError(null);
     setMicrophoneMuted(false);
-    setSpeakerMuted(false);
+    orbLevelSink.current?.(0, 0);
     setMicrophoneLevel(0);
     setAgentAudioLevel(0);
     setSilentInput(false);
 
+    // Do not send the dial sound into the live microphone.
+    await callSounds.playStart();
+    if (pendingStart.current !== attempt) return;
+    pendingStart.current = null;
+
     let failed = false;
+    let wasConnected = false;
     let waitingForReply = false;
+    let lastLevelReport = -Infinity;
     let terminalNotice: string | null = null;
     const session = new VoiceConnection({
       status: (status) => {
@@ -583,11 +709,16 @@ export function LoanAgentDemo({
             setCallState(status);
             break;
           case "ready":
+            // No local tone during active microphone capture.
+            wasConnected = true;
             setConnectedAt(Date.now());
             setCallState("listening");
             break;
           case "ended":
             connection.current = null;
+            orbLevelSink.current?.(0, 0);
+            if (wasConnected) callSounds.playEnd();
+            else callSounds.stop();
             setEndedAt(Date.now());
             setDemoTimeNotice(null);
             setCallNotice(terminalNotice);
@@ -596,15 +727,23 @@ export function LoanAgentDemo({
         }
       },
       activity: (activity) => {
-        if (connection.current === session) setCallState(activity);
+        if (connection.current === session) {
+          if (activity === "speaking") callSounds.stop();
+          setCallState(activity);
+        }
       },
       connectionQuality: (quality) => {
         if (connection.current === session) setConnectionQuality(quality);
       },
       levels: (microphone, speaker) => {
         if (connection.current !== session) return;
-        setMicrophoneLevel(microphone);
-        setAgentAudioLevel(speaker);
+        orbLevelSink.current?.(microphone, speaker);
+        // Diagnostic meters don't need to rerender the page at audio rate.
+        if (showDiagnostics && performance.now() - lastLevelReport >= 500) {
+          lastLevelReport = performance.now();
+          setMicrophoneLevel(microphone);
+          setAgentAudioLevel(speaker);
+        }
       },
       diagnostics: showDiagnostics
         ? (snapshot) => {
@@ -616,8 +755,10 @@ export function LoanAgentDemo({
       },
       event: (event) => {
         if (connection.current !== session) return;
+        if (event.type === "output_started") callSounds.stop();
         if (event.type === "interrupted") setCallState("interrupted");
         if (event.type === "speech_started") {
+          callSounds.stop();
           setCallState("listening");
           setCallNotice(null);
         }
@@ -748,18 +889,25 @@ export function LoanAgentDemo({
       },
     });
     connection.current = session;
-    void session.start(apiBase, aanganPath, undefined, undefined, {
-      voice:
-        selectedVoice?.name === catalog?.default
-          ? undefined
-          : selectedVoice?.name,
-      microphoneId: selectedMicrophone || undefined,
+    void session.start(apiBase, aanganPath, getToken, undefined, {
       reportPlaybackDrain: true,
     });
   }
 
+  function endCall() {
+    if (pendingStart.current) {
+      pendingStart.current = null;
+      callSounds.stop();
+      setEndedAt(Date.now());
+      setCallState("ended");
+      return;
+    }
+    connection.current?.end();
+  }
+
   return (
-    <div className="flex min-h-dvh flex-col bg-canvas text-ink antialiased">
+    <div className="loan-experience flex min-h-dvh flex-col bg-canvas text-ink antialiased"
+      data-call-state={callState}>
       <header className="loan-demo-header shrink-0">
         <div className="mx-auto flex min-h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
           <Link
@@ -791,7 +939,7 @@ export function LoanAgentDemo({
               className="ml-1 inline-flex h-9 items-center gap-1.5 rounded-full border border-ink/10 px-3.5 text-[13px] font-medium text-ink transition-colors hover:border-ink/20 hover:bg-ink/5 dark:border-white/10 dark:hover:border-white/20 dark:hover:bg-white/5"
             >
               Start building
-              <ArrowUpRight aria-hidden="true" size={13} />
+
             </Link>
           </div>
         </div>
@@ -799,41 +947,36 @@ export function LoanAgentDemo({
 
       <main
         id="main"
-        className="loan-demo-main flex flex-1 flex-col items-center justify-center px-5 py-6 sm:py-10"
+        className="loan-demo-main"
       >
         <section className="loan-call-panel" aria-labelledby="loan-call-title">
           <div className="loan-call-heading">
-            <h1 id="loan-call-title">Aangan Loan Assistant</h1>
-            {callState === "idle" ? (
-              <p>
-                Try a sample loan conversation with AI in English, Hindi, or
-                Hinglish.
-              </p>
-            ) : (
-              <div className="loan-call-status">
+            <div className="loan-experience__eyebrow">
+              <span aria-hidden="true" /> Aangan Loan Assistant
+            </div>
+            <h1 id="loan-call-title">Asha<span aria-hidden="true">.</span></h1>
+            <p className="loan-experience__subtitle">Your AI loan advisor</p>
+            {callState !== "idle" && (
+              <div className="loan-call-status" data-state={callState}>
                 <span
-                  className="status-dot h-1.5 w-1.5 shrink-0 rounded-full"
-                  data-call-state={callState}
-                  data-muted={muted}
+                  className="loan-experience__call-dot"
+                  data-connected={connected}
                   aria-hidden="true"
                 />
-                <span className="flex items-center gap-1.5" role="status">
-                  <AudioLines
-                    aria-hidden="true"
-                    size={13}
-                    animate={
-                      (callState === "listening" || callState === "speaking") &&
-                      !muted
-                    }
-                  />
-                  {statusLabel}
+                <span role="status">
+                  {connected
+                    ? "On call"
+                    : callState === "connecting"
+                      ? "Connecting…"
+                      : callState === "ending"
+                        ? "Ending call…"
+                        : callState === "disconnected"
+                          ? "Call failed"
+                          : "Call ended"}
                 </span>
                 {connectedAt !== null && (
                   <>
-                    <span
-                      className="loan-call-status-divider"
-                      aria-hidden="true"
-                    />
+                    <span className="loan-call-status-divider" aria-hidden="true" />
                     <CallTimer connectedAt={connectedAt} endedAt={endedAt} />
                   </>
                 )}
@@ -859,8 +1002,7 @@ export function LoanAgentDemo({
           <div className="loan-call-stage">
             <CallVisualizer
               state={callState}
-              microphoneLevel={microphoneLevel}
-              agentAudioLevel={agentAudioLevel}
+              levelSink={orbLevelSink}
               muted={muted}
             />
           </div>
@@ -877,82 +1019,26 @@ export function LoanAgentDemo({
                 {callError ||
                   callNotice ||
                   demoTimeNotice ||
-                  "Your microphone is sending silence. Check your input or choose another microphone for your next call."}
+                  "Your microphone is sending silence. Check your browser or system microphone settings."}
               </p>
             ) : null}
 
             <CallControls
               state={callState}
+              signInRequired={isLoaded && !isSignedIn}
               microphoneMuted={microphoneMuted}
-              speakerMuted={speakerMuted}
               onStartCall={startCall}
               onToggleMicrophone={() => {
                 connection.current?.setMuted(!microphoneMuted);
                 setMicrophoneMuted(!microphoneMuted);
               }}
-              onToggleSpeaker={() => {
-                connection.current?.setSpeakerMuted(!speakerMuted);
-                setSpeakerMuted(!speakerMuted);
-              }}
-              onEndCall={() => connection.current?.end()}
+              onEndCall={endCall}
             />
             {phone && !inCall ? <PhoneCallOption phone={phone} /> : null}
           </div>
 
-          <div className="loan-call-preferences">
-            <label className="loan-call-preference">
-              <span>
-                <AudioLines aria-hidden="true" size={14} /> Agent voice
-              </span>
-              <select
-                value={selectedVoice?.name ?? ""}
-                onChange={(event) => setVoice(event.target.value)}
-                disabled={!catalog}
-              >
-                {catalog ? (
-                  catalog.voices.map((choice) => (
-                    <option key={choice.name}>{choice.name}</option>
-                  ))
-                ) : (
-                  <option value="">Default voice</option>
-                )}
-              </select>
-            </label>
-            <label className="loan-call-preference">
-              <span>
-                <Mic aria-hidden="true" size={14} /> Microphone
-              </span>
-              <select
-                value={selectedMicrophone}
-                onChange={(event) => setMicrophoneId(event.target.value)}
-              >
-                <option value="">System default</option>
-                {microphones.map((device, index) => (
-                  <option key={device.deviceId} value={device.deviceId}>
-                    {device.label || `Microphone ${index + 1}`}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {(selectedVoice?.gender ||
-              selectedVoice?.description ||
-              catalogUnavailable ||
-              inCall) && (
-              <p className="loan-call-preferences-note">
-                {[
-                  selectedVoice?.gender,
-                  selectedVoice?.description,
-                  catalogUnavailable ? "Voice choices are unavailable." : null,
-                  inCall ? "Applies to your next call." : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
-            )}
-          </div>
-
           {showDiagnostics && (
-            <details className="mt-5 w-full max-w-75 border-t border-ink/10 pt-3 text-left text-xs text-ink-muted">
+            <details className="loan-experience__diagnostics mt-5 w-full max-w-75 border-t border-ink/10 pt-3 text-left text-xs text-ink-muted">
               <summary className="cursor-pointer text-center">
                 Session diagnostics
               </summary>
@@ -974,7 +1060,7 @@ export function LoanAgentDemo({
                     aria-label="Agent audio level"
                     min={0}
                     max={1}
-                    value={inCall && !speakerMuted ? agentAudioLevel : 0}
+                    value={inCall ? agentAudioLevel : 0}
                   />
                 </dd>
                 <dt>User speech detections</dt>
@@ -1088,6 +1174,33 @@ export function LoanAgentDemo({
           )}
         </section>
       </main>
+
+      <dialog
+        ref={signInDialog}
+        className="loan-sign-in-dialog"
+        aria-labelledby="loan-sign-in-title"
+        aria-describedby="loan-sign-in-description"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) event.currentTarget.close();
+        }}
+      >
+        <Image
+          src="/brand/mascot.png"
+          alt=""
+          width={888}
+          height={812}
+          className="loan-sign-in-dialog__mascot"
+        />
+        <h2 id="loan-sign-in-title">Let’s get you signed in</h2>
+        <p id="loan-sign-in-description">Sign in to start your conversation with Asha.</p>
+        <button
+          type="button"
+          className={START_CALL_CLASS}
+          onClick={() => router.push("/sign-in?demo=1")}
+        >
+          Sign in
+        </button>
+      </dialog>
 
       <footer className="loan-demo-footer shrink-0 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-1.5 px-4 text-[11px] text-ink-muted sm:flex-row sm:px-6">
