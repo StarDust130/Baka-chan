@@ -3,8 +3,7 @@ import { LoanAgentDemo } from "../../../features/demo/loan-agent-demo";
 
 export const metadata: Metadata = {
   title: "Aangan Loan Assistant | Voice demo",
-  description:
-    "Explore the public Aangan Loan Assistant voice demo from Baka-chan.",
+  description: "Try the Aangan Loan Assistant voice demo from Baka-chan.",
 };
 
 function getConfiguredPhone() {
@@ -18,5 +17,11 @@ function getConfiguredPhone() {
 }
 
 export default function LoanAgentDemoPage() {
-  return <LoanAgentDemo phone={getConfiguredPhone()} />;
+  return (
+    <LoanAgentDemo
+      phone={getConfiguredPhone()}
+      apiBase={process.env.NEXT_PUBLIC_BAKA_API_URL ?? "http://127.0.0.1:8000"}
+      showDiagnostics={process.env.NODE_ENV === "development"}
+    />
+  );
 }
