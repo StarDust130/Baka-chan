@@ -39,7 +39,7 @@ Suggested dependency direction: API/transports/providers/persistence depend on n
 
 ## Control plane vs session data plane
 
-Admin APIs create drafts, validate configuration and publish immutable versions. Demo links bind a published version and policy. Each session loads the version and allowed tool manifest, initializes one model connection, and owns its own audio queues, state, task group and cancellation token. The browser never sees upstream API secrets.
+Admin APIs create drafts, validate configuration and publish immutable versions. Demo links bind a published version and policy. Each session loads the version and allowed tool manifest, opens one realtime model connection, and owns its audio buffers, tasks and authoritative state. The browser never sees upstream API secrets.
 
 Phase 01 implements draft, publication and version routes in the private `baka_chan` schema. Agents and versions use the verified Clerk organization ID as their tenant key. The migration preserves legacy user-owned records outside the organization API until a verified mapping is available.
 
@@ -63,10 +63,10 @@ Map validation, auth, authorization, missing resources, conflicts, rate limits, 
 
 1. Authenticate and authorize; reserve budget and concurrency atomically before starting an upstream connection. Reject expired links and disabled versions.
 2. Load immutable configuration, small scoped knowledge, state schema, policy and tools. Resolve runtime variables. Record session and model capability snapshot.
-3. Open provider connection, negotiate actual audio and event formats. Send customer audio; receive normalized transcripts, model audio, tool calls, usage, interruption and errors.
-4. Execute permitted tools after argument and policy validation; serialize state updates for a session. Persist confirmed facts and side effects atomically with idempotency identifiers. Return authoritative tool result.
-5. Gate eligibility/transfer/finalization statements where provider protocol allows; validate actual audio/transcript. A native S2S model may speak prematurely, so backend policy alone cannot guarantee spoken accuracy. Treat this as a release risk; use controlled turns or a supported response mechanism if required.
-6. Stream audio to the selected transport, clear stale audio on interruption, send limited status events to authorized admin clients.
+3. Open one provider connection and check its audio capabilities. Stream customer audio continuously. Normalize provider events for the session runner. The provider handles turn detection, interruptions, language, and natural conversation.
+4. Forward provider audio through a bounded sender as it arrives, with browser playback pacing independent of tools and control events. Clear browser playback and discard queued stale audio on interruption.
+5. Execute typed proposals after permission, argument and policy validation. Serialize session state updates and enforce idempotency. Return the authoritative result promptly, including current confirmed facts and the outcome. Request a continuation once the provider reply ends and the tool results are ready.
+6. Keep spoken eligibility and finalization wording guided by backend state and tool results. Verify the wording in live calls. A provider transcript supports diagnosis and conversation history.
 7. On completion, hangup, timeout or failure, cancel tasks, close provider and transport, persist final outcome and usage, release reservation; upload consented recordings before marking available.
 
 ## Reliability and scaling
