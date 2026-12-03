@@ -1,6 +1,7 @@
 """Bounded snapshots for admitted, authenticated voice conversations."""
 
 import json
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import cast as type_cast
@@ -94,6 +95,7 @@ async def save_progress(
     model: str | None = None,
     voice: str | None = None,
     end: ConversationEnd | None = None,
+    before_execute: Callable[[], None] | None = None,
 ) -> None:
     saved_transcripts = bounded_rows(transcripts)
     saved_events = bounded_rows(events)
@@ -137,7 +139,7 @@ async def save_progress(
         if connected_at is not None
         else ConversationRecord.status
     )
-    await db.execute(
+    statement = (
         update(ConversationRecord)
         .where(
             ConversationRecord.id == admission.id,
@@ -157,6 +159,9 @@ async def save_progress(
             voice=func.coalesce(voice, ConversationRecord.voice),
         )
     )
+    if before_execute is not None:
+        before_execute()
+    await db.execute(statement)
 
 
 async def mark_stale(db: AsyncSession, scope: ColumnElement[bool]) -> bool:
