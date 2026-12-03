@@ -112,11 +112,12 @@ class AudioRate:
 class Turn:
     item: str
     stage: str
+    number: int
     transcript_seen: bool = False
     first_audio_sent: bool = False
     stopped_at: float | None = None
     tool_rounds: int = 0
-    terminal_followed_up: bool = False
+    terminal_attempts: int = 0
     recovered_empty_reply: bool = False
 
 
@@ -217,6 +218,7 @@ class Conversation:
         self.farewell_id: str | None = None
         self.terminating = False
         self.finishing = False
+        self.terminal_receipt: int | None = None
         self.audio_failed = False
         self.output_blocked = False
         self.delivery_limited = False
@@ -263,6 +265,20 @@ class Conversation:
             while not self.terminating:
                 event = await self.events.get()
                 if isinstance(event, VoiceError):
+                    if self.engine.end_reason == "policy" and event.code in {
+                        "provider_disconnected",
+                        "provider_response_failed",
+                    }:
+                        if any(
+                            response.origin == "terminal_continuation"
+                            and response.done
+                            and response.audio_started
+                            and not response.stale
+                            for response in self.responses.values()
+                        ):
+                            continue
+                        await self.finish_without_farewell()
+                        continue
                     raise event
                 if isinstance(event, ReplyDeadline):
                     if event.generation == self.reply_generation:
@@ -284,6 +300,9 @@ class Conversation:
                             status="delivered",
                         )
                         self.capture_receipt = None
+                    if event.id == self.terminal_receipt:
+                        self.terminating = True
+                        break
                     if event.id == self.playback_receipt and self.silence_timer is None:
                         self.silence_timer = self.spawn(self.wait_for_silence(event.id))
                     continue
@@ -344,6 +363,8 @@ class Conversation:
                     break
                 if isinstance(event, (SpeechStarted, BrowserInterrupt)):
                     await self.interrupt(event)
+                    if self.engine.end_reason == "policy":
+                        self.terminating = True
                     continue
                 if isinstance(event, SpeechStopped):
                     await self.speech_stopped(event)
@@ -602,7 +623,7 @@ class Conversation:
                     self.engine.close("limit")
                     self.terminating = True
                     return
-                turn = Turn(event.item, self.engine.state.stage)
+                turn = Turn(event.item, self.engine.state.stage, len(self.turns) + 1)
                 self.turns[event.item] = turn
                 self.current_turn = turn
                 if self.capture is not None:
@@ -624,6 +645,7 @@ class Conversation:
                 "capture_delivery", id=self.capture_receipt[1], status="interrupted"
             )
             self.capture_receipt = None
+        self.terminal_receipt = None
         retired = []
         for response in self.responses.values():
             if response.stale or (response.finalized and response.audio_finished):
@@ -875,6 +897,8 @@ class Conversation:
             "capture_latency",
             id=_identifier("response-", response.id),
             has_turn=stopped_at is not None,
+            turn_number=turn.number if turn else None,
+            has_ingress=frame.received_at is not None,
             **metrics,
         )
 
@@ -936,7 +960,12 @@ class Conversation:
             response = await self.ensure_response(event.id)
         if response is None or response.done:
             return
-        if event.failed and not response.stale and not self.demo_ending:
+        if (
+            event.failed
+            and not response.stale
+            and not self.demo_ending
+            and self.engine.end_reason != "policy"
+        ):
             raise VoiceError(
                 "provider_response_failed",
                 "The voice provider could not generate a reply.",
@@ -999,6 +1028,18 @@ class Conversation:
             response.audio_finished = True
             receipt = {}
             if (
+                self.engine.end_reason == "policy"
+                and response.origin == "terminal_continuation"
+            ):
+                self.playback_sequence += 1
+                self.terminal_receipt = self.playback_sequence
+                receipt["playback_id"] = self.terminal_receipt
+                if self.capture is not None:
+                    self.capture_receipt = (
+                        self.terminal_receipt,
+                        _identifier("response-", response.id),
+                    )
+            elif (
                 response.success
                 and self.audio_output.empty()
                 and not response.tools
@@ -1113,24 +1154,39 @@ class Conversation:
         self.terminating = True
 
     async def finish_terminal(self, response: Response) -> None:
-        if self.terminating or not self.can_follow_up(response):
-            self.spawn(self.finish_after_playback())
+        if self.terminating:
             return
         turn = response.turn
-        if turn is not None and not turn.terminal_followed_up:
-            turn.terminal_followed_up = True
-            await self.create_follow_up(
-                response,
-                tool_choice="none",
-                instructions=self.state_continuation(),
-                origin="terminal_continuation",
-            )
+        if response.origin == "terminal_continuation" and response.audio_started:
+            return
+        if (
+            turn is None
+            or not self.can_follow_up(response)
+            or turn.terminal_attempts >= 2
+        ):
+            await self.finish_without_farewell()
+            return
+        turn.terminal_attempts += 1
+        if turn.terminal_attempts == 1:
             self.spawn(self.terminal_watchdog())
-            return
-        if not response.audio_started and not response.tools:
-            await self.fail_audio()
-            return
-        self.spawn(self.finish_after_playback())
+        await self.create_follow_up(
+            response,
+            tool_choice="none",
+            instructions=self.state_continuation(
+                "Speak only one short, warm farewell appropriate to the validated outcome. "
+                "Do not call a tool, ask a question, or make a new commitment."
+            ),
+            origin="terminal_continuation",
+        )
+        self.clear_reply_wait()
+
+    async def finish_without_farewell(self) -> None:
+        await self.emit(
+            "notice",
+            code="closing_audio_unconfirmed",
+            message="The call ended before Asha’s goodbye could be confirmed.",
+        )
+        await self.events.put(PlaybackDone())
 
     async def wait_for_tools(self, response: Response) -> None:
         await asyncio.gather(*(run.result_sent.wait() for run in response.tools))
@@ -1233,7 +1289,7 @@ class Conversation:
     async def terminal_watchdog(self) -> None:
         await asyncio.sleep(TERMINAL_WATCHDOG_SECONDS)
         if not self.terminating and not self.finishing:
-            self.spawn(self.finish_after_playback())
+            await self.finish_without_farewell()
 
     async def finish_after_playback(self) -> None:
         if self.finishing or self.terminating:
@@ -1262,7 +1318,7 @@ class Conversation:
                 or (turn is not None and self.current_turn is not turn)
             ):
                 payload = self.tool_payload(run.name, None, "stale_turn")
-            elif not response.allow_tools:
+            elif self.engine.end_reason == "policy" or not response.allow_tools:
                 payload = self.tool_payload(run.name, None, "tool_unavailable")
             elif turn is None or turn.stopped_at is None or self.speech_active:
                 payload = self.tool_payload(run.name, None, "no_completed_turn")
