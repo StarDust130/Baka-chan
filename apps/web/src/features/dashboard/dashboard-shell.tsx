@@ -303,7 +303,7 @@ function HireMeCard({ onDismiss }: { onDismiss: () => void }) {
 
        <h2>Love this MVP?</h2>
 
-<p>Let's work together.</p>
+<p>Let&apos;s work together.</p>
 
         <a
           className="dashboard-hire-card__link"
