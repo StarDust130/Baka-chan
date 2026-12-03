@@ -38,7 +38,22 @@ export type BrowserAudioDiagnostics = {
   renderedBytes: number;
   queuedFrames: number;
   queuedBytes: number;
+  queuedMs: number;
+  lastChunkIntervalMs: number | undefined;
+  lastChunkDurationMs: number | undefined;
+  underruns: number;
+  underrunMs: number;
 };
+
+type PlaybackEvent =
+  | { type: "ack" | "cleared" | "idle"; generation: number }
+  | {
+      type: "playing";
+      generation: number;
+      frame: number;
+      underrunFrames: number;
+      queuedSamples: number;
+    };
 
 type VoiceOptions = {
   voice?: string;
@@ -150,7 +165,12 @@ export class VoiceConnection {
   private queuedBytes: number[] = [];
   private totalQueued = 0;
   private lastRenderAt?: number;
-  private firstPacketAt?: number;
+  private firstPacket?: { receivedAt: number; contextTime: number };
+  private lastPacketAt?: number;
+  private lastChunkIntervalMs?: number;
+  private lastChunkDurationMs?: number;
+  private underruns = 0;
+  private underrunMs = 0;
   private speechStoppedAt?: number;
   private activity?: VoiceActivity;
   private outputPending = false;
@@ -444,6 +464,7 @@ export class VoiceConnection {
     this.stopConnectionProbes();
     this.phase = "ending";
     this.callbacks.status(this.phase);
+    void this.recording?.capture?.stop();
     this.releaseMicrophone();
     this.clearPlayback();
     this.sendControl("end");
@@ -503,9 +524,17 @@ export class VoiceConnection {
       return;
     }
     // Branch from the existing mic and post-volume playback only.
-    const capture = CallRecording.start(this.context, this.source, this.gain);
+    const capture = CallRecording.start(this.context, this.source, this.gain, () =>
+      this.callbacks.recordingStatus?.("saving"),
+    );
     this.recording = { id, capture };
     this.callbacks.recordingStatus?.(capture ? "recording" : "unavailable");
+    if (capture) {
+      void capture.finished.then(() => {
+        if (this.recording?.capture === capture && !this.endRequested)
+          this.finishRecording();
+      });
+    }
   }
 
   private finishRecording() {
@@ -522,15 +551,15 @@ export class VoiceConnection {
       );
       return;
     }
-    const stopped = recording.capture.stop(!this.sawEnd || this.sawError);
-    this.callbacks.recordingStatus?.("saving");
+    const stopped = recording.capture.stop();
+    const incomplete = !this.sawEnd || this.sawError;
     void stopped
       .then(async (result) => {
         const status = result
           ? await uploadCallRecording(
               recordCall.apiBase,
               recording.id,
-              result,
+              { ...result, partial: result.partial || incomplete },
               getToken,
             )
           : "failed";
@@ -638,7 +667,8 @@ export class VoiceConnection {
     this.queuedBytes = [];
     this.totalQueued = 0;
     this.lastRenderAt = undefined;
-    this.firstPacketAt = undefined;
+    this.firstPacket = undefined;
+    this.lastPacketAt = undefined;
     this.playing = false;
     this.playbackClearing = true;
     this.updateSpeakerGain();
@@ -675,6 +705,11 @@ export class VoiceConnection {
       ...this.counts,
       queuedFrames: this.queuedBytes.length,
       queuedBytes: this.totalQueued,
+      queuedMs: Math.round((this.totalQueued / (2 * playbackRate)) * 1_000),
+      lastChunkIntervalMs: this.lastChunkIntervalMs,
+      lastChunkDurationMs: this.lastChunkDurationMs,
+      underruns: this.underruns,
+      underrunMs: Math.round(this.underrunMs),
     });
   }
 
@@ -723,7 +758,7 @@ export class VoiceConnection {
     }, 80);
   }
 
-  private onPlayback(data: { type: string; generation: number }) {
+  private onPlayback(data: PlaybackEvent) {
     if (data.generation !== this.generation || this.disposed) return;
     if (data.type === "cleared") {
       this.playbackClearing = false;
@@ -742,8 +777,24 @@ export class VoiceConnection {
       clearTimeout(this.turnDeadline);
       this.playing = true;
       this.setActivity("speaking");
-      if (this.firstPacketAt !== undefined) {
-        const renderedAt = performance.now();
+      if (data.underrunFrames && this.context) {
+        const duration = (data.underrunFrames / this.context.sampleRate) * 1_000;
+        this.underruns++;
+        this.underrunMs += duration;
+        this.callbacks.event({
+          type: "browser_metrics",
+          playback_underrun_ms: Math.round(duration),
+          playback_resume_queue_ms: Math.round(
+            (data.queuedSamples / playbackRate) * 1_000,
+          ),
+        });
+      } else if (this.firstPacket && this.context) {
+        const receiveToRender = Math.max(
+          0,
+          (data.frame / this.context.sampleRate - this.firstPacket.contextTime) *
+            1_000,
+        );
+        const renderedAt = this.firstPacket.receivedAt + receiveToRender;
         const speechStopToRender =
           this.speechStoppedAt === undefined
             ? undefined
@@ -754,7 +805,7 @@ export class VoiceConnection {
           1_000;
         this.callbacks.event({
           type: "browser_metrics",
-          receive_to_render_ms: Math.round(renderedAt - this.firstPacketAt),
+          receive_to_render_ms: Math.round(receiveToRender),
           speech_stop_received_to_render_ms:
             speechStopToRender === undefined
               ? undefined
@@ -767,8 +818,9 @@ export class VoiceConnection {
             (this.context?.outputLatency ?? 0) * 1_000,
           ),
         });
-        this.firstPacketAt = this.speechStoppedAt = undefined;
+        this.speechStoppedAt = undefined;
       }
+      this.firstPacket = undefined;
     }
     if (data.type === "idle") {
       this.playing = false;
@@ -883,8 +935,22 @@ export class VoiceConnection {
         );
         return;
       }
-      if (!this.firstPacketAt && !this.queuedBytes.length && !this.playing)
-        this.firstPacketAt = performance.now();
+      const first = !this.firstPacket && !this.queuedBytes.length && !this.playing;
+      if (first || this.callbacks.diagnostics) {
+        const receivedAt = performance.now();
+        if (first && this.context)
+          this.firstPacket = { receivedAt, contextTime: this.context.currentTime };
+        if (this.callbacks.diagnostics) {
+          this.lastChunkIntervalMs =
+            this.lastPacketAt === undefined
+              ? undefined
+              : Math.round(receivedAt - this.lastPacketAt);
+          this.lastChunkDurationMs = Math.round(
+            (data.byteLength / (2 * playbackRate)) * 1_000,
+          );
+          this.lastPacketAt = receivedAt;
+        }
+      }
       this.queuedBytes.push(data.byteLength);
       this.totalQueued += data.byteLength;
       this.playback?.port.postMessage({ type: "audio", pcm: data }, [data]);
@@ -987,6 +1053,8 @@ export class VoiceConnection {
     if (event.type === "output_started") {
       this.pendingPlaybackId = undefined;
       this.outputPending = true;
+      this.lastPacketAt = undefined;
+      this.playback?.port.postMessage({ type: "stream" });
       if (!this.playing) this.setActivity("thinking");
     }
     if (event.type === "output_finished") {
