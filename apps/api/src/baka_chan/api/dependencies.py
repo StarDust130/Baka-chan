@@ -1,11 +1,13 @@
 import asyncio
+import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from math import isfinite
 from time import time
-from typing import Annotated
+from typing import Annotated, cast
 
 import httpx
+from clerk_backend_api import Clerk
 from clerk_backend_api.security.authenticaterequest import authenticate_request_async
 from clerk_backend_api.security.types import (
     AuthenticateRequestOptions,
@@ -37,12 +39,39 @@ class ClerkSession:
     session_id: str
     expires_at: float
 
+    @property
+    def user_id(self) -> str:
+        return self.access.user_id
+
     def same_principal(self, other: "ClerkSession") -> bool:
         return (
             self.session_id == other.session_id
             and self.access.user_id == other.access.user_id
             and self.access.organization_id == other.access.organization_id
         )
+
+
+@dataclass(frozen=True)
+class ClerkUser:
+    user_id: str
+    session_id: str
+    expires_at: float
+    name: str | None = None
+
+    def same_principal(self, other: "ClerkUser") -> bool:
+        return self.session_id == other.session_id and self.user_id == other.user_id
+
+
+_NAME = re.compile(r"[^\w .'’\-]", re.UNICODE)
+
+
+def clerk_display_name(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    name = " ".join(value.split())
+    if not name or len(name) > 80 or _NAME.search(name):
+        return None
+    return name
 
 
 def unauthorized() -> HTTPException:
@@ -53,7 +82,9 @@ def unauthorized() -> HTTPException:
     )
 
 
-async def verify_clerk_session(connection: HTTPConnection, token: str) -> ClerkSession:
+async def verified_claims(
+    connection: HTTPConnection, token: str
+) -> tuple[dict[str, object], float]:
     if not token or len(token) > 8192 or not token.isascii() or not token.isprintable():
         raise unauthorized()
     options: AuthenticateRequestOptions | None = connection.app.state.clerk_options
@@ -94,6 +125,11 @@ async def verify_clerk_session(connection: HTTPConnection, token: str) -> ClerkS
         or not claims["sid"].startswith("sess_")
     ):
         raise unauthorized()
+    return claims, expires_at
+
+
+async def verify_clerk_session(connection: HTTPConnection, token: str) -> ClerkSession:
+    claims, expires_at = await verified_claims(connection, token)
     org = claims.get("org_id")
     role = claims.get("org_role")
     if (
@@ -111,10 +147,41 @@ async def verify_clerk_session(connection: HTTPConnection, token: str) -> ClerkS
         isinstance(permissions, list) and "org:agents:manage" in permissions
     )
     return ClerkSession(
-        OrganizationAccess(claims["sub"], org, role, can_manage),
-        claims["sid"],
+        OrganizationAccess(cast(str, claims["sub"]), org, role, can_manage),
+        cast(str, claims["sid"]),
         expires_at,
     )
+
+
+async def verify_clerk_user(connection: HTTPConnection, token: str) -> ClerkUser:
+    claims, expires_at = await verified_claims(connection, token)
+    if claims.get("sts") not in (None, "active"):
+        raise HTTPException(403, "An active Clerk session is required")
+    name = clerk_display_name(claims.get("name")) or clerk_display_name(
+        claims.get("full_name")
+    )
+    return ClerkUser(
+        cast(str, claims["sub"]), cast(str, claims["sid"]), expires_at, name
+    )
+
+
+async def fetch_clerk_user_name(connection: HTTPConnection, user_id: str) -> str | None:
+    settings: Settings = connection.app.state.settings
+    if settings.clerk_secret_key is None:
+        return None
+    try:
+        async with asyncio.timeout(5):
+            async with Clerk(
+                bearer_auth=settings.clerk_secret_key.get_secret_value(),
+                timeout_ms=4000,
+            ) as clerk:
+                user = await clerk.users.get_async(user_id=user_id)
+    except Exception:
+        return None
+    full_name = " ".join(
+        part.strip() for part in (user.first_name, user.last_name) if part
+    )
+    return clerk_display_name(full_name)
 
 
 async def get_organization(
