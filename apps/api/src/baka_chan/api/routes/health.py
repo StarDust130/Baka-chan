@@ -37,6 +37,10 @@ class HealthStatus(BaseModel):
     version: str
 
 
+class ReadinessStatus(HealthStatus):
+    embeddings: Literal["ready", "degraded", "lexical", "external"]
+
+
 @router.get("/health")
 async def health(request: Request) -> HealthStatus:
     """Check whether the API process is responsive."""
@@ -44,7 +48,7 @@ async def health(request: Request) -> HealthStatus:
 
 
 @router.get("/ready", responses={503: {"model": ErrorResponse}})
-async def readiness(request: Request) -> HealthStatus:
+async def readiness(request: Request) -> ReadinessStatus:
     """Check that the database supports the current API schema."""
     engine: AsyncEngine | None = request.app.state.engine
     if engine is None:
@@ -62,4 +66,13 @@ async def readiness(request: Request) -> HealthStatus:
             error_type=type(exc).__name__,
         )
         raise DatabaseUnavailable() from None
-    return HealthStatus(status="ready", version=request.app.version)
+    provider = request.app.state.settings.embedding_provider
+    if provider == "fastembed":
+        embeddings = (
+            "ready" if request.app.state.embeddings.model is not None else "degraded"
+        )
+    else:
+        embeddings = "lexical" if provider == "lexical" else "external"
+    return ReadinessStatus(
+        status="ready", version=request.app.version, embeddings=embeddings
+    )
