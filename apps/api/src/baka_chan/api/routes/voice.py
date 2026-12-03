@@ -73,7 +73,13 @@ METRIC_FIELDS = {
         "verification_ms",
         "session_inference_tokens",
     ),
-    "first_audio": ("native_audio_ready_ms", "first_audio_ms"),
+    "first_audio": (
+        "native_audio_ready_ms",
+        "first_audio_ms",
+        "audio_ingress_to_send_ms",
+        "speech_stop_to_provider_audio_ms",
+        "provider_generation_ms",
+    ),
     "usage_limit": ("inference_tokens",),
 }
 
@@ -213,6 +219,8 @@ class PublicVoiceSocket:
             if self.diagnostics:
                 ready["session_id"] = str(self.session_id)
             await self.socket.send_json(ready)
+        elif kind == "pong":
+            await self.socket.send_json({"type": kind, "id": payload.get("id")})
         elif kind == "notice":
             await self.socket.send_json(
                 {key: payload[key] for key in ("type", "code", "message")}
@@ -241,7 +249,13 @@ class PublicVoiceSocket:
             "output_finished",
             "interrupted",
         ):
-            await self.socket.send_json({"type": kind})
+            event: dict[str, object] = {"type": kind}
+            if (
+                kind == "output_finished"
+                and type(receipt := payload.get("playback_id")) is int
+            ):
+                event["playback_id"] = receipt
+            await self.socket.send_json(event)
 
 
 def is_authentication_frame(frame: Message) -> bool:
