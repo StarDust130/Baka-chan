@@ -22,7 +22,7 @@ export default function Page() {
         </section>
         <section>
           <h2>Voice processing and recordings</h2>
-          <p>During a call, your microphone audio is sent to the realtime AI provider so the agent can respond. If you opt in before a signed-in call and recording is available, your browser records both sides and uploads the audio after the call to private Supabase Storage. Recording consent controls the saved audio. Call processing and signed-in conversation history are separate.</p>
+          <p>During a call, your microphone audio is sent to the realtime AI provider so the agent can respond. By starting a signed-in call after the disclosure, you agree to recording when it is available. Your browser records your unmuted microphone and the assistant audio it plays, then uploads the recording to private Supabase Storage. Keep the page open until the upload finishes.</p>
         </section>
         <section>
           <h2>Access to saved calls</h2>
