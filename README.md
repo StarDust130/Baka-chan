@@ -62,7 +62,7 @@ flowchart TD
 
 A modular monolith with explicit boundaries. No separate server per agent. No dependency on a particular telephony provider inside the runtime. No arbitrary code execution from agent configuration.
 
-**AI understands and communicates. Software validates and controls critical decisions.**
+Customer audio streams continuously to Qwen, and the API forwards Qwen's audio through a bounded sender. Qwen handles conversation, language, interruptions and tool proposals. The backend executes permitted tools, returns their results promptly, and owns validated state and business decisions.
 
 Read the [architecture](docs/ARCHITECTURE.md) and [runtime design](docs/AGENT_RUNTIME.md) for details.
 
@@ -230,9 +230,9 @@ pnpm install --frozen-lockfile
 pnpm --filter @baka-chan/web dev
 ```
 
-Open `http://localhost:3000/demo/loan-agent` and select **Start call**. The public Aangan demo uses synthetic information and simulated outcomes. Calls have a 30-minute maximum. The call interface gives a one-minute warning and Asha closes near the deadline. Voice usage and turn limits can end a call earlier. Set `EMPIRIO_MODEL=qwen3-8-omni-flash-realtime` and the server-side `EMPIRIOLABS_API_KEY` in `apps/api/.env`. Clerk is used for private routes.
+Open `http://localhost:3000/demo/loan-agent` and select **Start call**. The public Aangan demo uses synthetic information and simulated outcomes. Calls have a 30-minute maximum. The call interface gives a one-minute warning and Asha closes near the deadline. Voice usage and turn limits can end a call earlier. Adjust the server-side `VOICE_MAX_INFERENCE_TOKENS` setting when changing the spending allowance. Its default is 300,000 provider-reported tokens per call. Set `EMPIRIO_MODEL=qwen3-8-omni-flash-realtime` and the server-side `EMPIRIOLABS_API_KEY` in `apps/api/.env`. Clerk is used for private routes.
 
-On Linux, choose the physical microphone if the system default is a loopback. During a development call, open **Session diagnostics** and check that RMS and peak rise when you speak. Microphone and voice selections apply when you start the next call. See the [Phase 0–4 audit](docs/AUDIT_PHASES_0_4.md) for actual results and limitations.
+On Linux, choose the physical microphone if the system default is a loopback. During a development call, open **Session diagnostics** and check that RMS and peak rise when you speak. During microphone acceptance, check that short answers produce a reply, interrupt Asha mid-sentence, and listen for repeated questions or an unrequested language switch. Confirm that qualification wording follows the validated result. Microphone and voice selections apply when you start the next call. See the [Phase 0–4 audit](docs/AUDIT_PHASES_0_4.md) for actual results and limitations.
 
 ## 🗺️ Roadmap
 
