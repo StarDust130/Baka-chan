@@ -6,6 +6,7 @@ const captureSamples = 320;
 const captureWindow = 8;
 const playbackPreroll = 1440;
 const playbackRecovery = 480;
+const recoverySettleSeconds = 0.005;
 
 class MicrophoneProcessor extends AudioWorkletProcessor {
   constructor() {
@@ -143,9 +144,9 @@ class PlaybackProcessor extends AudioWorkletProcessor {
       const target = this.underrunFrames ? playbackRecovery : playbackPreroll;
       this.idleFrames += output.length;
       if (
-        this.queued < target &&
-        this.idleFrames < (target * sampleRate) / playbackRate &&
-        !this.draining
+        !this.draining &&
+        ((this.underrunFrames && this.idleFrames <= recoverySettleSeconds * sampleRate) ||
+          (this.queued < target && this.idleFrames < (target * sampleRate) / playbackRate))
       ) {
         if (this.underrunFrames) this.underrunFrames += output.length;
         return true;
