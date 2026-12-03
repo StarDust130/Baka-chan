@@ -58,6 +58,27 @@ async def test_slow_progress_drains_before_atomic_terminal_retry(monkeypatch) ->
             {"id": "2", "speaker": "assistant", "text": "नमस्ते, how are you?"},
         )
         current.observe("capture_delivery", {"id": "2", "status": "delivered"})
+        current.observe(
+            "capture_latency",
+            {
+                "id": "2",
+                "has_turn": True,
+                "turn_number": 3,
+                "has_ingress": True,
+                "first_audio_ms": 430,
+                "audio_ingress_to_send_ms": 36,
+            },
+        )
+        current.observe(
+            "capture_latency",
+            {
+                "id": "2",
+                "has_turn": False,
+                "has_ingress": False,
+                "first_audio_ms": 0,
+                "audio_ingress_to_send_ms": 0,
+            },
+        )
         finishing = asyncio.create_task(
             current.finish(
                 lap_definition(),
@@ -80,12 +101,25 @@ async def test_slow_progress_drains_before_atomic_terminal_retry(monkeypatch) ->
     assert factory.call_count == 3
     failed_db.commit.assert_awaited_once()
     retry_db.commit.assert_awaited_once()
-    for db in (failed_db, retry_db):
+    for failed_attempts, db in enumerate((failed_db, retry_db)):
         db.execute.assert_awaited_once()
         snapshot = db.execute.await_args.args[0].compile().params
         assert snapshot["status"] == "completed"
         assert snapshot["transcript_complete"] is True
         assert snapshot["facts"] == {"test": {"value": "value", "confirmed": True}}
+        assert snapshot["metrics"] == {
+            "first_audio_ms": 430,
+            "average_response_latency_ms": 430,
+            "response_latency_samples": 1,
+            "response_observations": [
+                {
+                    "turn_number": 3,
+                    "response_latency_ms": 430,
+                    "audio_forwarding_ms": 36,
+                }
+            ],
+            "persistence_failed_attempts": failed_attempts,
+        }
         assert [row["text"] for row in snapshot["transcripts"]] == [
             "नमस्ते",
             "नमस्ते, how are you?",
