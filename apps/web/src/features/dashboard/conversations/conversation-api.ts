@@ -31,6 +31,7 @@ export type Transcript = {
   turn_id?: string | null;
   response_id?: string | null;
   delivery?: string;
+  transcription_status?: "completed" | "unreliable" | "failed";
   recording_start_ms?: number;
   recording_end_ms?: number;
 };
