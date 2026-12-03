@@ -67,6 +67,18 @@ class FakeBrowser:
                 elif event.get("type") == kind:
                     return event
 
+    async def drain_playback(self) -> None:
+        finished = await self.expect("output_finished")
+        assert isinstance(finished, dict)
+        self.input.put_nowait(
+            {
+                "type": "websocket.receive",
+                "text": json.dumps(
+                    {"type": "playback_drained", "id": finished["playback_id"]}
+                ),
+            }
+        )
+
     def command(self, command: str) -> None:
         self.input.put_nowait(
             {"type": "websocket.receive", "text": json.dumps({"type": command})}
@@ -192,6 +204,20 @@ def test_voice_prompt_keeps_stage_in_dynamic_context() -> None:
     assert "prefer Hindi or English" not in opening_instructions(definition)
     assert "Initial validated stage" not in instructions
     assert "Next useful question" not in instructions
+
+
+def test_hinglish_prompt_uses_devanagari_and_unambiguous_terminal_rule() -> None:
+    definition = lap_definition("hi-Latn")
+    instructions = voice_instructions(definition, definition.allowed_tools)
+
+    assert "write every Hindi word in Devanagari" in instructions
+    assert "मैं समझ गई" in instructions
+    assert "जी, एक second, मैं check कर रही हूँ" in instructions
+    assert "Ji, ek second" not in instructions
+    assert "Seventy-five lakh rupees" in instructions
+    assert "Fifteen years" in instructions
+    assert "Saying goodbye alone does not end the call" not in instructions
+    assert "A natural goodbye is a request to end" in instructions
 
 
 def test_normalize_event_maps_native_audio_transcripts_tools_and_usage() -> None:
@@ -587,7 +613,10 @@ async def test_native_audio_without_a_started_event_is_still_delivered() -> None
 
 
 @pytest.mark.asyncio
-async def test_end_session_tool_is_validated_and_goodbye_audio_finishes() -> None:
+@pytest.mark.parametrize("closing", ["normal", "tool_only", "manual", "empty"])
+async def test_end_session_tool_is_validated_and_goodbye_audio_finishes(
+    closing: str,
+) -> None:
     engine, provider, browser, task = await start()
     try:
         await complete_opening(provider, browser)
@@ -603,10 +632,54 @@ async def test_end_session_tool_is_validated_and_goodbye_audio_finishes() -> Non
         assert engine.state.outcome == "declined"
         assert engine.end_reason == "policy"
 
+        if closing in {"tool_only", "empty"}:
+            provider.emit(
+                ResponseStarted("empty-closing"),
+                ToolCall(
+                    "empty-closing",
+                    "unexpected",
+                    "end_session",
+                    '{"reason":"declined"}',
+                ),
+                ResponseDone("empty-closing", True, {"total_tokens": 2}),
+            )
+            await wait_until(lambda: len(provider.create_requests) == 3)
+
+        if closing == "manual":
+            browser.command("end")
+            assert isinstance(await browser.expect("ended"), dict)
+            await asyncio.wait_for(task, 3)
+            assert engine.state.outcome == "declined"
+            return
+        if closing == "empty":
+            provider.emit(
+                ResponseStarted("closing"),
+                ResponseDone("closing", True, {"total_tokens": 1}),
+            )
+            notice = await browser.expect("notice")
+            assert isinstance(notice, dict)
+            assert notice["code"] == "closing_audio_unconfirmed"
+            await browser.expect("ended")
+            await asyncio.wait_for(task, 3)
+            assert len(provider.create_requests) == 3
+            assert engine.state.outcome == "declined"
+            return
+
         provider.emit(
             ResponseStarted("closing"),
             AudioFrame("closing", b"\x06\x00"),
             ResponseDone("closing", True, {"total_tokens": 2}),
+        )
+        finished = await browser.expect("output_finished")
+        assert isinstance(finished, dict)
+        assert not task.done()
+        browser.input.put_nowait(
+            {
+                "type": "websocket.receive",
+                "text": json.dumps(
+                    {"type": "playback_drained", "id": finished["playback_id"]}
+                ),
+            }
         )
         ended = await browser.expect("ended")
         assert ended == {
@@ -838,6 +911,7 @@ async def test_rejected_tools_recover_and_qualification_uses_only_confirmed_fact
             ResponseDone("goodbye", True, {"total_tokens": 2}),
         )
         assert await browser.expect("audio") == b"\x43\x00"
+        await browser.drain_playback()
         assert await browser.expect("ended") == {
             "type": "ended",
             "reason": "policy",
@@ -1267,6 +1341,7 @@ async def test_disqualification_continuation_uses_validated_result() -> None:
             ResponseDone("goodbye", True, {"total_tokens": 2}),
         )
         assert await browser.expect("audio") == b"\x11\x00"
+        await browser.drain_playback()
         await browser.expect("ended")
     finally:
         await stop(task)
@@ -1369,6 +1444,7 @@ async def test_decline_ends_call_from_each_stage(stage: str) -> None:
             ResponseDone("goodbye", True, {"total_tokens": 1}),
         )
         await browser.expect("audio")
+        await browser.drain_playback()
         ended = cast(dict[str, object], await browser.expect("ended"))
         assert ended["outcome"] == "declined"
     finally:
