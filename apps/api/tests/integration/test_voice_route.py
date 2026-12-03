@@ -1,6 +1,7 @@
 import asyncio
 import json
 from collections.abc import Callable, Iterator
+from threading import Event as ThreadEvent
 from uuid import UUID
 
 import pytest
@@ -724,9 +725,20 @@ def test_voice_keeps_streaming_when_conversation_database_write_fails(
     from baka_chan.voice import capture
 
     failures: list[UUID] = []
+    blocked = ThreadEvent()
+    release = asyncio.Event()
+    admission_expired = False
 
     async def unavailable(db, start):
+        nonlocal admission_expired
         failures.append(start.id)
+        if len(failures) == 1:
+            blocked.set()
+            try:
+                async with asyncio.timeout(5):
+                    await release.wait()
+            except TimeoutError:
+                admission_expired = True
         raise TimeoutError
 
     async def simulate(socket, engine, definition, settings, **kwargs):
@@ -738,13 +750,20 @@ def test_voice_keeps_streaming_when_conversation_database_write_fails(
         await socket.send_json({"type": "ended", "reason": "cancelled"})
 
     monkeypatch.setattr(capture, "create_conversation", unavailable)
+    monkeypatch.setattr(capture, "FINAL_RETRY_SECONDS", 0)
     monkeypatch.setattr(voice, "run_voice", simulate)
     with voice_client.websocket_connect(
         f"{AGENTS}/demo/aangan/voice", headers=ORIGIN
     ) as socket:
         socket.send_json({"type": "auth", "token": clerk_token("no-org")})
         ready = socket.receive_json()
-        socket.send_bytes(b"\x00\x01")
-        assert socket.receive_bytes() == b"\x00\x01"
-        assert socket.receive_json()["reason"] == "cancelled"
-    assert failures and set(failures) == {UUID(ready["conversation_id"])}
+        try:
+            assert blocked.wait(2)
+            socket.send_bytes(b"\x00\x01")
+            assert socket.receive_bytes() == b"\x00\x01"
+            assert socket.receive_json()["reason"] == "cancelled"
+            assert not admission_expired
+        finally:
+            assert voice_client.portal is not None
+            voice_client.portal.call(release.set)
+    assert failures == [UUID(ready["conversation_id"])] * (capture.FINAL_ATTEMPTS + 1)
