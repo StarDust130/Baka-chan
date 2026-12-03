@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from baka_chan.agents.schemas import AgentDefinition, StructuredField, VersionRead
-from baka_chan.engine.session import CollectionPolicy, Event, Rejected, Session
+from baka_chan.engine.session import CollectionPolicy, Event, Rejected, Session, State
 from baka_chan.policies.lap import CAP, LapPolicy, lap_definition
 from baka_chan.policies.prompt import lap_turn, prompt_context
 
@@ -239,3 +239,22 @@ def test_conflicting_answer_needs_independent_evidence():
         act(s, "handoff")
     assert propose("turn-2").stage == "ready"
     assert act(s, "handoff").outcome == "qualified"
+
+
+def test_correction_cannot_reuse_conflicting_evidence():
+    s = interested()
+    collect(s, **VALID)
+
+    def correct(value: int, evidence: str) -> State:
+        proposal = event(
+            s,
+            "collect_information",
+            answers={"tenure": {"value": value, "confirmed": True, "correction": True}},
+        )
+        return s.apply(proposal.model_copy(update={"evidence_id": evidence}))
+
+    assert correct(7, "turn-correction").stage == "ready"
+    assert correct(5, "turn-correction").stage == "ask:tenure"
+    with pytest.raises(Rejected):
+        act(s, "handoff")
+    assert correct(5, "turn-confirmation").stage == "ready"
