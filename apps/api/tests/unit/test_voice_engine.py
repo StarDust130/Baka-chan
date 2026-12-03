@@ -220,6 +220,16 @@ def test_hinglish_prompt_uses_devanagari_and_unambiguous_terminal_rule() -> None
     assert "A natural goodbye is a request to end" in instructions
 
 
+def test_normalize_transcript_failure_and_provider_language() -> None:
+    assert normalize_event(
+        {
+            "type": "conversation.item.input_audio_transcription.failed",
+            "item_id": "caller",
+            "language": "zh",
+        }
+    ) == Transcript("caller", "", True, failed=True, language="zh")
+
+
 def test_normalize_event_maps_native_audio_transcripts_tools_and_usage() -> None:
     assert normalize_event(
         {"type": "input_audio_buffer.speech_started", "item_id": "item-1"}
@@ -1447,5 +1457,44 @@ async def test_decline_ends_call_from_each_stage(stage: str) -> None:
         await browser.drain_playback()
         ended = cast(dict[str, object], await browser.expect("ended"))
         assert ended["outcome"] == "declined"
+    finally:
+        await stop(task)
+
+
+@pytest.mark.asyncio
+async def test_tool_reply_waits_for_busy_response_then_recovers_without_replaying() -> (
+    None
+):
+    _, provider, browser, task = await start()
+    try:
+        await complete_opening(provider, browser)
+        provider.emit(
+            SpeechStarted("caller"),
+            SpeechStopped("caller"),
+            Transcript("caller", "Yes, this is Demo Customer.", True),
+            ResponseStarted("tool"),
+            ResponseStarted("busy"),
+            ToolCall("tool", "verify", "verify_customer", '{"answer":true}'),
+            ResponseDone("tool", True, {"total_tokens": 1}),
+        )
+        await wait_until(lambda: len(provider.results) == 1)
+        assert provider.results[0][1]["accepted"]
+        assert len(provider.create_requests) == 1
+        provider.emit(ResponseDone("busy", True, {"total_tokens": 1}))
+        await wait_until(lambda: len(provider.create_requests) == 2)
+        provider.emit(
+            ResponseStarted("reply"), ResponseDone("reply", False, {}, failed=True)
+        )
+        await wait_until(lambda: len(provider.create_requests) == 3)
+        assert provider.create_requests[-1]["tool_choice"] == "none"
+        provider.emit(
+            ResponseStarted("retry"),
+            AudioFrame("retry", b"\x10\x00"),
+            ResponseDone("retry", True, {"total_tokens": 1}),
+        )
+        await browser.expect("audio")
+        await browser.expect("output_finished")
+        assert len(provider.results) == 1
+        assert not task.done()
     finally:
         await stop(task)
