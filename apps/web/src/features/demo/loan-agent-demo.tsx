@@ -400,6 +400,7 @@ const MUTED_CIRCLE =
 export function CallControls({
   state,
   microphoneMuted = false,
+  startDescriptionId,
   onStartCall,
   onToggleMicrophone,
   onEndCall,
@@ -407,6 +408,7 @@ export function CallControls({
   state: LoanCallState;
   microphoneMuted?: boolean;
   speakerMuted?: boolean;
+  startDescriptionId?: string;
   onStartCall?: () => void;
   onToggleMicrophone?: () => void;
   onToggleSpeaker?: () => void;
@@ -429,6 +431,7 @@ export function CallControls({
             onClick={onStartCall}
             disabled={!onStartCall}
             aria-label={startLabel}
+            aria-describedby={startDescriptionId}
             className={START_CALL_CLASS}
           >
             <PhoneCall aria-hidden="true" size={20} />
@@ -549,8 +552,7 @@ const initialDiagnostics = {
   sessionId: null as string | null,
 };
 
-const recordingLabels: Record<RecordingStatus, string> = {
-  recording: "Recording this call",
+const recordingLabels: Record<Exclude<RecordingStatus, "recording">, string> = {
   saving: "Saving recording…",
   saved: "Recording saved",
   partial: "Partial recording saved",
@@ -628,8 +630,8 @@ export function LoanAgentDemo({
   const callSounds = useCallSounds();
   const pendingStart = useRef<symbol | null>(null);
   const recordingAttempt = useRef<symbol | null>(null);
-  const [recordingConsent, setRecordingConsent] = useState(false);
   const [recordingStatus, setRecordingStatus] = useState<RecordingStatus | null>(null);
+  const [showRecordingNotice, setShowRecordingNotice] = useState(false);
   const orbLevelSink = useRef<((microphone: number, speaker: number) => void) | null>(null);
   const [callState, setCallState] = useState<LoanCallState>("idle");
   const [connectionQuality, setConnectionQuality] =
@@ -651,6 +653,9 @@ export function LoanAgentDemo({
   const connected = connectedStates.includes(callState);
   const inCall =
     connected || callState === "connecting" || callState === "ending";
+  const recordingDisclosureId = isSignedIn && !inCall
+    ? "loan-recording-disclosure"
+    : undefined;
   const statusLabel =
     callState === "listening" && microphoneMuted
       ? "Microphone muted"
@@ -665,15 +670,20 @@ export function LoanAgentDemo({
     },
     [],
   );
+  useEffect(() => {
+    if (!showRecordingNotice) return;
+    const timer = setTimeout(() => setShowRecordingNotice(false), 3_000);
+    return () => clearTimeout(timer);
+  }, [showRecordingNotice]);
 
   async function startCall() {
     if (connection.current || pendingStart.current) return;
     const attempt = Symbol("call-start");
     pendingStart.current = attempt;
     recordingAttempt.current = attempt;
-    const recordThisCall = Boolean(isSignedIn && recordingConsent);
-    setRecordingConsent(false);
+    const recordThisCall = isSignedIn === true;
     setRecordingStatus(null);
+    setShowRecordingNotice(false);
     setCallState("connecting");
     if (showDiagnostics) {
       setStartedAt(Date.now());
@@ -703,7 +713,9 @@ export function LoanAgentDemo({
     let terminalNotice: string | null = null;
     const session = new VoiceConnection({
       recordingStatus: (status) => {
-        if (recordingAttempt.current === attempt) setRecordingStatus(status);
+        if (recordingAttempt.current !== attempt) return;
+        setRecordingStatus(status);
+        setShowRecordingNotice(status === "recording");
       },
       status: (status) => {
         if (connection.current !== session) return;
@@ -1006,6 +1018,12 @@ export function LoanAgentDemo({
                     <span aria-hidden="true" />
                   </span>
                 )}
+                {recordingStatus === "recording" && (
+                  <span className="loan-recording-indicator">
+                    <span className="loan-recording-dot" aria-hidden="true" />
+                    Recording
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -1037,6 +1055,7 @@ export function LoanAgentDemo({
             <CallControls
               state={callState}
               microphoneMuted={microphoneMuted}
+              startDescriptionId={recordingDisclosureId}
               onStartCall={startCall}
               onToggleMicrophone={() => {
                 connection.current?.setMuted(!microphoneMuted);
@@ -1044,24 +1063,26 @@ export function LoanAgentDemo({
               }}
               onEndCall={endCall}
             />
-            {recordingStatus && (
+            {recordingStatus && recordingStatus !== "recording" && (
               <p className="text-xs text-ink-muted" role="status">
                 {recordingLabels[recordingStatus]}
               </p>
             )}
-            {isSignedIn && !inCall && (
-              <label className="flex items-center justify-center gap-2 text-xs text-ink-muted">
-                <input
-                  type="checkbox"
-                  checked={recordingConsent}
-                  onChange={(event) => setRecordingConsent(event.target.checked)}
-                  className="accent-accent"
-                />
-                Record and save this call
-              </label>
+            {recordingDisclosureId && (
+              <p id={recordingDisclosureId} className="loan-recording-disclosure">
+                By starting a call, you agree to audio recording when available and to saving the transcript.
+                {" "}<Link href="/privacy">Privacy policy</Link>
+              </p>
             )}
             {phone && !inCall ? <PhoneCallOption phone={phone} /> : null}
           </div>
+
+          {showRecordingNotice && (
+            <div className="loan-recording-toast" role="status">
+              <span className="loan-recording-dot" aria-hidden="true" />
+              This call is being recorded. Audio and transcripts will be saved securely.
+            </div>
+          )}
 
           {showDiagnostics && (
             <details className="loan-experience__diagnostics mt-5 w-full max-w-75 border-t border-ink/10 pt-3 text-left text-xs text-ink-muted">
@@ -1156,8 +1177,18 @@ export function LoanAgentDemo({
                     </dd>
                     <dt>Playback queue</dt>
                     <dd>
-                      {audioDiagnostics.queuedFrames} frames /{" "}
-                      {audioDiagnostics.queuedBytes} B
+                      Up to {audioDiagnostics.queuedMs} ms
+                    </dd>
+                    <dt>Latest audio chunk</dt>
+                    <dd>
+                      {audioDiagnostics.lastChunkDurationMs ?? "—"} ms audio /{" "}
+                      {audioDiagnostics.lastChunkIntervalMs ?? "—"} ms since
+                      previous
+                    </dd>
+                    <dt>Playback underruns</dt>
+                    <dd>
+                      {audioDiagnostics.underruns} /{" "}
+                      {audioDiagnostics.underrunMs} ms total
                     </dd>
                   </>
                 )}
