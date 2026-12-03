@@ -24,6 +24,8 @@ export function SiteFooter() {
             <a href="#platform">Platform</a>
             <a href="#how-it-works">How it works</a>
             <Link href="/dashboard/playground">Playground</Link>
+            <Link href="/privacy">Privacy Policy</Link>
+            <Link href="/terms">Terms of Service</Link>
             <a
               href="https://github.com/StarDust130/baka-chan"
               target="_blank"
