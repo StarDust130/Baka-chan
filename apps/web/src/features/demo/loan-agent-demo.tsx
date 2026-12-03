@@ -252,8 +252,7 @@ export function CallVisualizer({
   );
 }
 
-// Local phone cues only. The dial cue finishes before microphone capture starts;
-// the hang-up cue runs after VoiceConnection has disposed its audio resources.
+// Local phone cues follow the connection and disconnection events.
 function useCallSounds() {
   const audio = useRef<AudioContext | null>(null);
   const active = useRef<OscillatorNode[]>([]);
@@ -338,6 +337,12 @@ function useCallSounds() {
   }, []);
 
   return {
+    prepare: () => {
+      try {
+        if (!audio.current || audio.current.state === "closed") audio.current = new AudioContext();
+        if (audio.current.state === "suspended") void audio.current.resume().catch(() => {});
+      } catch { /* Calls can proceed without sound. */ }
+    },
     playStart: () => play("start"),
     playEnd: () => { void play("end"); },
     stop,
@@ -690,8 +695,7 @@ export function LoanAgentDemo({
     setAgentAudioLevel(0);
     setSilentInput(false);
 
-    // Do not send the dial sound into the live microphone.
-    await callSounds.playStart();
+    callSounds.prepare();
     if (pendingStart.current !== attempt) return;
     pendingStart.current = null;
 
@@ -709,8 +713,8 @@ export function LoanAgentDemo({
             setCallState(status);
             break;
           case "ready":
-            // No local tone during active microphone capture.
             wasConnected = true;
+            void callSounds.playStart();
             setConnectedAt(Date.now());
             setCallState("listening");
             break;
