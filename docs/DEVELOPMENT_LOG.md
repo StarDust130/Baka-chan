@@ -245,3 +245,9 @@ Configured Supabase PostgreSQL reported revision `0005_conversations`, TLS, and 
 Created the missing private hosted `call-recordings` bucket. A synthetic WebM sent through the local recording API with an isolated database and test identity returned 200 twice, retained the expected object reference, downloaded byte-for-byte through signed playback, and returned 404 for another owner. The synthetic object was removed. Browser recording tests additionally exercised two-speaker audio, mute, interruption, renewal, missing MediaRecorder, and upload retries. Hosted storage smoke did not use a live Clerk or Qwen session.
 
 Backend: 159 passed in isolated PostgreSQL with the pinned model. Chromium: 23 passed. Ruff, format check, Pyright, frontend typecheck, and diff whitespace check passed. Live acoustic quality and provider timing remain to be checked with the steps in `TESTING.md`.
+
+### 2026-12-04 — Require sign-in for Asha calls
+
+The public Asha page now waits for Clerk and opens a confirmation dialog for signed-out visitors. Call startup uses the authenticated socket only, and the legacy anonymous Asha socket rejects connections before provider setup. The sign-in action uses the existing demo return route.
+
+Isolated PostgreSQL suite: 157 passed. Ruff, Ruff formatting, Pyright and frontend typechecking passed. Frontend lint reported two existing dashboard warnings and zero errors. The Chromium suite passed the sign-in gate, authenticated voice and recording checks. The jitter benchmark reported an extra 2 ms gap in a different variant on the full run and focused rerun. Live Clerk sign-in was not exercised.
