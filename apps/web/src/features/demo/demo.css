@@ -401,14 +401,14 @@
 
 
 .loan-sign-in-dialog {
-  width: min(360px, calc(100% - 32px));
+  width: min(390px, calc(100% - 32px));
   max-height: calc(100dvh - 32px);
   margin: auto;
-  padding: 28px 28px 30px;
+  padding: 36px 32px 38px;
   overflow: auto;
   border: 1px solid var(--line);
-  border-radius: 24px;
-  background: var(--surface);
+  border-radius: 28px;
+  background: radial-gradient(ellipse at 50% 12%, color-mix(in oklab, var(--accent) 10%, transparent), transparent 56%), var(--surface);
   color: var(--fg);
   box-shadow: 0 24px 80px rgb(0 0 0 / .24);
   text-align: center;
@@ -417,9 +417,10 @@
 .loan-sign-in-dialog::backdrop { background: rgb(0 0 0 / .5); }
 .loan-sign-in-dialog__mascot {
   display: block;
-  width: 112px;
+  width: 150px;
   height: auto;
-  margin: 0 auto 12px;
+  margin: 0 auto 18px;
+  animation: loan-mascot-float 4s ease-in-out infinite;
 }
 .loan-sign-in-dialog h2 {
   margin: 0;
@@ -433,10 +434,13 @@
   font-size: .9rem;
   line-height: 1.5;
 }
+@keyframes loan-mascot-float {
+  50% { transform: translateY(-5px); }
+}
 @keyframes loan-dialog-enter {
   from { opacity: 0; transform: translateY(8px) scale(.98); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .loan-sign-in-dialog[open] { animation: none; }
+  .loan-sign-in-dialog[open], .loan-sign-in-dialog__mascot { animation: none; }
 }
