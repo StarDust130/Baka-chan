@@ -17,7 +17,11 @@ from websockets.exceptions import WebSocketException
 from baka_chan.agents.schemas import AgentDefinition
 from baka_chan.core.config import Settings
 from baka_chan.engine.session import Session
-from baka_chan.policies.prompt import TOOL_DESCRIPTIONS, voice_instructions
+from baka_chan.policies.prompt import (
+    DEMO_CUSTOMER,
+    TOOL_DESCRIPTIONS,
+    voice_instructions,
+)
 from baka_chan.policies.voice import redact
 from baka_chan.voice.conversation import run_conversation
 from baka_chan.voice.protocol import (
@@ -503,7 +507,11 @@ async def run_voice(
                     and engine.organization == "public-aangan-demo"
                 )
                 await realtime.initialize(
-                    voice_instructions(definition, engine.permitted_tools),
+                    voice_instructions(
+                        definition,
+                        engine.permitted_tools,
+                        customer_name=engine.customer_name or DEMO_CUSTOMER,
+                    ),
                     tools,
                     language,
                     voice,
