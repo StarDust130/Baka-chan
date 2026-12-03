@@ -21,7 +21,10 @@ def session_mock() -> MagicMock:
 
 
 @pytest.mark.asyncio
-async def test_slow_progress_drains_before_atomic_terminal_retry(monkeypatch) -> None:
+@pytest.mark.parametrize("transcription_status", ["completed", "unreliable"])
+async def test_slow_progress_drains_before_atomic_terminal_retry(
+    monkeypatch, transcription_status: str
+) -> None:
     monkeypatch.setattr(capture, "FINAL_RETRY_SECONDS", 0)
     progress_started = asyncio.Event()
     release_progress = asyncio.Event()
@@ -49,7 +52,14 @@ async def test_slow_progress_drains_before_atomic_terminal_retry(monkeypatch) ->
     )
     current.observe("ready", {})
     current.observe(
-        "capture_transcript", {"id": "1", "speaker": "user", "text": "नमस्ते"}
+        "capture_transcript",
+        {
+            "id": "1",
+            "speaker": "user",
+            "text": "नमस्ते",
+            "transcription_status": transcription_status,
+            "provider_language": "hi",
+        },
     )
     async with asyncio.timeout(2):
         await progress_started.wait()
@@ -105,7 +115,7 @@ async def test_slow_progress_drains_before_atomic_terminal_retry(monkeypatch) ->
         db.execute.assert_awaited_once()
         snapshot = db.execute.await_args.args[0].compile().params
         assert snapshot["status"] == "completed"
-        assert snapshot["transcript_complete"] is True
+        assert snapshot["transcript_complete"] is (transcription_status == "completed")
         assert snapshot["facts"] == {"test": {"value": "value", "confirmed": True}}
         assert snapshot["metrics"] == {
             "first_audio_ms": 430,
@@ -124,8 +134,19 @@ async def test_slow_progress_drains_before_atomic_terminal_retry(monkeypatch) ->
             "नमस्ते",
             "नमस्ते, how are you?",
         ]
+        assert (
+            snapshot["transcripts"][0]["transcription_status"] == transcription_status
+        )
+        assert snapshot["transcripts"][0]["provider_language"] == "hi"
     assert logger.warning.call_args.kwargs["phase"] == "commit"
     assert logger.info.call_args.kwargs["attempt"] == 2
+    assert logger.info.call_args.kwargs["phase_ms"].keys() == {
+        "snapshot_prepare",
+        "pool_acquisition",
+        "snapshot_sql",
+        "commit",
+        "session_cleanup",
+    }
     assert current.worker.done()
 
 
