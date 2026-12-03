@@ -37,7 +37,7 @@ from baka_chan.voice.voices import QWEN_VOICE_NAMES
 
 ENDPOINT = "wss://api.empiriolabs.ai/v1/realtime"
 DEFAULT_MODEL = "qwen3-8-omni-flash-realtime"
-TURN_DETECTION = "semantic_vad"
+TURN_DETECTION = "server_vad"
 NETWORK_TIMEOUT = 8
 MAX_PROVIDER_MESSAGE = 131_072
 MAX_OUTPUT_FRAME = 48_000
@@ -275,10 +275,6 @@ class EmpirioRealtime:
         self.trace_synthetic = False
         self._log = logger
 
-    @property
-    def automatic_responses(self) -> bool:
-        return True
-
     async def initialize(
         self,
         instructions: str,
@@ -302,7 +298,6 @@ class EmpirioRealtime:
                     "tools": tools,
                     "turn_detection": {
                         "type": TURN_DETECTION,
-                        "silence_duration_ms": 600,
                         "create_response": True,
                     },
                     "input_audio_transcription": transcription,
@@ -388,10 +383,8 @@ class EmpirioRealtime:
             response["instructions"] = instructions
         await self._send({"type": "response.create", "response": response})
 
-    async def cancel(self, response_id: str) -> None:
-        # Qwen interrupts generation when the caller speaks. Do not send an
-        # unsupported cancel event for a model profile that has not verified it.
-        return None
+    # EmpirioLabs Qwen cancels on caller speech. Its endpoint rejects
+    # response.cancel and conversation.item.truncate as unsupported.
 
     async def events(self) -> AsyncGenerator[ProviderEvent]:
         try:
@@ -510,9 +503,7 @@ async def run_voice(
                     and engine.organization == "public-aangan-demo"
                 )
                 await realtime.initialize(
-                    voice_instructions(
-                        definition, engine.state, engine.permitted_tools
-                    ),
+                    voice_instructions(definition, engine.permitted_tools),
                     tools,
                     language,
                     voice,
