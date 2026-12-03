@@ -357,12 +357,15 @@ def test_public_demo_uses_only_packaged_agent_and_has_start_limits(
         _settings,
         *,
         voice_override,
+        public_demo,
     ):
         started.append(engine.id)
         assert engine.organization == voice.PUBLIC_ORGANIZATION
         assert engine.agent_id == voice.AANGAN_AGENT_ID
         assert definition.language == "hi-Latn"
         assert voice_override == "Tina"
+        assert public_demo is True
+        assert voice.PUBLIC_CALL_SECONDS == 1800
         assert definition.max_session_seconds == voice.PUBLIC_CALL_SECONDS
         assert engine.seconds_remaining <= voice.PUBLIC_CALL_SECONDS
         await socket.send_json({"type": "transcript", "text": "private"})
@@ -414,7 +417,10 @@ def test_public_catalog_and_call_voice_share_the_provider_allowlist(
     assert entries["Liora Mira"]["description"]
     assert "gender" not in entries["Liora Mira"]
 
-    async def simulate(socket, _engine, _definition, _settings, *, voice_override):
+    async def simulate(
+        socket, _engine, _definition, _settings, *, voice_override, public_demo
+    ):
+        assert public_demo is True
         calls.append(voice_override)
 
     monkeypatch.setattr(voice, "run_voice", simulate)
