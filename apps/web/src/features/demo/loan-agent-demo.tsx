@@ -893,7 +893,7 @@ export function LoanAgentDemo({
       },
     });
     connection.current = session;
-    void session.start(apiBase, aanganPath, getToken, undefined, {
+    void session.start(apiBase, aanganPath, (options) => getToken(options), undefined, {
       reportPlaybackDrain: true,
     });
   }
