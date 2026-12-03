@@ -1,19 +1,16 @@
-import { Experience } from "../../features/landing/experience";
-import { FinalCta } from "../../features/landing/final-cta";
 import { Hero } from "../../features/landing/hero";
-import { HowItWorks } from "../../features/landing/how-it-works";
-import { SiteFooter } from "../../features/landing/site-footer";
 import { SiteHeader } from "../../features/landing/site-header";
+import { SiteFooter } from "../../features/landing/site-footer";
+import { MarketingSections } from "../../features/landing/marketing-sections";
+import "../../features/landing/marketing.css";
 
 export default function Page() {
   return (
-    <div className="landing">
+    <div className="landing baka-marketing">
       <SiteHeader />
       <main id="main">
         <Hero />
-        <Experience />
-        <HowItWorks />
-        <FinalCta />
+        <MarketingSections />
       </main>
       <SiteFooter />
     </div>
