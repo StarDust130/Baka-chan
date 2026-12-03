@@ -22,6 +22,7 @@
     "@types/react-dom": "^19.3.0",
     "eslint": "^9.39.5",
     "eslint-config-next": "16.4.6",
+    "playwright": "1.62.1",
     "postcss": "^8.5.23",
     "prettier": "^3.10.1",
     "shadcn": "^4.23.1",
@@ -32,6 +33,7 @@
     "dev": "next dev",
     "build": "next build",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test:browser": "node --test tests/voice-browser.test.mjs"
   }
 }
