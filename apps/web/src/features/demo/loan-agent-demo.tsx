@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { useAuth } from "@clerk/nextjs";
 import "./demo.css";
 import type { RecordingStatus } from "../../app/call-recording";
@@ -633,8 +634,8 @@ export function LoanAgentDemo(props: LoanAgentDemoProps) {
 }
 
 function ClerkLoanAgentDemo(props: LoanAgentDemoProps) {
-  const { isSignedIn, getToken } = useAuth();
-  return <LoanAgentDemoContent {...props} isSignedIn={isSignedIn} getToken={getToken} />;
+  const { isLoaded, isSignedIn, getToken } = useAuth();
+  return <LoanAgentDemoContent {...props} isSignedIn={isLoaded ? isSignedIn : undefined} getToken={getToken} />;
 }
 
 function LoanAgentDemoContent({
@@ -646,6 +647,7 @@ function LoanAgentDemoContent({
 }: LoanAgentDemoProps & LoanAgentAuth) {
   const showDiagnostics =
     diagnosticsRequested && process.env.NODE_ENV === "development";
+  const signInDialog = useRef<HTMLDialogElement>(null);
   const connection = useRef<VoiceConnection | null>(null);
   const callSounds = useCallSounds();
   const pendingStart = useRef<symbol | null>(null);
@@ -697,7 +699,11 @@ function LoanAgentDemoContent({
   }, [showRecordingNotice]);
 
   async function startCall() {
-    if (connection.current || pendingStart.current) return;
+    if (isSignedIn === undefined || connection.current || pendingStart.current) return;
+    if (!isSignedIn || !getToken) {
+      signInDialog.current?.showModal();
+      return;
+    }
     const attempt = Symbol("call-start");
     pendingStart.current = attempt;
     recordingAttempt.current = attempt;
@@ -925,12 +931,10 @@ function LoanAgentDemoContent({
       },
     });
     connection.current = session;
-    const tokenProvider = isSignedIn && getToken
-      ? (options: { skipCache: true }) => getToken(options)
-      : undefined;
+    const tokenProvider = (options: { skipCache: true }) => getToken(options);
     void session.start(
       apiBase,
-      tokenProvider ? "/agents/demo/aangan" : "/agents/public/aangan",
+      "/agents/demo/aangan",
       tokenProvider,
       undefined,
       { reportPlaybackDrain: true, recordingConsent: recordThisCall },
@@ -951,6 +955,17 @@ function LoanAgentDemoContent({
   return (
     <div className="loan-experience flex min-h-dvh flex-col bg-canvas text-ink antialiased"
       data-call-state={callState}>
+      <dialog ref={signInDialog} className="loan-sign-in-dialog" aria-labelledby="loan-sign-in-title" aria-describedby="loan-sign-in-description">
+        <Image className="loan-sign-in-dialog__mascot" src="/artwork/characters/mascot-red-scarf.png" alt="" width={150} height={142} />
+        <h2 id="loan-sign-in-title">Let&apos;s get you connected.</h2>
+        <p id="loan-sign-in-description">Sign in to talk with Asha and access your saved conversations.</p>
+        <div className="flex flex-wrap justify-center gap-2">
+          <Link href="/sign-in?demo=1" className="btn">Sign in to continue</Link>
+          <form method="dialog">
+            <button className="btn btn--ghost">Not now</button>
+          </form>
+        </div>
+      </dialog>
       <header className="loan-demo-header shrink-0">
         <div className="mx-auto flex min-h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
           <Link
@@ -1076,7 +1091,7 @@ function LoanAgentDemoContent({
               state={callState}
               microphoneMuted={microphoneMuted}
               startDescriptionId={recordingDisclosureId}
-              onStartCall={startCall}
+              onStartCall={isSignedIn === undefined ? undefined : startCall}
               onToggleMicrophone={() => {
                 connection.current?.setMuted(!microphoneMuted);
                 setMicrophoneMuted(!microphoneMuted);
