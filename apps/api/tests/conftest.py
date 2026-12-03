@@ -1,5 +1,5 @@
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -45,8 +45,8 @@ def app(request: pytest.FixtureRequest, embedding_provider: str) -> FastAPI:
     )
 
 
-@pytest_asyncio.fixture
-async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+@pytest.fixture
+def clerk_token(app: FastAPI) -> Callable[[str], str]:
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     public = key.public_key().public_bytes(
         serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
@@ -59,18 +59,23 @@ async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     org = "org_" + uuid4().hex
     other = "org_" + uuid4().hex
 
-    async def sign(request: httpx.Request) -> None:
-        alias = request.headers.get("Authorization", "").removeprefix("Bearer ")
-        if not alias or alias == "invalid":
-            return
+    def token(
+        alias: str,
+        *,
+        expires_in: int = 360,
+        user: str | None = None,
+        session: str = "sess_fixture",
+    ) -> str:
+        if alias == "invalid":
+            return alias
         now = int(datetime.now(UTC).timestamp())
         claims = {
-            "sub": f"user_{alias}",
+            "sub": f"user_{user or alias}",
             "iss": "https://other.example" if alias == "wrong-issuer" else ISSUER,
-            "sid": "sess_fixture",
+            "sid": session,
             "azp": "https://other.example" if alias == "wrong-origin" else PARTY,
             "iat": now - 120,
-            "exp": now - 60 if alias == "expired" else now + 360,
+            "exp": now - 60 if alias == "expired" else now + expires_in,
             "v": 2,
             "sts": "pending" if alias == "pending" else "active",
         }
@@ -82,9 +87,19 @@ async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
         if alias == "manager":
             claims["fea"] = "o:agents"
             claims["o"].update({"per": "manage", "fpm": "1"})
-        request.headers["Authorization"] = (
-            f"Bearer {jwt.encode(claims, key, algorithm='RS256')}"
-        )
+        return jwt.encode(claims, key, algorithm="RS256")
+
+    return token
+
+
+@pytest_asyncio.fixture
+async def client(
+    app: FastAPI, clerk_token: Callable[[str], str]
+) -> AsyncIterator[httpx.AsyncClient]:
+    async def sign(request: httpx.Request) -> None:
+        alias = request.headers.get("Authorization", "").removeprefix("Bearer ")
+        if alias:
+            request.headers["Authorization"] = f"Bearer {clerk_token(alias)}"
 
     async with (
         app.router.lifespan_context(app),
