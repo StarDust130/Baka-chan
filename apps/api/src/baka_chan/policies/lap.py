@@ -33,8 +33,8 @@ FIELDS = {
 CHOICES = {
     "property_type": {"residential", "commercial", "industrial", "agricultural"},
     "ownership": {"sole", "joint"},
-    "occupation": {"salaried", "self-employed"},
-    "income_mode": {"bank", "cash", "mixed"},
+    "occupation": {"salaried", "self-employed", "unemployed"},
+    "income_mode": {"bank", "cash", "mixed", "no_income"},
 }
 
 
@@ -141,7 +141,8 @@ class LapPolicy(CollectionPolicy):
         if (
             values.get("property_type") == "agricultural"
             or values.get("original_documents") is False
-            or values.get("income_mode") == "cash"
+            or values.get("occupation") == "unemployed"
+            or values.get("income_mode") in {"cash", "no_income"}
             or isinstance(tenure, int)
             and not 3 <= tenure <= 15
         ):
