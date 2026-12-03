@@ -49,7 +49,7 @@ AANGAN_AGENT_ID = UUID("4cbd0c21-628a-4e4a-aaf3-75b6ac65d38c")
 AANGAN_VERSION = 1
 AUTH_MESSAGE_LIMIT = 9216
 AUTH_RENEWAL_LEAD_SECONDS = 15
-PUBLIC_CALL_SECONDS = 180
+PUBLIC_CALL_SECONDS = 30 * 60
 PUBLIC_START_WINDOW = 60
 PUBLIC_START_LIMIT = 12
 PUBLIC_IP_START_LIMIT = 3
@@ -521,6 +521,7 @@ async def serve_voice(
                                 snapshot.definition,
                                 settings,
                                 voice_override=voice_override,
+                                public_demo=public,
                             )
     except WebSocketDisconnect:
         pass
