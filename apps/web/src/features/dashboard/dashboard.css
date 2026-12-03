@@ -689,8 +689,7 @@
   padding: 0;
 }
 
-.dashboard-sidebar--collapsed
-.dashboard-account-control__avatar {
+.dashboard-sidebar--collapsed .dashboard-account-control__avatar {
   width: 30px;
   height: 30px;
   flex-basis: 30px;
@@ -710,152 +709,146 @@
 
 .dashboard-hire-card {
   position: relative;
-  display: grid;
-  grid-template-columns: 38px minmax(0, 1fr);
-  align-items: start;
-  gap: 0 9px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+  border: 1px solid rgba(128, 128, 128, 0.18);
+  border-radius: 14px;
+  background: rgba(128, 128, 128, 0.04);
   overflow: hidden;
-  padding: 10px;
-  border: 1px solid
-    color-mix(in oklab, var(--accent) 18%, var(--dashboard-line));
-  border-radius: 10px;
-  background: color-mix(
-    in oklab,
-    var(--dashboard-card-surface) 94%,
-    var(--accent)
-  );
-  color: var(--fg);
   transition:
-    border-color 170ms ease,
-    background-color 170ms ease,
-    box-shadow 170ms ease;
-}
-
-.dashboard-hire-card::before {
-  position: absolute;
-  inset: 0 0 auto;
-  height: 2px;
-  background: repeating-linear-gradient(
-    90deg,
-    var(--accent) 0 5px,
-    transparent 5px 8px
-  );
-  content: "";
-  opacity: 0.45;
-  pointer-events: none;
+    border-color 200ms ease,
+    background 200ms ease;
 }
 
 .dashboard-hire-card:hover {
-  border-color: color-mix(in oklab, var(--accent) 38%, var(--dashboard-line));
-  box-shadow: 0 5px 16px color-mix(in oklab, var(--ink) 18%, transparent);
+  border-color: rgba(237, 67, 43, 0.4);
+  background: rgba(237, 67, 43, 0.025);
 }
 
 .dashboard-hire-card__art {
-  display: grid;
-  width: 38px;
-  height: 38px;
-  place-items: center;
-  overflow: hidden;
-  border-radius: 8px;
-  background: color-mix(
-    in oklab,
-    var(--accent) 9%,
-    var(--dashboard-card-surface)
-  );
-  transition: transform 170ms ease;
-}
-
-.dashboard-hire-card:hover .dashboard-hire-card__art {
-  transform: translateY(-2px) rotate(2deg);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .dashboard-hire-card__image {
-  display: block;
-  width: 36px;
-  height: 36px;
+  width: 88px;
+  height: 88px;
   object-fit: contain;
-  transition: transform 170ms ease;
-}
-
-.dashboard-hire-card:hover .dashboard-hire-card__image {
-  transform: scale(1.04);
+  border-radius: 8px;
+  user-select: none;
+  pointer-events: none;
 }
 
 .dashboard-hire-card__copy {
-  position: relative;
+  flex: 1;
   min-width: 0;
 }
 
 .dashboard-hire-card__heading {
-  position: relative;
-  display: block;
-  min-width: 0;
-  padding: 1px 20px 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
 }
 
-.dashboard-hire-card__heading h2 {
-  overflow: hidden;
-  font-size: 0.72rem;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  line-height: 1.3;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.dashboard-hire-card__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #22c55e;
 }
 
-.dashboard-hire-card__dismiss {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  display: grid;
-  width: 22px;
-  height: 22px;
-  place-items: center;
-  border-radius: 6px;
-  color: var(--text-tertiary);
-  cursor: pointer;
-  transition:
-    background-color 150ms ease,
-    color 150ms ease;
+.dashboard-hire-card__status > span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 8px #22c55660;
+  animation: hire-pulse 2s infinite;
 }
 
-.dashboard-hire-card__dismiss:hover {
-  background: var(--dashboard-hover-surface);
-  color: var(--fg);
-}
-
-.dashboard-hire-card__dismiss svg {
-  width: 13px;
-  height: 13px;
-}
-
-.dashboard-hire-card__copy > p {
-  display: -webkit-box;
-  margin-top: 5px;
-  color: var(--text-secondary);
-  font-size: 0.64rem;
+.dashboard-hire-card h2 {
+  font-size: 14px;
+  font-weight: 600;
   line-height: 1.4;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  margin: 0 0 5px;
+}
+
+.dashboard-hire-card p {
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: 0.65;
+  margin: 0 0 12px;
 }
 
 .dashboard-hire-card__link {
   display: inline-flex;
-  width: fit-content;
   align-items: center;
-  gap: 4px;
-  margin-top: 6px;
-  color: var(--accent-text);
-  font-size: 0.68rem;
-  font-weight: 650;
-  transition:
-    color 150ms ease,
-    transform 150ms ease;
+  gap: 8px;
+  padding: 7px 12px;
+  background: #ed432b;
+  color: #fff;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 150ms ease;
 }
 
 .dashboard-hire-card__link:hover {
-  transform: translateX(2px);
+  background: #d93822;
+}
+
+.dashboard-hire-card__link span {
+  transition: transform 150ms ease;
+}
+
+.dashboard-hire-card__link:hover span {
+  transform: translate(2px, -2px);
+}
+
+.dashboard-hire-card__dismiss {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.5;
+  cursor: pointer;
+}
+
+.dashboard-hire-card__dismiss:hover {
+  opacity: 1;
+  background: rgba(128, 128, 128, 0.1);
+}
+
+@keyframes hire-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-hire-card *,
+  .dashboard-hire-card {
+    animation: none;
+    transition: none;
+  }
 }
 
 .dashboard-main {
@@ -2398,11 +2391,6 @@ html[data-theme="light"] .dashboard-theme-toggle__moon {
   .dashboard-account-popover__workspace,
   .dashboard-account-popover__load-more,
   .dashboard-account-popover__action,
-  .dashboard-hire-card,
-  .dashboard-hire-card__art,
-  .dashboard-hire-card__image,
-  .dashboard-hire-card__dismiss,
-  .dashboard-hire-card__link,
   .dashboard-template__art,
   .dashboard-template__copy h3,
   .dashboard-drawer,
@@ -2423,14 +2411,6 @@ html[data-theme="light"] .dashboard-theme-toggle__moon {
 
   .dashboard-template:hover .dashboard-template__art {
     transform: none;
-  }
-
-  .dashboard-hire-card:hover,
-  .dashboard-hire-card:hover .dashboard-hire-card__art,
-  .dashboard-hire-card:hover .dashboard-hire-card__image,
-  .dashboard-hire-card__link:hover {
-    transform: none;
-    box-shadow: none;
   }
 
   .dashboard-template:hover,

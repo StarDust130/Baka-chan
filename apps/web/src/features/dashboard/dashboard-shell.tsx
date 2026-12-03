@@ -255,27 +255,58 @@ function NavigationLink({
 }
 
 function HireMeCard({ onDismiss }: { onDismiss: () => void }) {
-  return (
-    <aside className="dashboard-hire-card" aria-label="Work with the developer">
-  <picture className="dashboard-hire-card__art">
-  <source
-    srcSet="/static/start-from-scratch.png"
-    media="(prefers-reduced-motion: reduce)"
-  />
+  const email = "csyadav0513@gmail.com";
 
-  <Image
-    src="/gif/dashboard-gif/start-from-scratch.gif"
-    alt=""
-    width={160}
-    height={158}
-    className="dashboard-hire-card__image"
-    unoptimized
-    draggable={false}
-  />
-</picture>
+  const subject = "🚀 You're hired. No plot twists.";
+
+  const body = `Hey Chandrashekhar!
+
+Wow. We love what you've built.
+
+No interviews. No endless rounds. No bullshit.
+You're exactly who we've been looking for.
+
+Welcome aboard, champ. 🏆
+
+So... when can you start?`;
+
+  const hireUrl = `https://mail.google.com/mail/?${new URLSearchParams({
+    view: "cm",
+    fs: "1",
+    to: email,
+    su: subject,
+    body,
+  }).toString()}`;
+
+  return (
+    <aside
+      className="dashboard-hire-card"
+      aria-label="Work with the developer"
+    >
+      <picture className="dashboard-hire-card__art">
+        <source
+          srcSet="/static/start-from-scratch.png"
+          media="(prefers-reduced-motion: reduce)"
+        />
+
+        <img
+          src="https://media1.giphy.com/media/v1.Y2lkPTc5MGI3NjExc3l5M200b2pobDZpeGYzeDdwdDNjbDh6NHdsYXBsaGNrbmJiN3RycyZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/11lxCeKo6cHkJy/giphy.gif"
+          alt=""
+          width={88}
+          height={88}
+          className="dashboard-hire-card__image"
+          draggable={false}
+          loading="lazy"
+        />
+      </picture>
+
       <div className="dashboard-hire-card__copy">
         <div className="dashboard-hire-card__heading">
-          <h2>Like what you see?</h2>
+          <span className="dashboard-hire-card__status">
+            <span />
+            Open to work
+          </span>
+
           <AnimateIcon animateOnHover animateOnTap asChild>
             <button
               type="button"
@@ -287,10 +318,17 @@ function HireMeCard({ onDismiss }: { onDismiss: () => void }) {
             </button>
           </AnimateIcon>
         </div>
-        <p>Built by an independent developer. This is just the beginning.</p>
+
+        <h2>Imagine what I could build for you.</h2>
+
+        <p>
+          One developer. Too many ideas.
+          Currently looking for my next adventure.
+        </p>
+
         <a
           className="dashboard-hire-card__link"
-          href="https://chandrashekhar.me"
+          href={hireUrl}
           target="_blank"
           rel="noopener noreferrer"
         >
