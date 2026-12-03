@@ -836,34 +836,169 @@
   }
 }
 
+.loan-demo-header {
+  border-bottom: 1px solid var(--line);
+}
+
+.loan-call-panel {
+  display: flex;
+  width: min(100%, 32rem);
+  flex-direction: column;
+  align-items: center;
+  padding: clamp(1.25rem, 4vw, 2.25rem);
+  border: 1px solid var(--line);
+  border-radius: 1.5rem;
+  background: var(--surface);
+  text-align: center;
+  box-shadow: 0 16px 48px -40px rgb(0 0 0 / 0.45);
+}
+
+.loan-call-heading h1 {
+  font-size: clamp(1.4rem, 5.2vw, 2rem);
+  font-weight: 650;
+  letter-spacing: -0.045em;
+  line-height: 1.15;
+}
+
+.loan-call-heading p {
+  max-width: 32ch;
+  margin: 0.65rem auto 0;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.loan-call-status {
+  display: inline-flex;
+  min-height: 2rem;
+  align-items: center;
+  gap: 0.55rem;
+  margin-top: 0.75rem;
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.loan-call-status-divider {
+  width: 1px;
+  height: 0.75rem;
+  background: var(--line-strong);
+}
+
+.loan-call-stage {
+  position: relative;
+  display: grid;
+  width: 100%;
+  justify-items: center;
+  margin-block: 0.6rem 0.9rem;
+  --ld-sphere-size: min(55vw, 13rem);
+}
+
+.loan-call-stage::before {
+  position: absolute;
+  top: 50%;
+  width: calc(var(--ld-sphere-size) * 1.18);
+  max-width: 100%;
+  aspect-ratio: 1;
+  transform: translateY(-50%);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  content: "";
+  pointer-events: none;
+}
+
+.loan-call-actions {
+  display: flex;
+  max-width: 100%;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.loan-call-control-dock {
+  display: flex;
+  max-width: 100%;
+  align-items: center;
+  gap: clamp(0.5rem, 3vw, 1.25rem);
+  padding: 0.65rem clamp(0.55rem, 3vw, 1.25rem);
+  border: 1px solid var(--line);
+  border-radius: 1.15rem;
+  background: var(--surface-raised);
+}
+
+.loan-call-notice {
+  max-width: 36ch;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.loan-call-phone {
+  min-height: 2rem;
+}
+
+.loan-call-preferences {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem 0.75rem;
+  width: min(100%, 22rem);
+  margin-top: 1.25rem;
+  text-align: left;
+}
+
+.loan-call-preference {
+  display: grid;
+  min-width: 0;
+  gap: 0.3rem;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.loan-call-preference > span {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.loan-call-preference > select {
+  width: 100%;
+  min-height: 2.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  padding-inline: 0.5rem;
+  background: var(--surface-raised);
+  color: var(--color-ink);
+  text-overflow: ellipsis;
+}
+
+.loan-call-preference > select:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.loan-call-preferences-note {
+  grid-column: 1 / -1;
+  color: var(--text-secondary);
+  font-size: 0.6875rem;
+}
+
 @media (max-width: 360px) {
   .loan-demo-header > div {
-    height: auto;
-    min-height: 64px;
     flex-wrap: wrap;
     row-gap: 6px;
   }
 }
 
 @media (max-height: 700px) {
-  :root {
-    --ld-sphere-size: 180px;
-  }
-
   .loan-demo-main {
-    padding-block: 8px;
+    padding-block: 0.75rem;
   }
 
-  .voice-stage {
-    margin-block: 8px;
-  }
-
-  .voice-state-hint {
-    margin-bottom: 12px;
-  }
-
-  .phone-call-option-wrapper {
-    margin-top: 12px;
+  .loan-call-stage {
+    --ld-sphere-size: min(50vw, 11rem);
   }
 
   .loan-demo-footer {
