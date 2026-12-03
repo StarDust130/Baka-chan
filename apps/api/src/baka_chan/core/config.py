@@ -1,6 +1,6 @@
 from typing import Literal, Self
 
-from pydantic import AnyHttpUrl, Field, SecretStr, model_validator
+from pydantic import AliasChoices, AnyHttpUrl, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
@@ -54,6 +54,12 @@ class DatabaseSettings(BaseSettings):
 
 
 class Settings(DatabaseSettings):
+    empiriolabs_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("empiriolabs_api_key", "EMPIRIO_API_KEY"),
+    )
+    empirio_model: str = "qwen3-8-omni-flash-realtime"
+    empirio_voice: str = "Tina"
     embedding_provider: Literal["fastembed", "ollama", "lexical"] = "fastembed"
     embedding_model: str = Field(
         default="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
@@ -69,6 +75,9 @@ class Settings(DatabaseSettings):
     clerk_authorized_parties: list[AnyHttpUrl] = Field(default_factory=list)
     clerk_audience: str | None = None
     allowed_origins: list[AnyHttpUrl] = Field(default_factory=list)
+    voice_trace_synthetic_demo: bool = False
+    voice_max_connections: int = Field(default=8, ge=1, le=100)
+    voice_max_inference_tokens: int = Field(default=150_000, ge=1, le=10_000_000)
 
     @model_validator(mode="after")
     def validate_connections(self) -> Self:
