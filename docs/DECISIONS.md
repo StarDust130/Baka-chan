@@ -7,7 +7,7 @@ Status: decisions from product discussion; verify implementation and provider-sp
 | D01 | Modular monolith | Fast delivery and simple operations; measure before horizontal scaling |
 | D02 | Generic runtime + versioned agent definitions + approved policies | Reuse across use cases while preventing prompts from becoming unrestricted code |
 | D03 | EmpirioLabs native speech-to-speech | Existing credits and natural realtime potential; trade-off is less direct control over generated speech |
-| D04 | Qwen3.8 Omni Flash candidate for development; alternate model configurable | Budget-conscious; actual Hindi quality, event/tool compatibility and cost must be measured |
+| D04 | Qwen3.8 Omni Flash is the current model profile; future providers use the normalized voice contract | Budget-conscious; actual Hindi quality, event/tool compatibility and cost must be measured |
 | D05 | No Pipecat/LangGraph for initial native S2S implementation | Avoid unnecessary dependencies; revisit if transport or audio complexity justifies them |
 | D06 | Supabase PostgreSQL, full-text search, pgvector and private Storage | Durable data and assets on an ephemeral hosting filesystem. Search features land with the knowledge phase. |
 | D07 | Small curated text first, hybrid RAG later | Faster and cheaper for LAP; embeddings and ingestion need testing/provider choice |
@@ -54,25 +54,16 @@ The LAP demo records explicitly confirmed unemployment as `occupation=unemployed
 
 The first live EmpirioLabs path used Qwen with automatic responses disabled, mono PCM input and a text-only tool proposal followed by separately requested native audio. It compared the completed audio transcript with the approved wording before releasing buffered PCM. That approach added a transcript wait, withheld natural paraphrases and broke ordinary language switching, so it is no longer the current transport. A separate Seed TTS synthesis connection was an even earlier prototype. For knowledge, the gated path required a matching curated FAQ and otherwise abstained.
 
-### Native speech-to-speech (current)
+### Native speech-to-speech
 
-The current path uses only `qwen3-8-omni-flash-realtime` with `server_vad` and automatic responses. Ordinary speech is normalized to PCM and streamed to the browser as it arrives; the assistant transcript is used for history and diagnostics, not as a speech gate. Qwen proposes tool calls, the backend checks allowlist, permissions, revision, arguments and transcript evidence, then returns the authoritative result as a `function_call_output` and requests one continuation. The result carries the validated stage, outcome, missing fields and a safe next question. Nothing may claim a saved fact, callback, transfer, qualification or approval before that result.
+The EmpirioLabs adapter uses `qwen3-8-omni-flash-realtime` with provider-managed turn detection and automatic replies. Customer PCM streams continuously to Qwen. A bounded sender forwards generated PCM and keeps playback pacing out of the control loop. Qwen interprets speech, handles interruptions, and retains conversation and language context. The model starts in feminine everyday Hinglish and switches language only at the caller's request or with their consent.
 
-`idle_timeout_ms` (12 s) supplies a natural silence follow-up instead of fixed local lines; the second unanswered idle ends with a short goodbye. Speaking while Qwen is replying interrupts generation upstream. Locally the affected response is marked stale, its late PCM is dropped and the browser receives `output_finished`; a browser interrupt additionally clears playback. The provider transcript is still not proof of what a listener heard, and critical wording requires human acceptance.
+Qwen proposes typed tool calls. The backend checks the completed turn, tool permission, arguments, revision, and mandatory business rules. It returns the authoritative result promptly and requests one continuation. Results carry current state, confirmed and missing fields, and the validated outcome. A tool result is required before Asha describes a saved fact, callback, transfer, or eligibility outcome. Readiness requires a separate validated handoff. Asha can give a short acknowledgement for a likely slow operation while the backend runs the tool.
+
+The browser clears playback on interruption and the backend discards stale audio. Caller speech stops upstream generation on this profile. A matching playback drain receipt starts the six-second silence interval for a contextual follow-up. Separate timeouts detect stalled generation and slow tools. Transcripts provide context and diagnostics. Human listening remains the acceptance check for spoken wording.
 
 ### Public demo input, voices and latency
 
 The default Linux input can be a silent virtual device. Keep system selection under the caller’s control and offer an explicit browser microphone choice. A device change or voice choice takes effect when the user starts the next call. Keep device identifiers and audio samples out of server logs. Per-call metadata and aggregate counters support diagnosis without retaining customer speech.
 
-Deterministic direct decisions still run for complete, unambiguous cues, but they no longer choose approved wording. They update the same reducer and can end the session after the current playback. Identity, interest, cap acceptance and refusals use stage-specific cues. The complete prompt and prior versions remain in the runtime and historical report.
-
-### Phase 4 final reliability
-
-Keep Qwen's native replies and direct PCM. The opening asks only for identity. A model quote can disagree with provider ASR even when the caller's meaning is clear, so the bound final transcript governs confirmation. Status and next-step instructions accompany accepted, rejected and tentative tool outcomes. Unsupported or ambiguous wording stays unconfirmed. Fixture tests cannot establish that Qwen consistently follows these instructions in spoken replies.
-
-The 30-minute public maximum includes a short closing period. The deadline and resource limits stay server-side, and a failed socket ends the current session. A brief upload stall can recover within the existing buffer. Reopening a closed socket would create a new Qwen conversation, so callers can start a fresh call after a disconnect.
-
-
-### Model-led interpretation with semantic VAD
-
-The realtime model interprets the caller audio and sends typed tool calls. The backend uses the completed turn, permissions and the existing policy state to decide whether a tool can execute. Transcripts provide history and diagnostics. Structured decisions still require the appropriate business stage; readiness requires a separate validated handoff. Qwen-specific settings and wire events stay in the EmpirioLabs adapter. Semantic VAD replaces the vendor idle-timer path and automatic tool continuations happen when results arrive.
+The public maximum includes a short closing period. The server enforces the session deadline, turn and usage budgets. A failed socket ends the session. Opening another socket starts a fresh Qwen conversation.
