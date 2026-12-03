@@ -1077,6 +1077,7 @@ export class VoiceConnection {
     }
     if (
       event.type === "notice" &&
+      event.code !== "reply_delayed" &&
       event.code !== "demo_time_remaining" &&
       event.code !== "demo_ending" &&
       !this.playing &&
