@@ -195,20 +195,37 @@ async def read_version(
     access: Organization,
     session: Session,
 ) -> AgentVersion:
+    return await get_published_version(
+        session, access.organization_id, agent_id, version
+    )
+
+
+async def get_published_version(
+    session: Session, organization_id: str, agent_id: UUID, version: int
+) -> AgentVersion:
     snapshot = await session.scalar(
         select(AgentVersion)
         .join(Agent, Agent.id == AgentVersion.agent_id)
         .where(
-            Agent.organization_id == access.organization_id,
+            Agent.organization_id == organization_id,
             Agent.archived_at.is_(None),
             AgentVersion.agent_id == agent_id,
             AgentVersion.version == version,
-            AgentVersion.organization_id == access.organization_id,
+            AgentVersion.organization_id == organization_id,
         )
     )
     if snapshot is None:
         raise HTTPException(404, "Published version not found")
     return snapshot
+
+
+async def get_pinned_index(
+    session: Session, organization_id: str, agent_id: UUID, revision: str
+) -> Index:
+    row = await session.get(KnowledgeRevision, (organization_id, agent_id, revision))
+    if row is None:
+        raise HTTPException(404, "Knowledge revision not found")
+    return Index.build(organization_id, agent_id, Library.model_validate(row.content))
 
 
 @router.post("/{agent_id}/knowledge", status_code=201)
@@ -284,20 +301,14 @@ async def search_knowledge(
     access: Organization,
     session: Session,
 ):
-    snapshot = await read_version(agent_id, version, access, session)
+    snapshot = await get_published_version(
+        session, access.organization_id, agent_id, version
+    )
     pin = snapshot.definition.get("knowledge_revision")
     if not isinstance(pin, str):
         return {"status": "not_found", "revision": None, "sources": []}
-    row = await session.get(KnowledgeRevision, (access.organization_id, agent_id, pin))
-    if row is None:
-        raise HTTPException(404, "Knowledge revision not found")
-    library = Library.model_validate(row.content)
-    passages = await hybrid(
-        session,
-        Index.build(access.organization_id, agent_id, library),
-        body.query,
-        request.app.state.embeddings,
-    )
+    index = await get_pinned_index(session, access.organization_id, agent_id, pin)
+    passages = await hybrid(session, index, body.query, request.app.state.embeddings)
     return {
         "status": "found" if passages else "not_found",
         "revision": pin,
