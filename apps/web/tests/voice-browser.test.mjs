@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -15,6 +16,15 @@ const documentUrl = new URL("../src/app/voice-connection.ts", import.meta.url);
 const recordingUrl = new URL("../src/app/call-recording.ts", import.meta.url);
 const workletUrl = new URL("../public/voice-audio.js", import.meta.url);
 const sourceRoot = new URL("../src/", import.meta.url);
+const playbackBaseline = process.env.VOICE_PLAYBACK_BASELINE;
+
+function playbackSource(path, url) {
+  return playbackBaseline
+    ? execFileSync("git", ["show", `${playbackBaseline}:${path}`], {
+        encoding: "utf8",
+      })
+    : readFile(url, "utf8");
+}
 
 let browser;
 let server;
@@ -73,7 +83,7 @@ async function demoFixture() {
     ],
     [
       "@clerk/nextjs",
-      "exports.useAuth = () => ({ isLoaded: true, isSignedIn: false, getToken: async () => null });",
+      "exports.useAuth = () => ({ isLoaded: true, isSignedIn: window.demoSignedIn === true, getToken: async () => window.demoSignedIn ? 'test-session-token' : null });",
     ],
     ["./demo.css", ""],
     [
@@ -123,24 +133,50 @@ async function demoFixture() {
 }
 
 before(async () => {
-  const source = await readFile(documentUrl, "utf8");
+  const source = await playbackSource(
+    "apps/web/src/app/voice-connection.ts",
+    documentUrl,
+  );
   const compiled = ts.transpileModule(source, {
     compilerOptions: {
       target: ts.ScriptTarget.ES2022,
       module: ts.ModuleKind.ESNext,
     },
   }).outputText;
-  const worklet = await readFile(workletUrl, "utf8");
+  const worklet = await playbackSource(
+    "apps/web/public/voice-audio.js",
+    workletUrl,
+  );
+  const recordingSource = playbackBaseline && compiled.includes('"./call-recording"')
+    ? await playbackSource("apps/web/src/app/call-recording.ts", recordingUrl)
+    : await readFile(recordingUrl, "utf8");
   const demo = await demoFixture();
   const scripts = new Map([
     ["/voice-connection.js", compiled],
-    ["/call-recording", ts.transpileModule(await readFile(recordingUrl, "utf8"), {
+    ["/call-recording", ts.transpileModule(recordingSource, {
       compilerOptions: {
         target: ts.ScriptTarget.ES2022,
         module: ts.ModuleKind.ESNext,
       },
     }).outputText],
     ["/voice-audio.js", worklet],
+    ["/playback-probe.js", `
+      class PlaybackProbe extends AudioWorkletProcessor {
+        chunk = -1;
+        process(inputs) {
+          const samples = inputs[0]?.[0];
+          if (!samples) return true;
+          for (let i = 0; i < samples.length; i++) {
+            const chunk = Math.max(-1, Math.round(samples[i] * 32) - 4);
+            if (chunk === this.chunk) continue;
+            this.chunk = chunk;
+            this.port.postMessage({ chunk, frame: currentFrame + i });
+          }
+          return true;
+        }
+      }
+      registerProcessor("playback-probe", PlaybackProbe);
+    `],
     ["/fixture.js", demo],
   ]);
   server = createServer((request, response) => {
@@ -202,7 +238,13 @@ async function until(condition) {
   assert.fail("Timed out waiting for voice activity");
 }
 
-async function setup(t, onEvent, silentInput = false, recordingConsent = false) {
+async function setup(
+  t,
+  onEvent,
+  silentInput = false,
+  recordingConsent = false,
+  syntheticMic = false,
+) {
   const page = await browser.newPage();
   t.after(() => page.close());
   const messages = [];
@@ -215,7 +257,7 @@ async function setup(t, onEvent, silentInput = false, recordingConsent = false) 
     });
   });
   await page.goto(origin);
-  await page.evaluate(async ({ silentInput, recordingConsent }) => {
+  await page.evaluate(async ({ silentInput, recordingConsent, syntheticMic }) => {
     const { VoiceConnection } = await import("/voice-connection.js");
     window.record = {
       events: [],
@@ -231,11 +273,11 @@ async function setup(t, onEvent, silentInput = false, recordingConsent = false) 
     navigator.mediaDevices.getUserMedia = async (...args) => {
       window.record.mediaRequests.push(args[0]);
       let stream;
-      if (silentInput || recordingConsent) {
+      if (silentInput || recordingConsent || syntheticMic) {
         const context = new AudioContext();
         window.record.silentContext = context;
         const destination = context.createMediaStreamDestination();
-        const microphone = recordingConsent
+        const microphone = recordingConsent || syntheticMic
           ? new OscillatorNode(context, { frequency: 440 })
           : new ConstantSourceNode(context, { offset: 0 });
         microphone.connect(destination);
@@ -282,7 +324,7 @@ async function setup(t, onEvent, silentInput = false, recordingConsent = false) 
       window.record.contexts.push(session.context);
     };
     window.startVoice();
-  }, { silentInput, recordingConsent });
+  }, { silentInput, recordingConsent, syntheticMic });
   await until(() => peer && messages.length);
   return { page, messages, peer };
 }
@@ -672,6 +714,15 @@ test("renews before ready and retries a cached token and transient failure durin
 
 const recordingId = "6f6149dd-7c31-4a9b-8c99-922c1c50965c";
 
+function recordingMetadata(request, status) {
+  return {
+    recording_status: status,
+    recording_size: request.postDataBuffer().length,
+    recording_mime_type: request.headers()["content-type"].split(";")[0],
+    recording_duration_ms: Number(new URL(request.url()).searchParams.get("duration_ms")),
+  };
+}
+
 function tone(frequency, seconds) {
   const pcm = Buffer.alloc(Math.round(24_000 * seconds) * 2);
   for (let i = 0; i < pcm.length / 2; i++)
@@ -683,12 +734,11 @@ test("records both speakers, honors mute and playback clearing, and renews on th
   const { page, peer, messages } = await setup(t, (event, socket) => {
     if (event.type === "auth" && event.recording_consent)
       accept(socket, { conversation_id: recordingId, recording_allowed: true });
-    if (event.type === "end") send(socket, { type: "ended", reason: "user_end" });
   }, false, true);
   let upload;
   await page.route(`**/conversations/${recordingId}/recording?*`, async (route) => {
     upload = route.request();
-    await route.fulfill({ status: 200 });
+    await route.fulfill({ json: recordingMetadata(upload, "available") });
   });
   await waitForStatus(page, "ready");
   await until(() => countAudio(messages) > 6);
@@ -709,12 +759,22 @@ test("records both speakers, honors mute and playback clearing, and renews on th
   send(peer, { type: "speech_started" });
   await page.waitForFunction(() => window.record.activities.at(-1) === "listening", null, { timeout: deadline });
   await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 250)));
-  await page.evaluate(() => window.session.end());
+  const durationAtHangup = await page.evaluate(() => {
+    const duration = window.session.context.currentTime - window.session.recording.capture.started;
+    window.session.end();
+    return duration;
+  });
+  assert.equal(await page.evaluate(() => window.record.recordingStatuses.at(-1)), "saving");
+  await page.waitForTimeout(600);
+  assert.equal(upload, undefined);
+  send(peer, { type: "ended", reason: "user_end" });
   await waitForStatus(page, "ended");
   await until(() => upload);
   await assertReleased(page);
   assert.equal(upload.method(), "PUT");
   assert.equal(new URL(upload.url()).searchParams.get("partial"), "false");
+  const reportedDuration = Number(new URL(upload.url()).searchParams.get("duration_ms")) / 1_000;
+  assert.ok(Math.abs(reportedDuration - durationAtHangup) < 0.1);
   assert.match(upload.headers()["content-type"], /^audio\//);
   assert.equal(upload.headers().authorization, "Bearer refreshed-session-token");
   await until(() => page.evaluate(() => window.record.recordingStatuses.at(-1) === "saved"));
@@ -741,6 +801,7 @@ test("records both speakers, honors mute and playback clearing, and renews on th
       for (let i = 0; i + size <= data.length; i += size)
         levels.push([440, 880, 1320].map((frequency) => strength(i, frequency)));
       return {
+        duration: recording.duration,
         microphone: Math.max(...levels.map(([mic]) => mic)),
         assistant: Math.max(...levels.map(([, voice]) => voice)),
         micDuringAssistant: levels.filter(([, voice]) => voice > 0.025).map(([mic]) => mic),
@@ -752,6 +813,7 @@ test("records both speakers, honors mute and playback clearing, and renews on th
   }, Array.from(upload.postDataBuffer()));
   assert.ok(measured.microphone > 0.15, JSON.stringify(measured));
   assert.ok(measured.assistant > 0.025, JSON.stringify(measured));
+  assert.ok(Math.abs(measured.duration - reportedDuration) < 0.2, JSON.stringify(measured));
   assert.ok(measured.micDuringAssistant.every((level) => level < 0.02), JSON.stringify(measured));
   assert.ok(measured.interruptedFrames < 12, JSON.stringify(measured));
 });
@@ -764,16 +826,19 @@ test("uploads a partial recording after a disconnect and retries a temporary upl
   const attempts = [];
   await page.route(`**/conversations/${recordingId}/recording?*`, async (route) => {
     attempts.push(route.request());
-    await route.fulfill({ status: attempts.length === 1 ? 503 : 200 });
+    if (attempts.length === 1) await route.fulfill({ status: 503 });
+    else if (attempts.length === 2) await route.fulfill({ status: 200 });
+    else await route.fulfill({ json: recordingMetadata(route.request(), "partial") });
   });
   await waitForStatus(page, "ready");
   await until(() => countAudio(messages) > 10);
   peer.close({ code: 1011 });
   await waitForStatus(page, "ended");
-  await until(() => attempts.length === 2);
+  await until(() => attempts.length === 3);
   await until(() => page.evaluate(() => window.record.recordingStatuses.at(-1) === "partial"));
   assert.equal(new URL(attempts[0].url()).searchParams.get("partial"), "true");
   assert.deepEqual(attempts[0].postDataBuffer(), attempts[1].postDataBuffer());
+  assert.deepEqual(attempts[0].postDataBuffer(), attempts[2].postDataBuffer());
   await assertReleased(page);
 });
 
@@ -884,6 +949,7 @@ test("opens anonymous Aangan calls and shows private development diagnostics", a
   const startCall = page.getByRole("button", { name: "Start call" });
   await startCall.waitFor();
   assert.equal(await page.getByText("Session diagnostics").count(), 0);
+  assert.equal(await page.getByText("By starting a call", { exact: false }).count(), 0);
   assert.equal(
     await page.getByRole("button", { name: "Sign in to call" }).count(),
     0,
@@ -1033,6 +1099,48 @@ test("opens anonymous Aangan calls and shows private development diagnostics", a
   assert.equal(await page.getByRole("alert").count(), 0);
 });
 
+test("discloses signed-in recording before start and shows the indicator only during capture", async (t) => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.addInitScript(() => { window.demoSignedIn = true; });
+  const controls = [];
+  let peer;
+  await page.routeWebSocket("**/api/v1/agents/demo/aangan/voice", (socket) => {
+    peer = socket;
+    socket.onMessage((message) => {
+      if (typeof message !== "string") return;
+      const event = JSON.parse(message);
+      controls.push(event);
+      if (event.type === "end") send(socket, { type: "ended", reason: "user_end" });
+    });
+  });
+  await page.route(`**/conversations/${recordingId}/recording?*`, async (route) => {
+    await route.fulfill({ json: recordingMetadata(route.request(), "available") });
+  });
+  await page.goto(`${origin}/demo/loan-agent`);
+  const start = page.getByRole("button", { name: "Start call" });
+  await start.waitFor();
+  const disclosure = page.getByText("By starting a call", { exact: false });
+  assert.equal(await disclosure.count(), 1);
+  assert.equal(await start.getAttribute("aria-describedby"), await disclosure.getAttribute("id"));
+  assert.equal(await page.getByRole("checkbox").count(), 0);
+  await start.click();
+  await until(() => controls.find((event) => event.type === "auth"));
+  assert.equal(controls.find((event) => event.type === "auth").recording_consent, true);
+  const toast = page.getByText("This call is being recorded. Audio and transcripts will be saved securely.");
+  const indicator = page.getByText("Recording", { exact: true });
+  assert.equal(await toast.count(), 0);
+  assert.equal(await indicator.count(), 0);
+  accept(peer, { conversation_id: recordingId, recording_allowed: true });
+  await toast.waitFor();
+  await indicator.waitFor();
+  await toast.waitFor({ state: "hidden", timeout: 4_500 });
+  assert.equal(await indicator.count(), 1);
+  await page.getByRole("button", { name: "End call" }).click();
+  await page.getByText("Recording saved", { exact: true }).waitFor();
+  assert.equal(await indicator.count(), 0);
+});
+
 test("shows public call connection quality from matching WebSocket probes", async (t) => {
   const page = await browser.newPage();
   t.after(() => page.close());
@@ -1111,4 +1219,114 @@ test("shows numeric usage counters and redacts session credentials", async (t) =
     session_token: "[redacted]",
     total_tokens: "[redacted]",
   });
+});
+
+test("renders jittered PCM continuously with and without recording", async (t) => {
+  const defaultModes = ["recording off", "recording active", "recording unavailable"];
+  const baselineRecording = playbackBaseline
+    ? process.env.VOICE_PLAYBACK_RECORDING === "true"
+      ? "recording active"
+      : "recording off"
+    : undefined;
+  const modes = baselineRecording ? [baselineRecording] : defaultModes;
+  const benchmark = playbackBaseline || process.env.VOICE_PLAYBACK_BENCHMARK;
+  for (const mode of modes) {
+    await t.test(mode, async (t) => {
+      const recording = mode !== "recording off";
+      const { page, peer } = await setup(t, undefined, false, recording, true);
+      if (mode === "recording unavailable")
+        await page.evaluate(() => Object.defineProperty(window, "MediaRecorder", { value: undefined }));
+      accept(peer, recording ? { conversation_id: recordingId, recording_allowed: true } : {});
+      await waitForStatus(page, "ready");
+      if (recording)
+        assert.equal(
+          await page.evaluate(() => window.record.recordingStatuses.at(-1)),
+          mode === "recording active" ? "recording" : "unavailable",
+        );
+      await page.evaluate(async () => {
+        const { context, gain, socket } = window.session;
+        await context.audioWorklet.addModule("/playback-probe.js");
+        const probe = new AudioWorkletNode(context, "playback-probe");
+        window.playbackEdges = [];
+        window.playbackArrivals = [];
+        socket.addEventListener("message", ({ data }) => {
+          if (data instanceof ArrayBuffer)
+            window.playbackArrivals.push(context.currentTime * 1000);
+        });
+        probe.port.onmessage = ({ data }) => window.playbackEdges.push(data);
+        gain.connect(probe).connect(context.destination);
+      });
+      const devtools = benchmark ? await page.context().newCDPSession(page) : undefined;
+      const browserMetrics = async () => {
+        const snapshot = await devtools?.send("Performance.getMetrics");
+        return Object.fromEntries(snapshot?.metrics.map(({ name, value }) => [name, value]) ?? []);
+      };
+      await devtools?.send("Performance.enable");
+      const before = await browserMetrics();
+      // Each frame represents 30 ms. The 75 ms provider pause is followed by
+      // a catch-up burst at 25 and 20 ms intervals. Ordinary jitter stays
+      // inside the initial buffer. The deliberate pause can starve it briefly.
+      const offsets = [0, 30, 60, 135, 160, 180, 210, 240, 270, 300];
+      send(peer, { type: "speech_stopped" });
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      send(peer, { type: "output_started" });
+      await Promise.all(offsets.map((offset, i) => new Promise((resolve) => {
+        setTimeout(() => {
+          const pcm = Buffer.alloc(720 * 2);
+          for (let sample = 0; sample < 720; sample++)
+            pcm.writeInt16LE((i + 4) * 1024, sample * 2);
+          peer.send(pcm);
+          if (i === offsets.length - 1) send(peer, { type: "output_finished" });
+          resolve();
+        }, offset);
+      })));
+      await page.waitForFunction(
+        () => window.record.activities.at(-1) === "listening" && window.playbackEdges.at(-1)?.chunk === -1,
+        null,
+        { timeout: deadline },
+      );
+      const after = await browserMetrics();
+      const playback = await page.evaluate(() => {
+        const { sampleRate } = window.session.context;
+        const transitions = window.playbackEdges.map(({ frame, chunk }) => ({ chunk, ms: frame * 1000 / sampleRate }));
+        const edges = transitions.filter((event, index) =>
+          index === 0 || (event.chunk < 0) !== (transitions[index - 1].chunk < 0),
+        ).map(({ ms }) => ms);
+        const arrivals = window.playbackArrivals;
+        const metrics = window.record.events.find((event) => event.speech_stop_received_to_render_ms !== undefined);
+        return {
+          renderMs: edges.reduce((ms, edge, index) => index % 2 ? ms + edge - edges[index - 1] : ms, 0),
+          gapMs: edges.slice(2).filter((_, index) => index % 2 === 0).map((edge, index) => edge - edges[2 * index + 1]),
+          arrivalIntervalsMs: arrivals.slice(1).map((arrival, index) => arrival - arrivals[index]),
+          arrivalToRenderMs: edges[0] - arrivals[0],
+          firstRenderMs: metrics.speech_stop_received_to_render_ms,
+          estimatedFirstAudibleMs: metrics.estimated_speech_stop_received_to_audible_ms,
+          interruptions: window.record.events.filter(({ type }) => type === "interrupted").length,
+          chunks: transitions.flatMap(({ chunk, ms }, index) =>
+            chunk < 0 ? [] : [{ chunk, durationMs: transitions[index + 1].ms - ms }],
+          ),
+          underruns: window.record.events.flatMap(({ playback_underrun_ms }) =>
+            playback_underrun_ms === undefined ? [] : [playback_underrun_ms],
+          ),
+        };
+      });
+      assert.ok(Math.abs(playback.renderMs - 300) < 1, JSON.stringify(playback));
+      assert.equal(playback.interruptions, 0);
+      assert.equal(playback.arrivalIntervalsMs.length, offsets.length - 1);
+      assert.deepEqual(playback.chunks.map(({ chunk }) => chunk), offsets.map((_, index) => index));
+      assert.ok(playback.chunks.every(({ durationMs }) => Math.abs(durationMs - 30) < 0.2), JSON.stringify(playback));
+      if (!playbackBaseline) {
+        assert.equal(playback.gapMs.length, 1, JSON.stringify(playback));
+        assert.ok(playback.gapMs[0] < 29, JSON.stringify(playback));
+        assert.deepEqual(playback.underruns, playback.gapMs.map(Math.round));
+      }
+      if (benchmark) {
+        t.diagnostic(JSON.stringify({
+          ...playback,
+          mainThreadTaskMs: (after.TaskDuration - before.TaskDuration) * 1000,
+          jsHeapChangeBytes: after.JSHeapUsedSize - before.JSHeapUsedSize,
+        }));
+      }
+    });
+  }
 });
