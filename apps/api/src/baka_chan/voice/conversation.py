@@ -113,6 +113,7 @@ class Turn:
     item: str
     stage: str
     transcript_seen: bool = False
+    first_audio_sent: bool = False
     stopped_at: float | None = None
     tool_rounds: int = 0
     terminal_followed_up: bool = False
@@ -131,11 +132,25 @@ class ToolRun:
 
 
 @dataclass
+class ManualResponse:
+    tool_choice: str
+    origin: str
+    requested_at: float = field(default_factory=monotonic)
+
+
+@dataclass
 class Response:
     id: str
     turn: Turn | None
     created_at: float
     provider_started_at: float | None = None
+    requested_at: float | None = None
+    origin: str = "server_vad"
+    last_chunk_at: float | None = None
+    provider_chunks: int = 0
+    provider_audio_bytes: int = 0
+    largest_chunk_gap: float = 0.0
+    chunk_gap_total: float = 0.0
     allow_tools: bool = True
     audio_started: bool = False
     audio_sent: bool = False
@@ -187,7 +202,7 @@ class Conversation:
         self.active_responses: set[str] = set()
         self.seen_calls: set[str] = set()
         self.billed_responses: set[str] = set()
-        self.expected_manual: deque[str] = deque()
+        self.expected_manual: deque[ManualResponse] = deque()
         self.empty_retries = 0
         self.last_ping_at = float("-inf")
         self.playback_sequence = 0
@@ -230,8 +245,10 @@ class Conversation:
         self.spawn(self.send_audio())
         if self.public_demo:
             self.spawn(self.demo_deadlines())
+        if self.diagnostics:
+            self.spawn(self.report_loop_lag())
         try:
-            self.expected_manual.append("none")
+            self.expected_manual.append(ManualResponse("none", "opening"))
             self.expect_reply_progress()
             try:
                 await self.realtime.create_response(
@@ -503,6 +520,16 @@ class Conversation:
         if not self.demo_ending and self.engine.end_reason is None:
             self.reply_timer = self.spawn(self.expire_reply(self.reply_generation))
 
+    async def report_loop_lag(self) -> None:
+        loop = asyncio.get_running_loop()
+        while True:
+            peak = 0.0
+            for _ in range(10):
+                scheduled = loop.time() + 0.5
+                await asyncio.sleep(0.5)
+                peak = max(peak, loop.time() - scheduled)
+            await self.log.ainfo("voice.event_loop_lag", max_ms=round(1000 * peak))
+
     async def expire_reply(self, generation: int) -> None:
         await asyncio.sleep(REPLY_PROGRESS_TIMEOUT_SECONDS)
         await self.events.put(ReplyDeadline(generation))
@@ -531,7 +558,7 @@ class Conversation:
         ):
             return
         self.silence_followed_up = True
-        self.expected_manual.append("none")
+        self.expected_manual.append(ManualResponse("none", "silence_follow_up"))
         self.expect_reply_progress()
         await self.realtime.create_response(
             instructions=self.state_continuation(SILENCE_FOLLOW_UP), tool_choice="none"
@@ -556,7 +583,7 @@ class Conversation:
         ):
             return
         self.farewell_requested = True
-        self.expected_manual.append("farewell")
+        self.expected_manual.append(ManualResponse("none", "farewell"))
         await self.realtime.create_response(
             instructions=DEMO_FAREWELL, tool_choice="none"
         )
@@ -578,6 +605,8 @@ class Conversation:
                 turn = Turn(event.item, self.engine.state.stage)
                 self.turns[event.item] = turn
                 self.current_turn = turn
+                if self.capture is not None:
+                    self.observe("capture_turn", id=_identifier("speech-", event.item))
             self.clear_silence()
             self.clear_reply_wait()
             self.silence_followed_up = False
@@ -588,7 +617,7 @@ class Conversation:
             self.clear_reply_wait()
             if self.expected_manual:
                 if not self.demo_ending:
-                    self.expected_manual[0] = "stale"
+                    self.expected_manual[0].tool_choice = "stale"
 
         if self.capture_receipt:
             self.observe(
@@ -647,20 +676,22 @@ class Conversation:
         await self.emit("speech_stopped")
 
     async def customer_transcript(self, event: Transcript) -> None:
+        if not event.final:
+            return
         turn = self.turns.get(event.item)
-        if not event.final or (turn is not None and turn.transcript_seen):
+        if self.capture is not None:
+            self.observe(
+                "capture_transcript",
+                speaker="user",
+                id=_identifier("speech-", event.item),
+                turn_id=_identifier("speech-", event.item),
+                text=event.text,
+            )
+        if not event.text or (turn is not None and turn.transcript_seen):
             return
         if turn is not None:
             turn.transcript_seen = True
-        self.observe(
-            "capture_transcript",
-            speaker="user",
-            id=_identifier("speech-", event.item),
-            turn_id=_identifier("speech-", event.item),
-            text=event.text,
-        )
-        if event.text:
-            self.engine.context.remember("customer", event.text[:1024])
+        self.engine.context.remember("customer", event.text[:1024])
         await self.emit(
             "transcript",
             role="customer",
@@ -678,22 +709,33 @@ class Conversation:
             return
         self.clear_silence()
         manual = self.expected_manual.popleft() if self.expected_manual else None
-        if manual == "farewell":
+        if manual and manual.origin == "farewell":
             self.farewell_id = event.id
         response = Response(
             event.id,
             self.current_turn,
             monotonic(),
             provider_started_at=event.received_at,
-            allow_tools=manual not in {"none", "farewell", "stale"},
-            stale=self.speech_active or manual == "stale",
+            requested_at=manual.requested_at if manual else None,
+            origin=manual.origin if manual else "server_vad",
+            allow_tools=not manual or manual.tool_choice == "auto",
+            stale=self.speech_active
+            or (manual is not None and manual.tool_choice == "stale"),
         )
         self.responses[event.id] = response
         self.active_responses.add(event.id)
+        if self.capture is not None:
+            self.observe(
+                "capture_response",
+                id=_identifier("response-", event.id),
+                turn_id=self.turn_id(response.turn),
+            )
         if self.diagnostics:
             self.log.info(
                 "voice.response_started",
                 response_id=_identifier("response-", event.id),
+                origin=response.origin,
+                turn_id=self.turn_id(response.turn),
             )
 
     async def ensure_response(self, response_id: str) -> Response | None:
@@ -726,6 +768,14 @@ class Conversation:
             or (self.farewell_id is not None and event.id != self.farewell_id)
         ):
             return
+        if self.diagnostics and event.received_at is not None:
+            response.provider_chunks += 1
+            response.provider_audio_bytes += len(event.pcm)
+            if response.last_chunk_at is not None:
+                gap = max(0.0, event.received_at - response.last_chunk_at)
+                response.chunk_gap_total += gap
+                response.largest_chunk_gap = max(response.largest_chunk_gap, gap)
+            response.last_chunk_at = event.received_at
         response.audio_started = True
         self.empty_retries = 0
         self.expect_reply_progress()
@@ -785,11 +835,17 @@ class Conversation:
         if not first_audio or response.stale or self.output_blocked:
             return
         ingress = frame.received_at if frame.received_at is not None else sent_at
-        stopped_at = response.turn.stopped_at if response.turn else None
+        turn = response.turn
+        stopped_at = turn.stopped_at if turn and not turn.first_audio_sent else None
+        if turn is not None:
+            turn.first_audio_sent = True
+        origin_at = response.requested_at or response.provider_started_at
+        if origin_at is None:
+            origin_at = response.created_at
         metrics = {
-            "native_audio_ready_ms": _milliseconds(response.created_at, ingress),
+            "native_audio_ready_ms": _milliseconds(origin_at, ingress),
             "first_audio_ms": _milliseconds(
-                stopped_at if stopped_at is not None else response.created_at, sent_at
+                stopped_at if stopped_at is not None else origin_at, sent_at
             ),
             "audio_ingress_to_send_ms": _milliseconds(ingress, sent_at),
         }
@@ -801,11 +857,17 @@ class Conversation:
             metrics["provider_generation_ms"] = _milliseconds(
                 response.provider_started_at, ingress
             )
+        if response.requested_at is not None:
+            metrics["request_to_provider_audio_ms"] = _milliseconds(
+                response.requested_at, ingress
+            )
         if self.diagnostics:
             self.log.info(
                 "voice.first_audio",
                 response_id=_identifier("response-", response.id),
                 turn_id=self.turn_id(response.turn),
+                origin=response.origin,
+                first_audio_for_turn=stopped_at is not None,
                 **metrics,
             )
         await self.emit("metrics", phase="first_audio", **metrics)
@@ -824,6 +886,8 @@ class Conversation:
             id=_identifier("response-", event.id),
             turn_id=self.turn_id(response.turn if response else None),
             text=event.text,
+            item_id=_identifier("item-", event.item) if event.item else None,
+            content_index=event.content_index,
         )
         if self.speech_active or (response is not None and response.stale):
             return
@@ -903,6 +967,19 @@ class Conversation:
                 ),
                 turn_id=self.turn_id(response.turn),
                 tools=len(response.tools),
+                origin=response.origin,
+                provider_audio_chunks=response.provider_chunks,
+                provider_audio_duration_ms=round(
+                    1000 * response.provider_audio_bytes / OUTPUT_BYTES_PER_SECOND
+                ),
+                provider_chunk_gap_max_ms=round(1000 * response.largest_chunk_gap)
+                if response.provider_chunks > 1
+                else None,
+                provider_chunk_gap_mean_ms=round(
+                    1000 * response.chunk_gap_total / (response.provider_chunks - 1)
+                )
+                if response.provider_chunks > 1
+                else None,
             )
         if self.demo_ending:
             if event.id == self.farewell_id:
@@ -1043,7 +1120,10 @@ class Conversation:
         if turn is not None and not turn.terminal_followed_up:
             turn.terminal_followed_up = True
             await self.create_follow_up(
-                response, tool_choice="none", instructions=self.state_continuation()
+                response,
+                tool_choice="none",
+                instructions=self.state_continuation(),
+                origin="terminal_continuation",
             )
             self.spawn(self.terminal_watchdog())
             return
@@ -1090,6 +1170,7 @@ class Conversation:
         await self.create_follow_up(
             response,
             tool_choice=tool_choice,
+            origin="tool_continuation",
             instructions=self.state_continuation(
                 "The latest tool outputs govern this reply. If an operation was rejected "
                 "or the proposed facts are unconfirmed, use their reason and ask for "
@@ -1123,7 +1204,12 @@ class Conversation:
         )
 
     async def create_follow_up(
-        self, response: Response, *, tool_choice: str, instructions: str | None = None
+        self,
+        response: Response,
+        *,
+        tool_choice: str,
+        instructions: str | None = None,
+        origin: str = "reply_recovery",
     ) -> None:
         if (
             response.followed_up
@@ -1133,7 +1219,7 @@ class Conversation:
         ):
             return
         response.followed_up = True
-        self.expected_manual.append(tool_choice)
+        self.expected_manual.append(ManualResponse(tool_choice, origin))
         self.expect_reply_progress()
         try:
             await self.realtime.create_response(
