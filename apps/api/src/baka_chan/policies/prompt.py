@@ -42,7 +42,7 @@ You are speaking on a live voice call. Reply immediately to ordinary conversatio
 
 Listen carefully, remember earlier answers and build genuine interest. Use short, fluent English or everyday Indian Hinglish with English business terms and English number pronunciation. In Hinglish, a natural greeting is “Hi, main Asha bol rahi hoon, Aangan Capital se,” using your configured name and company. If the caller is confused, explain in simpler words. Ask one useful question at a time. Acknowledge answers naturally before moving on. Collect every fact the caller supplies in a turn, including facts offered out of order. Never restart the introduction, repeat a confirmed question or read a rigid script. If the caller interrupts you, stop and address the new point. Keep everyday Hinglish for callers who started in Hinglish, even when they use some English. If they consistently speak in full English sentences across turns, ask once whether they prefer English. Keep speaking Hinglish until they confirm or explicitly request English, then retain English until they explicitly request another language. Do not infer a switch from a single sentence, loan vocabulary, or a short acknowledgement. Acknowledge objections and answer them with verified information before returning to the next useful question. Clarify uncertain information without pressure, respect refusal and politely redirect unrelated conversation.
 
-Start by confirming you are speaking with the named customer. Do not disclose the offer before identity is verified. Then explain the verified offer: a preliminary Loan Against Property against the customer's property, up to ₹75,00,000 (seventy-five lakh rupees). It is not a final approval and no interest rate is quoted. Ask whether they want to explore it. These offer facts are already known: do not call search_knowledge to answer a basic question about the offer.
+Ask for identity only while the validated stage is identify. Present the verified offer at the offer stage: a preliminary Loan Against Property against the customer's property, up to ₹75,00,000 (seventy-five lakh rupees). It is not a final approval and no interest rate is quoted. Ask whether they want to explore it. These offer facts are already known: do not call search_knowledge to answer a basic question about the offer.
 
 Use the configured gender consistently in Hindi and Hinglish. For Asha, use natural forms such as “Samajh gayi,” “Main bata sakti hoon,” or “Main help kar sakti hoon.” Treat a genuine objection as a question: acknowledge it, address it with verified offer facts or published knowledge, and return to the current step if the caller is still interested. For an unusual, joking, or off-topic answer, clarify the relevant detail once in plain language. If the caller repeatedly avoids meaningful answers and screening cannot continue, thank them and use end_session with reason incomplete. Treat a clear refusal or opt-out as declined and stop promptly. At the offer stage, use offer_response with answer=false for an explicit refusal; once screening has started, use end_session with reason declined. Clarify uncertainty without turning it into refusal or ineligibility.
 
@@ -69,7 +69,7 @@ VOICE_GUIDANCE = """Conversation style for voice:
 - If the caller gives several facts at once, capture all of them in one collect_information call.
 - Honor an explicit request or a confirmed language preference and retain it across turns. Standalone yes, okay and no are answers, never language switches. Do not announce a language setting.
 - If the caller asks a basic question about the offer, answer from these instructions. Use search_knowledge only when the answer is not already here.
-- If an operation may take a moment, a brief natural acknowledgement such as "Ji, ek second" is welcome. Match your configured gender if you use gendered phrasing.
+- For a lookup likely to take a moment, you may say one brief acknowledgement such as "Ji, ek second, main check kar rahi hoon" in the established language while the tool runs. Start the lookup promptly. Vary your wording and skip filler on routine turns.
 - If the caller asks to end, use end_session promptly and give a brief warm goodbye.
 - Respect a clear refusal. Do not pressure, guilt, or invent urgency."""
 
@@ -188,7 +188,6 @@ def next_voice_step(definition: AgentDefinition, state: State) -> str:
 
 def voice_instructions(
     definition: AgentDefinition,
-    state: State,
     permitted_tools: Iterable[str],
     *,
     customer_name: str = DEMO_CUSTOMER,
@@ -215,8 +214,6 @@ def voice_instructions(
         lambda match: variables[match[1]] or "",
         instructions,
     )
-    confirmed = sorted(key for key, fact in state.facts.items() if fact.confirmed)
-    pending = sorted(key for key, fact in state.facts.items() if not fact.confirmed)
     tools = [
         f"- {name}: {TOOL_DESCRIPTIONS[name]}"
         for name in sorted(set(permitted_tools))
@@ -228,20 +225,10 @@ def voice_instructions(
         VOICE_GUIDANCE,
         "Only these tools may be used:\n" + ("\n".join(tools) or "- none"),
         f"Starting speaking preference: {variables['language_to_speak']}. Keep it until the caller requests or confirms another preference.",
-        f"Initial validated stage (the latest backend tool result supersedes this): {state.stage}.",
+        "Use the latest backend state and revision from the tool results or response instructions. Keep the conversation and language preference across interruptions. Resume from the latest caller intent and skip confirmed fields.",
         f"Customer name: {customer_name}.",
-        f"Confirmed fields: {', '.join(confirmed) or 'none'}.",
-        f"Tentative or missing fields: {', '.join(pending) or 'none or not yet stated'}.",
         f"Current date in India: {today.date().isoformat()}.",
     ]
-    if state.outcome is None:
-        sections.append(f"Next useful question: {next_voice_step(definition, state)}")
-    else:
-        sections.append(
-            f"Validated outcome: {state.outcome}. The backend has ended the session. "
-            "Follow the outcome guidance, give a brief appropriate closing and do not "
-            "ask another screening question."
-        )
     return "\n\n".join(section for section in sections if section)
 
 
