@@ -573,6 +573,10 @@ test("displays actual render state and waits for queued speech after server outp
   assert.ok(
     metric.speech_stop_received_to_render_ms >= metric.receive_to_render_ms,
   );
+  assert.ok(
+    metric.estimated_speech_stop_received_to_audible_ms >=
+      metric.speech_stop_received_to_render_ms,
+  );
 
   peer.send(Buffer.alloc(24_000 * 2, 1));
   await waitForActivity("speaking");
@@ -670,7 +674,7 @@ test("opens anonymous Aangan calls and shows private development diagnostics", a
       socket.onMessage((message) => {
         if (typeof message !== "string") return;
         const event = JSON.parse(message);
-        controlEvents.push(event);
+        if (event.type !== "ping") controlEvents.push(event);
         if (event.type === "end") {
           send(socket, { type: "ended", reason: "user_end" });
           socket.close({ code: 1000 });
@@ -778,7 +782,12 @@ test("opens anonymous Aangan calls and shows private development diagnostics", a
     .waitFor();
   send(peer, { type: "output_started" });
   peer.send(pcm);
-  send(peer, { type: "output_finished" });
+  send(peer, { type: "output_finished", playback_id: 1 });
+  await visualizer.waitFor({ state: "attached" });
+  assert.deepEqual(controlEvents, []);
+  await until(() => controlEvents.length > 0);
+  assert.deepEqual(controlEvents, [{ type: "playback_drained", id: 1 }]);
+  send(peer, { type: "output_finished", playback_id: 1 });
   await page.getByText("Session diagnostics").click();
   await page
     .getByText("Transmitted", { exact: true })
@@ -828,7 +837,10 @@ test("opens anonymous Aangan calls and shows private development diagnostics", a
   await page.getByText("About 1 minute left in this demo.").waitFor();
   await page.getByRole("button", { name: "End call" }).click();
   await page.getByRole("button", { name: "Call again" }).waitFor();
-  assert.equal(controlEvents.at(-1).type, "end");
+  assert.deepEqual(controlEvents, [
+    { type: "playback_drained", id: 1 },
+    { type: "end" },
+  ]);
   assert.equal(
     await page.evaluate(
       () => window.demoStreams[0].getAudioTracks()[0].readyState,
@@ -869,10 +881,67 @@ test("opens anonymous Aangan calls and shows private development diagnostics", a
   await page.getByText("The demo is ending.").waitFor();
   send(peer, { type: "ended", reason: "timeout" });
   peer.close({ code: 1000 });
-  await page
-    .getByText("Your free demo session has ended.")
-    .waitFor();
+  await page.getByText("Your free demo session has ended.").waitFor();
   assert.equal(await page.getByRole("alert").count(), 0);
+});
+
+test("shows public call connection quality from matching WebSocket probes", async (t) => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const probes = [];
+  let peer;
+  await page.clock.install();
+  await page.routeWebSocket(
+    "**/api/v1/agents/public/aangan/voice",
+    (socket) => {
+      peer = socket;
+      socket.onMessage((message) => {
+        if (typeof message !== "string") return;
+        const event = JSON.parse(message);
+        if (event.type === "ping") probes.push(event);
+        if (event.type === "end") send(socket, { type: "ended" });
+      });
+    },
+  );
+  await page.goto(`${origin}/demo/loan-agent`);
+  await page.getByRole("button", { name: "Start call" }).click();
+  await until(() => peer);
+  assert.deepEqual(probes, []);
+  accept(peer);
+
+  const checking = page.getByText("Checking connection", { exact: true });
+  const good = page.getByText("Connection good", { exact: true });
+  const unstable = page.getByText("Connection unstable", { exact: true });
+  const poor = page.getByText("Connection poor", { exact: true });
+  await checking.waitFor();
+  await until(() => probes.length === 1);
+  send(peer, { type: "pong", id: probes[0].id + 1 });
+  assert.equal(await checking.count(), 1);
+  send(peer, { type: "pong", id: probes[0].id });
+  await good.waitFor();
+
+  await page.clock.fastForward(5_000);
+  await until(() => probes.length === 2);
+  await page.clock.fastForward(800);
+  send(peer, { type: "pong", id: probes[1].id });
+  await unstable.waitFor();
+
+  await page.clock.fastForward(5_000);
+  await until(() => probes.length === 3);
+  await page.clock.fastForward(5_000);
+  await until(() => probes.length === 4);
+  await unstable.waitFor();
+  await page.clock.fastForward(5_000);
+  await until(() => probes.length === 5);
+  await poor.waitFor();
+  send(peer, { type: "pong", id: probes[4].id });
+  await good.waitFor();
+
+  await page.getByRole("button", { name: "End call" }).click();
+  await page.getByRole("button", { name: "Call again" }).waitFor();
+  await page.clock.fastForward(5_000);
+  assert.equal(probes.length, 5);
+  assert.equal(await good.count(), 0);
 });
 
 test("shows numeric usage counters and redacts session credentials", async (t) => {
