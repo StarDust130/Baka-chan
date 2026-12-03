@@ -1,6 +1,7 @@
 """Bounded, redacted conversation snapshots for authenticated calls."""
 
 import asyncio
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from hashlib import sha256
 from time import monotonic
@@ -87,7 +88,7 @@ class ConversationCapture:
         )
         self.worker = asyncio.create_task(self.flush_periodically())
 
-    def observe(self, kind: str, data: dict[str, object]) -> None:
+    def observe(self, kind: str, data: Mapping[str, object]) -> None:
         now = datetime.now(UTC)
         if kind == "ready":
             self.connected_at = now
