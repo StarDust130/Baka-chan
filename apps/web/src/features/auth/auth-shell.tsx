@@ -43,7 +43,7 @@ export function AuthShell({ children, description, eyebrow, title }: AuthShellPr
         <div className="auth-art__stars" aria-hidden="true" />
         <div className="auth-art__top">
           <span className="auth-art__label"><span aria-hidden="true" /> THE VOICE WORKSPACE</span>
-          <span className="auth-art__index" aria-hidden="true">BAKA / 01</span>
+
         </div>
         <div className="auth-art__scene" aria-hidden="true">
           <div className="auth-art__orbit" />
