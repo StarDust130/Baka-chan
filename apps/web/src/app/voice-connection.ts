@@ -41,6 +41,7 @@ const playbackRate = 24_000;
 const maxPlaybackChunks = 128;
 const maxPlaybackBytes = playbackRate * 2 * 3;
 const maxSocketUploadBytes = 16_000;
+const networkStallTimeoutMs = 1_000;
 
 const closeReasons: Record<number, string> = {
   4400: "The server rejected the voice protocol.",
@@ -109,6 +110,8 @@ export class VoiceConnection {
   private deadline?: ReturnType<typeof setTimeout>;
   private interruptDeadline?: ReturnType<typeof setTimeout>;
   private turnDeadline?: ReturnType<typeof setTimeout>;
+  private offlineDeadline?: ReturnType<typeof setTimeout>;
+  private uploadDeadline?: ReturnType<typeof setTimeout>;
   private phase: VoiceStatus = "connecting";
   private disposed = false;
   private muted = false;
@@ -121,6 +124,7 @@ export class VoiceConnection {
   private captureGeneration = 0;
   private queuedBytes: number[] = [];
   private totalQueued = 0;
+  private lastRenderAt?: number;
   private firstPacketAt?: number;
   private speechStoppedAt?: number;
   private activity?: VoiceActivity;
@@ -156,6 +160,9 @@ export class VoiceConnection {
     options?: VoiceOptions,
   ) {
     this.callbacks.status("connecting");
+    window.addEventListener("offline", this.onOffline);
+    window.addEventListener("online", this.onOnline);
+    if (navigator.onLine === false) this.onOffline();
     this.deadline = setTimeout(
       () => this.fail("Voice setup timed out.", "startup_timeout"),
       startupTimeoutMs,
@@ -240,13 +247,27 @@ export class VoiceConnection {
         }
         const socket = this.socket;
         if (socket?.readyState !== WebSocket.OPEN) return;
-        if (socket.bufferedAmount > maxSocketUploadBytes) {
-          this.fail(
-            "The network could not keep up with the microphone.",
-            "upload_backpressure",
-          );
+        if (navigator.onLine === false) return;
+        const frameBytes = data.pcm.byteLength;
+        if (socket.bufferedAmount + frameBytes > maxSocketUploadBytes) {
+          // Drop new frames while the socket drains its bounded upload queue.
+          this.uploadDeadline ??= setTimeout(() => {
+            this.uploadDeadline = undefined;
+            if (
+              this.phase === "ready" &&
+              !this.muted &&
+              navigator.onLine !== false &&
+              socket.readyState === WebSocket.OPEN &&
+              socket.bufferedAmount + frameBytes > maxSocketUploadBytes
+            )
+              this.fail(
+                "The call connection could not keep up with the microphone.",
+                "upload_backpressure",
+              );
+          }, networkStallTimeoutMs);
           return;
         }
+        this.clearUploadDeadline();
         socket.send(data.pcm);
         if (this.callbacks.diagnostics) {
           this.counts.sentFrames++;
@@ -284,8 +305,10 @@ export class VoiceConnection {
       socket.onmessage = ({ data }) => this.receive(data, getToken);
       socket.onerror = () => {
         if (!this.sawEnd && !this.sawError) {
+          if (!this.endRequested && navigator.onLine === false)
+            return this.failOffline();
           this.fail(
-            "The voice connection failed. Check the API and your network, then start a fresh session.",
+            "The voice connection failed. Start a fresh session.",
             "socket_error",
           );
         }
@@ -300,6 +323,7 @@ export class VoiceConnection {
           this.finish("connection_closed_before_confirmation");
           return;
         }
+        if (navigator.onLine === false) return this.failOffline();
         this.fail(
           closeReasons[code] ?? "The voice connection closed unexpectedly.",
           `socket_${code}`,
@@ -334,6 +358,7 @@ export class VoiceConnection {
 
   setMuted(muted: boolean) {
     this.muted = muted;
+    this.clearUploadDeadline();
     this.zeroFrames = 0;
     this.setSilent(false);
     this.stream?.getTracks().forEach((track) => {
@@ -396,7 +421,10 @@ export class VoiceConnection {
     clearTimeout(this.deadline);
     clearTimeout(this.interruptDeadline);
     clearTimeout(this.turnDeadline);
+    clearTimeout(this.offlineDeadline);
     clearInterval(this.levelTimer);
+    window.removeEventListener("offline", this.onOffline);
+    window.removeEventListener("online", this.onOnline);
     this.releaseMicrophone();
     this.clearPlayback();
     this.playback?.port.close();
@@ -422,6 +450,7 @@ export class VoiceConnection {
   }
 
   private releaseMicrophone() {
+    this.clearUploadDeadline();
     this.stream?.getTracks().forEach((track) => {
       track.onended = null;
       track.stop();
@@ -432,11 +461,39 @@ export class VoiceConnection {
     this.stream = this.capture = this.source = undefined;
   }
 
+  private onOffline = () => {
+    this.offlineDeadline ??= setTimeout(() => {
+      this.offlineDeadline = undefined;
+      if (
+        navigator.onLine === false &&
+        !this.sawEnd &&
+        !this.sawError &&
+        !this.endRequested
+      )
+        this.failOffline();
+    }, networkStallTimeoutMs);
+  };
+
+  private onOnline = () => {
+    clearTimeout(this.offlineDeadline);
+    this.offlineDeadline = undefined;
+  };
+
+  private failOffline() {
+    this.fail("Your browser is offline.", "browser_offline");
+  }
+
+  private clearUploadDeadline() {
+    clearTimeout(this.uploadDeadline);
+    this.uploadDeadline = undefined;
+  }
+
   private clearPlayback() {
     const hadAudio = this.playing || this.totalQueued > 0;
     this.generation++;
     this.queuedBytes = [];
     this.totalQueued = 0;
+    this.lastRenderAt = undefined;
     this.firstPacketAt = undefined;
     this.playing = false;
     this.playbackClearing = true;
@@ -567,11 +624,15 @@ export class VoiceConnection {
     if (data.type === "ack") {
       const bytes = this.queuedBytes.shift() ?? 0;
       this.totalQueued -= bytes;
+      if (bytes) this.lastRenderAt = performance.now();
       if (bytes && this.callbacks.diagnostics) {
         this.counts.renderedFrames++;
         this.counts.renderedBytes += bytes;
       }
-      if (this.sawEnd && !this.totalQueued) this.finish();
+      if (this.sawEnd && !this.totalQueued) {
+        clearTimeout(this.deadline);
+        this.finishAfterPlayback();
+      }
     }
   }
 
@@ -727,7 +788,13 @@ export class VoiceConnection {
       this.playback?.port.postMessage({ type: "drain" });
       if (!this.playing && !this.totalQueued) this.setActivity("listening");
     }
-    if (event.type === "notice" && !this.playing && !this.totalQueued) {
+    if (
+      event.type === "notice" &&
+      event.code !== "demo_time_remaining" &&
+      event.code !== "demo_ending" &&
+      !this.playing &&
+      !this.totalQueued
+    ) {
       clearTimeout(this.turnDeadline);
       this.outputPending = false;
       this.setActivity("listening");
@@ -751,9 +818,25 @@ export class VoiceConnection {
       this.phase = "ending";
       this.callbacks.status(this.phase);
       this.playback?.port.postMessage({ type: "drain" });
-      if (!this.totalQueued) this.finish();
+      if (!this.totalQueued) this.finishAfterPlayback();
       else this.deadline = setTimeout(() => this.finish(), endTimeoutMs);
     }
+  }
+
+  private finishAfterPlayback() {
+    const context = this.context;
+    const outputMs =
+      ((context?.baseLatency ?? 0) + (context?.outputLatency ?? 0)) * 1_000;
+    const remainingMs =
+      this.lastRenderAt === undefined
+        ? 0
+        : this.lastRenderAt + outputMs - performance.now();
+    if (remainingMs <= 0) this.finish();
+    else
+      this.deadline = setTimeout(
+        () => this.finish(),
+        Math.min(endTimeoutMs, remainingMs),
+      );
   }
 
   private fail(message: string, code: string) {
