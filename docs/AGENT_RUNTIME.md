@@ -32,13 +32,19 @@ Initial generic tools: `collect_information`, `search_knowledge`, `schedule_call
 
 ## Native speech-to-speech
 
-Use EmpirioLabs WebSocket adapter with capability checks per model. Qwen is the budget development candidate; premium model only after regression tests. Normalize events such as audio, transcript, tool request/result, usage, interruption and error internally; map to actual documented wire events. Verify sample rates, formats, tool-first behavior, cancellation and transcript fidelity with an inexpensive spike. No separate STT/TTS pipeline unless necessary for an explicitly documented fallback.
+Use the EmpirioLabs WebSocket adapter with capability checks per model. Qwen is the budget development candidate; premium model only after regression tests. Normalize events such as audio, transcript, tool call, usage, interruption and error internally; map to documented wire events. Verify sample rates, formats, tool ordering, automatic response creation, interruption and transcript fidelity with a bounded spike. No separate STT/TTS pipeline unless necessary for an explicitly documented fallback.
 
-On interruption, cancel generation where supported, invalidate response generation ID, clear local and remote playback queues, ignore late chunks, reconcile history to heard content if supported. Do not treat every short acknowledgement as interruption; evaluate Hindi/English behavior. End call after final validated farewell playback or bounded timeout, not just after model generation.
+The EmpirioLabs adapter configures `qwen3-8-omni-flash-realtime` with `semantic_vad` and automatic responses. The shared runner sees normalized turns, audio, transcripts, and tool calls. It streams PCM immediately. Transcripts serve as conversation history and diagnostics. The realtime model interprets the audio, tracks explicit language preferences and decides when a caller needs clarification.
+
+The runner binds tool calls to the current completed caller turn, enforces permissions and typed arguments, and executes the session reducer. The LAP policy still governs identity, offer interest, cap consent and eligibility. The voice policy prevents a decision at a stage the caller had yet to reach, including reuse of the identity turn as offer consent. Return the authoritative result under the provider call ID, then request a continuation as soon as the result and response completion arrive. The model uses the result's confirmed and missing fields and explicitly invokes handoff when the reducer reports readiness.
+
+The adapter handles provider interruption events. The shared runner retires stale audio and the browser clears playback for a barge-in. The final response drains within a bounded window. EmpirioLabs documents its provider idle timer for `server_vad`; semantic VAD leaves the demo's server deadline in charge of elapsed time.
+
+The public demo warns around one minute before its 30-minute deadline and reserves the final 12 seconds for an audible closing and playback drain. Existing usage, turn, start-rate and concurrency controls still apply. The browser drops new microphone frames during a short upload stall to stay within its existing queue cap. A closed WebSocket requires a fresh call. The UI distinguishes browser-reported offline status, voice-provider failure, usage limits and elapsed time.
 
 ## Release constraint
 
-The backend can guarantee its own validated actions, not all spoken model behavior. If a model cannot reliably gate important spoken claims, constrain the turn strategy or select a compatible model. Record limitations honestly and never mark an unsafe configuration production-ready.
+The backend can guarantee its own validated actions and state transitions, not every word the model speaks. Native speech is intentionally not gated on a transcript match, so a model could still phrase a claim incorrectly before a tool result or describe an outcome imprecisely. Keep tool results authoritative, instruct and test the spoken wording, and use controlled turns or a different model if a claim cannot be made safe. Record limitations honestly and never mark an unsafe configuration production-ready. Real microphone listening and language acceptance remain mandatory.
 
 ## Phase 2 implementation
 
@@ -48,7 +54,7 @@ A proposal contains a call ID, expected revision, tool and arguments. For extrac
 
 Each session owns its immutable state snapshots and up to 256 accepted proposals. The async driver waits for one input and delivers one result at a time under a monotonic deadline. One event loop owns the session. EOF, cancellation and timeout before a policy outcome record an incomplete exit. An adapter must scope its event stream to that session and bound incoming frame size. The synchronous local playground checks the deadline on input.
 
-The LAP identity step records the synthetic customer's affirmative response. The offer and handoff messages come from validated stages. All callbacks and referrals are local simulated outcomes. Phase 2 validates structured proposals; interpreting free speech, verifying the underlying transcript and controlling actual audio remain provider integration work. The receipt history has process lifetime. Durable sessions and transactional external effects require persistence before production use.
+The LAP identity step records the synthetic customer's affirmative response. The offer and handoff messages come from validated stages. All callbacks and referrals are local simulated outcomes. Phase 2 validates structured proposals offline; the Phase 4 native transport handles free speech, tool calls and provider audio. Real microphone listening, transcript fidelity and acoustic interruption timing remain provider integration checks. The receipt history has process lifetime. Durable sessions and transactional external effects require persistence before production use.
 
 ## Phase 3 knowledge and context
 
