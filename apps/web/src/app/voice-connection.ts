@@ -7,6 +7,7 @@ type Callbacks = {
   levels?: (microphone: number, speaker: number) => void;
   diagnostics?: (diagnostics: BrowserAudioDiagnostics) => void;
   silentInput?: (silent: boolean) => void;
+  connectionQuality?: (quality: VoiceConnectionQuality) => void;
 };
 
 export type BrowserAudioDiagnostics = {
@@ -29,10 +30,15 @@ export type BrowserAudioDiagnostics = {
   queuedBytes: number;
 };
 
-type VoiceOptions = { voice?: string; microphoneId?: string };
+type VoiceOptions = {
+  voice?: string;
+  microphoneId?: string;
+  reportPlaybackDrain?: boolean;
+};
 
 export type VoiceStatus = "connecting" | "ready" | "ending" | "ended";
 export type VoiceActivity = "listening" | "thinking" | "speaking";
+export type VoiceConnectionQuality = "checking" | "good" | "unstable" | "poor";
 export type StartingLanguage = "en" | "hi" | "hinglish";
 
 const startupTimeoutMs = 30_000;
@@ -42,6 +48,8 @@ const maxPlaybackChunks = 128;
 const maxPlaybackBytes = playbackRate * 2 * 3;
 const maxSocketUploadBytes = 16_000;
 const networkStallTimeoutMs = 1_000;
+const connectionProbeIntervalMs = 5_000;
+const slowConnectionRttMs = 750;
 
 const closeReasons: Record<number, string> = {
   4400: "The server rejected the voice protocol.",
@@ -112,6 +120,10 @@ export class VoiceConnection {
   private turnDeadline?: ReturnType<typeof setTimeout>;
   private offlineDeadline?: ReturnType<typeof setTimeout>;
   private uploadDeadline?: ReturnType<typeof setTimeout>;
+  private connectionProbeTimer?: ReturnType<typeof setTimeout>;
+  private connectionProbe?: { id: number; sentAt: number };
+  private nextProbeId = 0;
+  private consecutiveMissedProbes = 0;
   private phase: VoiceStatus = "connecting";
   private disposed = false;
   private muted = false;
@@ -130,6 +142,9 @@ export class VoiceConnection {
   private activity?: VoiceActivity;
   private outputPending = false;
   private playing = false;
+  private reportPlaybackDrain = false;
+  private pendingPlaybackId?: number;
+  private lastFinishedPlaybackId = 0;
   private refreshing = false;
   private sawEnd = false;
   private endRequested = false;
@@ -159,6 +174,7 @@ export class VoiceConnection {
     language?: StartingLanguage,
     options?: VoiceOptions,
   ) {
+    this.reportPlaybackDrain = options?.reportPlaybackDrain ?? false;
     this.callbacks.status("connecting");
     window.addEventListener("offline", this.onOffline);
     window.addEventListener("online", this.onOnline);
@@ -404,6 +420,7 @@ export class VoiceConnection {
     this.endRequested = true;
     clearTimeout(this.interruptDeadline);
     clearTimeout(this.turnDeadline);
+    this.stopConnectionProbes();
     this.phase = "ending";
     this.callbacks.status(this.phase);
     this.releaseMicrophone();
@@ -423,6 +440,7 @@ export class VoiceConnection {
     clearTimeout(this.turnDeadline);
     clearTimeout(this.offlineDeadline);
     clearInterval(this.levelTimer);
+    this.stopConnectionProbes();
     window.removeEventListener("offline", this.onOffline);
     window.removeEventListener("online", this.onOnline);
     this.releaseMicrophone();
@@ -447,6 +465,46 @@ export class VoiceConnection {
   private sendControl(type: "interrupt" | "end") {
     if (this.socket?.readyState === WebSocket.OPEN)
       this.socket.send(JSON.stringify({ type }));
+  }
+
+  private probeConnection = () => {
+    const socket = this.socket;
+    if (this.phase !== "ready" || socket?.readyState !== WebSocket.OPEN) return;
+
+    const id = this.nextProbeId;
+    const message = JSON.stringify({ type: "ping", id });
+    const uploadBlocked =
+      navigator.onLine === false ||
+      socket.bufferedAmount + message.length > maxSocketUploadBytes;
+    if (this.connectionProbe || uploadBlocked)
+      this.recordConnectionSample("missed");
+    this.connectionProbe = undefined;
+    if (!uploadBlocked) {
+      this.nextProbeId = (id + 1) % 65_536;
+      this.connectionProbe = { id, sentAt: performance.now() };
+      socket.send(message);
+    }
+    this.connectionProbeTimer = setTimeout(
+      this.probeConnection,
+      connectionProbeIntervalMs,
+    );
+  };
+
+  private stopConnectionProbes() {
+    clearTimeout(this.connectionProbeTimer);
+    this.connectionProbe = undefined;
+  }
+
+  private recordConnectionSample(sample: "fast" | "slow" | "missed") {
+    this.consecutiveMissedProbes =
+      sample === "missed" ? this.consecutiveMissedProbes + 1 : 0;
+    this.callbacks.connectionQuality?.(
+      this.consecutiveMissedProbes >= 2
+        ? "poor"
+        : sample === "fast"
+          ? "good"
+          : "unstable",
+    );
   }
 
   private releaseMicrophone() {
@@ -489,6 +547,7 @@ export class VoiceConnection {
   }
 
   private clearPlayback() {
+    this.pendingPlaybackId = undefined;
     const hadAudio = this.playing || this.totalQueued > 0;
     this.generation++;
     this.queuedBytes = [];
@@ -600,13 +659,25 @@ export class VoiceConnection {
       this.setActivity("speaking");
       if (this.firstPacketAt !== undefined) {
         const renderedAt = performance.now();
+        const speechStopToRender =
+          this.speechStoppedAt === undefined
+            ? undefined
+            : renderedAt - this.speechStoppedAt;
+        const estimatedDeviceLatency =
+          ((this.context?.baseLatency ?? 0) +
+            (this.context?.outputLatency ?? 0)) *
+          1_000;
         this.callbacks.event({
           type: "browser_metrics",
           receive_to_render_ms: Math.round(renderedAt - this.firstPacketAt),
           speech_stop_received_to_render_ms:
-            this.speechStoppedAt === undefined
+            speechStopToRender === undefined
               ? undefined
-              : Math.round(renderedAt - this.speechStoppedAt),
+              : Math.round(speechStopToRender),
+          estimated_speech_stop_received_to_audible_ms:
+            speechStopToRender === undefined
+              ? undefined
+              : Math.round(speechStopToRender + estimatedDeviceLatency),
           audio_output_latency_ms: Math.round(
             (this.context?.outputLatency ?? 0) * 1_000,
           ),
@@ -616,6 +687,7 @@ export class VoiceConnection {
     }
     if (data.type === "idle") {
       this.playing = false;
+      this.sendPlaybackDrained();
       if (this.phase === "ready") {
         this.setActivity(this.outputPending ? "thinking" : "listening");
         this.callbacks.event({ type: "playback_idle" });
@@ -629,11 +701,27 @@ export class VoiceConnection {
         this.counts.renderedFrames++;
         this.counts.renderedBytes += bytes;
       }
+      this.sendPlaybackDrained();
       if (this.sawEnd && !this.totalQueued) {
         clearTimeout(this.deadline);
         this.finishAfterPlayback();
       }
     }
+  }
+
+  private sendPlaybackDrained() {
+    const id = this.pendingPlaybackId;
+    const socket = this.socket;
+    if (
+      id === undefined ||
+      this.phase !== "ready" ||
+      this.playing ||
+      this.totalQueued ||
+      socket?.readyState !== WebSocket.OPEN
+    )
+      return;
+    this.pendingPlaybackId = undefined;
+    socket.send(JSON.stringify({ type: "playback_drained", id }));
   }
 
   private setActivity(activity: VoiceActivity) {
@@ -725,6 +813,18 @@ export class VoiceConnection {
       return;
     }
 
+    if (event.type === "pong") {
+      const probe = this.connectionProbe;
+      if (probe && event.id === probe.id) {
+        this.connectionProbe = undefined;
+        this.recordConnectionSample(
+          performance.now() - probe.sentAt < slowConnectionRttMs
+            ? "fast"
+            : "slow",
+        );
+      }
+      return;
+    }
     if (event.type === "ready") {
       if (this.phase !== "connecting") return;
       if (
@@ -742,6 +842,10 @@ export class VoiceConnection {
       this.setMuted(this.muted);
       this.callbacks.status(this.phase);
       this.setActivity("thinking");
+      if (this.callbacks.connectionQuality) {
+        this.callbacks.connectionQuality("checking");
+        this.probeConnection();
+      }
       this.callbacks.event({
         type: "browser_metrics",
         start_to_ready_ms: Math.round(performance.now() - this.startedAt),
@@ -779,6 +883,7 @@ export class VoiceConnection {
       }, startupTimeoutMs);
     }
     if (event.type === "output_started") {
+      this.pendingPlaybackId = undefined;
       this.outputPending = true;
       if (!this.playing) this.setActivity("thinking");
     }
@@ -786,6 +891,18 @@ export class VoiceConnection {
       clearTimeout(this.turnDeadline);
       this.outputPending = false;
       this.playback?.port.postMessage({ type: "drain" });
+      const id = event.playback_id;
+      if (
+        this.reportPlaybackDrain &&
+        !this.interruptPending &&
+        typeof id === "number" &&
+        Number.isSafeInteger(id) &&
+        id > this.lastFinishedPlaybackId
+      ) {
+        this.lastFinishedPlaybackId = id;
+        this.pendingPlaybackId = id;
+        this.sendPlaybackDrained();
+      }
       if (!this.playing && !this.totalQueued) this.setActivity("listening");
     }
     if (
@@ -807,13 +924,19 @@ export class VoiceConnection {
         );
       void this.refreshAuth(getToken);
     }
-    if (event.type === "error") this.sawError = true;
+    if (event.type === "error") {
+      this.sawError = true;
+      this.pendingPlaybackId = undefined;
+      this.stopConnectionProbes();
+    }
     this.callbacks.event(redactVoiceEvent(event) as VoiceEvent);
     if (event.type === "ended") {
+      this.pendingPlaybackId = undefined;
       this.sawEnd = true;
       clearTimeout(this.deadline);
       clearTimeout(this.interruptDeadline);
       clearTimeout(this.turnDeadline);
+      this.stopConnectionProbes();
       this.releaseMicrophone();
       this.phase = "ending";
       this.callbacks.status(this.phase);
