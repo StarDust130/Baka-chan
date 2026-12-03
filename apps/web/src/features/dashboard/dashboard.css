@@ -465,30 +465,42 @@
 }
 
 .dashboard-account-control__avatar {
-  display: grid;
-  width: 32px;
-  height: 32px;
-  flex: 0 0 32px;
-  place-items: center;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  aspect-ratio: 1;
   overflow: hidden;
   border-radius: 50%;
-  background: color-mix(
-    in oklab,
-    var(--accent) 14%,
-    var(--dashboard-card-surface)
-  );
+  isolation: isolate;
+  background: var(--dashboard-card-surface);
+  box-shadow: 0 0 0 1px var(--dashboard-line);
 }
 
-.dashboard-account-control__avatar > * {
-  width: 100%;
-  height: 100%;
+.dashboard-account-control__avatar > *,
+.dashboard-account-control__avatar .cl-avatarBox {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border-radius: 50% !important;
+  overflow: hidden;
 }
 
 .dashboard-account-control__avatar img {
   display: block;
-  width: 100%;
-  height: 100%;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none;
   object-fit: cover;
+  object-position: center;
+  border-radius: 50%;
 }
 
 .dashboard-account-control__identity {
@@ -677,7 +689,8 @@
   padding: 0;
 }
 
-.dashboard-sidebar--collapsed .dashboard-account-control__avatar {
+.dashboard-sidebar--collapsed
+.dashboard-account-control__avatar {
   width: 30px;
   height: 30px;
   flex-basis: 30px;

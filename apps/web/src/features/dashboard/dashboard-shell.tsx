@@ -257,20 +257,22 @@ function NavigationLink({
 function HireMeCard({ onDismiss }: { onDismiss: () => void }) {
   return (
     <aside className="dashboard-hire-card" aria-label="Work with the developer">
-      <picture className="dashboard-hire-card__art">
-        <source
-          srcSet="/dashboard-gif/static/start-from-scratch.png"
-          media="(prefers-reduced-motion: reduce)"
-        />
-        <Image
-          src="/dashboard-gif/start-from-scratch.gif"
-          alt=""
-          width={160}
-          height={158}
-          className="dashboard-hire-card__image"
-          unoptimized
-        />
-      </picture>
+  <picture className="dashboard-hire-card__art">
+  <source
+    srcSet="/static/start-from-scratch.png"
+    media="(prefers-reduced-motion: reduce)"
+  />
+
+  <Image
+    src="/gif/dashboard-gif/start-from-scratch.gif"
+    alt=""
+    width={160}
+    height={158}
+    className="dashboard-hire-card__image"
+    unoptimized
+    draggable={false}
+  />
+</picture>
       <div className="dashboard-hire-card__copy">
         <div className="dashboard-hire-card__heading">
           <h2>Like what you see?</h2>
