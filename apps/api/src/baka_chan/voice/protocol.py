@@ -69,6 +69,11 @@ class ResponseDone:
 
 
 @dataclass(frozen=True)
+class ToolsFinished:
+    response: str
+
+
+@dataclass(frozen=True)
 class BrowserInterrupt:
     pass
 
@@ -90,7 +95,7 @@ class PlaybackDone:
 
 @dataclass(frozen=True)
 class InferenceLimit:
-    pass
+    response: str
 
 
 @dataclass(frozen=True)
@@ -134,21 +139,18 @@ type VoiceEvent = (
     | SilenceElapsed
     | ReplyDeadline
     | InferenceLimit
+    | ToolsFinished
     | VoiceError
 )
 
 
 class Realtime(Protocol):
-    @property
-    def automatic_responses(self) -> bool: ...
-
     def events(self) -> AsyncGenerator[ProviderEvent]: ...
     async def audio(self, pcm: bytes) -> None: ...
     async def create_response(
         self, *, instructions: str | None = None, tool_choice: str = "auto"
     ) -> None: ...
     async def result(self, call_id: str, result: dict[str, object]) -> None: ...
-    async def cancel(self, response_id: str) -> None: ...
 
 
 class Browser(Protocol):
