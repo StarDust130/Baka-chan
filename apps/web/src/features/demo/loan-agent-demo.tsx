@@ -15,6 +15,7 @@ import { AnimateIcon } from "@animate-ui/react/icons";
 import {
   VoiceConnection,
   type BrowserAudioDiagnostics,
+  type VoiceConnectionQuality,
 } from "../../app/voice-connection";
 import { AudioLines } from "../../components/animate-ui/icons/hugeicons/audio-lines";
 import { PhoneCall } from "../../components/animate-ui/icons/hugeicons/phone-call";
@@ -56,6 +57,13 @@ const connectedStates: LoanCallState[] = [
   "speaking",
   "interrupted",
 ];
+
+const connectionQualityLabels: Record<VoiceConnectionQuality, string> = {
+  checking: "Checking connection",
+  good: "Connection good",
+  unstable: "Connection unstable",
+  poor: "Connection poor",
+};
 
 function useSmoothLevel(ref: RefObject<HTMLDivElement | null>, target: number) {
   const valueRef = useRef(0);
@@ -416,6 +424,7 @@ function publicCallError(code: unknown) {
     case "provider_disconnected":
       return "The voice service disconnected. Please try again.";
     case "provider_timeout":
+      return "The voice service did not respond in time. Please try again.";
     case "provider_error":
     case "provider_response_failed":
     case "provider_protocol":
@@ -439,6 +448,8 @@ export function LoanAgentDemo({
 }: LoanAgentDemoProps) {
   const connection = useRef<VoiceConnection | null>(null);
   const [callState, setCallState] = useState<LoanCallState>("idle");
+  const [connectionQuality, setConnectionQuality] =
+    useState<VoiceConnectionQuality>("checking");
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [connectedAt, setConnectedAt] = useState<number | null>(null);
   const [endedAt, setEndedAt] = useState<number | null>(null);
@@ -459,10 +470,9 @@ export function LoanAgentDemo({
   const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([]);
   const [microphoneId, setMicrophoneId] = useState("");
   const muted = callState === "speaking" ? speakerMuted : microphoneMuted;
+  const connected = connectedStates.includes(callState);
   const inCall =
-    connectedStates.includes(callState) ||
-    callState === "connecting" ||
-    callState === "ending";
+    connected || callState === "connecting" || callState === "ending";
   const statusLabel =
     callState === "listening" && microphoneMuted
       ? "Microphone muted"
@@ -551,6 +561,7 @@ export function LoanAgentDemo({
     }
     setConnectedAt(null);
     setEndedAt(null);
+    setConnectionQuality("checking");
     setCallNotice(null);
     setDemoTimeNotice(null);
     setCallError(null);
@@ -586,6 +597,9 @@ export function LoanAgentDemo({
       },
       activity: (activity) => {
         if (connection.current === session) setCallState(activity);
+      },
+      connectionQuality: (quality) => {
+        if (connection.current === session) setConnectionQuality(quality);
       },
       levels: (microphone, speaker) => {
         if (connection.current !== session) return;
@@ -740,6 +754,7 @@ export function LoanAgentDemo({
           ? undefined
           : selectedVoice?.name,
       microphoneId: selectedMicrophone || undefined,
+      reportPlaybackDrain: true,
     });
   }
 
@@ -821,6 +836,21 @@ export function LoanAgentDemo({
                     />
                     <CallTimer connectedAt={connectedAt} endedAt={endedAt} />
                   </>
+                )}
+                {connected && (
+                  <span
+                    className="loan-connection-signal"
+                    data-quality={connectionQuality}
+                    title={connectionQualityLabels[connectionQuality]}
+                    role="status"
+                  >
+                    <span className="sr-only">
+                      {connectionQualityLabels[connectionQuality]}
+                    </span>
+                    <span aria-hidden="true" />
+                    <span aria-hidden="true" />
+                    <span aria-hidden="true" />
+                  </span>
                 )}
               </div>
             )}
