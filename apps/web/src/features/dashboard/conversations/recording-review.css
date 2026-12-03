@@ -1,0 +1,219 @@
+.cr-panel {
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 8px;
+  background: var(--dashboard-card-surface);
+}
+.cr-heading,
+.cr-heading h3,
+.cr-load,
+.cr-controls,
+.cr-message-meta,
+.cr-notice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.cr-heading {
+  justify-content: space-between;
+  margin-bottom: 13px;
+}
+.cr-heading h3 {
+  font-size: 0.88rem;
+  font-weight: 650;
+}
+.cr-heading h3 svg,
+.cr-jump {
+  color: var(--accent-text);
+}
+.cr-heading > span,
+.cr-note,
+.cr-load span,
+.cr-time,
+.cr-message-meta time {
+  color: var(--text-secondary);
+  font-size: 0.73rem;
+}
+.cr-panel .cr-note {
+  margin: 9px 0 0;
+  line-height: 1.45;
+}
+.cr-load > div {
+  display: grid;
+  gap: 3px;
+}
+.cr-player audio {
+  display: none;
+}
+.cr-play,
+.cr-button,
+.cr-mute,
+.cr-speed select,
+.cr-jump {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid var(--dashboard-line);
+  background: var(--dashboard-control-surface);
+  color: var(--fg);
+  border-radius: 5px;
+  min-height: 36px;
+  padding: 0 8px;
+  cursor: pointer;
+}
+.cr-play {
+  width: 38px;
+  flex: 0 0 38px;
+  border-color: transparent;
+  background: var(--accent);
+  color: #171717;
+}
+.cr-play:not(:disabled):hover {
+  background: color-mix(in srgb, var(--accent) 84%, white);
+}
+.cr-button:hover,
+.cr-mute:hover,
+.cr-jump:hover {
+  background: var(--dashboard-card-hover);
+}
+.cr-controls {
+  flex-wrap: wrap;
+  margin-top: 7px;
+}
+.cr-time,
+.cr-message-meta time,
+.cr-jump {
+  font-variant-numeric: tabular-nums;
+}
+.cr-speed {
+  margin-inline-start: auto;
+}
+.cr-volume {
+  width: clamp(54px, 17%, 100px);
+}
+.cr-panel input[type="range"] {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.cr-wave {
+  position: relative;
+  height: 60px;
+  display: flex;
+  align-items: center;
+}
+.cr-bars {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+}
+.cr-bars i {
+  display: block;
+  flex: 1 1 0;
+  min-width: 0;
+  background: var(--text-secondary);
+  opacity: 0.57;
+  border-radius: 1px;
+}
+.cr-bars i[data-heard="true"] {
+  background: var(--accent);
+  opacity: 1;
+}
+.cr-wave-seek {
+  position: absolute;
+  inset: 0;
+  appearance: none;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+}
+.cr-wave-seek::-webkit-slider-thumb {
+  appearance: none;
+  width: 2px;
+  height: 60px;
+  background: var(--accent);
+}
+.cr-wave-seek::-moz-range-thumb {
+  width: 2px;
+  height: 60px;
+  border: 0;
+  background: var(--accent);
+}
+.cr-basic-seek {
+  width: 100%;
+  margin: 0;
+}
+.cr-notice {
+  margin-top: 10px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  color: var(--accent-text);
+}
+.cr-messages {
+  display: grid;
+  gap: 7px;
+  margin: 13px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.cr-messages li {
+  padding: 10px 11px;
+  min-width: 0;
+  border-inline-start: 2px solid var(--dashboard-line);
+  border-radius: 0 4px 4px 0;
+}
+.cr-messages li[data-speaker="assistant"] {
+  border-inline-start-color: var(--accent);
+}
+.cr-messages li[aria-current="true"] {
+  background: color-mix(
+    in srgb,
+    var(--accent) 12%,
+    var(--dashboard-control-surface)
+  );
+  border-inline-start-color: var(--accent);
+}
+.cr-message-meta {
+  flex-wrap: wrap;
+  margin-bottom: 5px;
+}
+.cr-message-meta strong {
+  font-size: 0.79rem;
+}
+.cr-message-meta > span {
+  color: var(--text-secondary);
+  font-size: 0.71rem;
+}
+.cr-message-meta time {
+  margin-inline-start: auto;
+}
+.cr-message-meta .cr-jump {
+  margin-inline-start: auto;
+  min-height: 27px;
+}
+.cr-messages p {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  line-height: 1.56;
+}
+.cr-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (max-width: 480px) {
+  .cr-panel {
+    padding: 13px;
+  }
+  .cr-bars {
+    gap: 1px;
+  }
+}
