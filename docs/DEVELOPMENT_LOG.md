@@ -285,3 +285,20 @@ Removed the conflicting prompt sentence that told Asha a natural goodbye did not
 The demo page, Conversation Logs, and Analytics now all depend on `NEXT_PUBLIC_BAKA_API_URL`; the demo no longer substitutes a localhost URL. API client errors distinguish missing configuration, an unreachable backend, collection/analytics endpoint 404s, authorization failures, and missing individual conversations. Local probes confirmed `/api/v1/health` and `/api/v1/ready` return 200, the migration is `0005_conversations`, and both registered conversation routes return the expected 401 without a Clerk token. The authenticated rows and analytics payload could not be checked without a live Clerk browser session. No live Qwen call was made, so generated Hindi/Hinglish pronunciation and a real-call farewell remain unverified.
 
 Focused voice tests: 52 passed before the final prompt example correction. Full backend suite: 140 passed, 22 PostgreSQL-marked tests skipped, one existing Starlette/httpx deprecation warning. Chromium: 27 passed serially. An earlier unrestricted rerun hit three timing flakes; the serial rerun passed all tests. Ruff lint/format, Pyright, ESLint, frontend typecheck, and Next.js production build passed. Browser access through the local UI automation host was unavailable, and no paid provider call was made.
+
+### Voice reliability follow-up
+
+The Hinglish demo now sends the initial Hindi ASR hint separately from the agent's speaking instructions. Failed transcription events mark capture incomplete. Text that appears inconsistent with English or Hindi is saved with an uncertainty marker and excluded from the backend's remembered dialogue. Provider language is retained when present. The hint's effect on mixed speech still needs an audio comparison on EmpirioLabs.
+
+The driver retains a required tool continuation while another provider reply is outstanding. When that reply finishes, the driver can resume the continuation without replaying the tool. Confirmed failures without audio use the bounded empty reply recovery. A request whose status is unknown gets a short grace period and a browser notice. A genuine disconnect still ends the session.
+
+Persistence timings now distinguish driver connect, pool acquisition including pre-ping, transaction timeout setup, snapshot preparation, SQL and commit. These timings do not separate network transit from pool health checks. Local configuration points to a direct Supabase endpoint via Psycopg. Hosted latency improvements have not been measured.
+
+A single disposable PostgreSQL probe measured 13.77 ms for a cold driver connection, 5.67 ms for the remaining pool acquisition and 1.27 ms for transaction setup. Warm acquisition and transaction setup measured 0.57 ms and 0.95 ms. These local samples validate the timing boundaries. They do not reproduce the hosted delay.
+
+The full backend suite passed 165 tests with disposable PostgreSQL at migration head. Chromium passed 27 tests. Ruff, Pyright, ESLint, frontend typecheck and the production build passed. Live Qwen accuracy, mid-call ASR language updates and hosted checkout latency still need provider and environment verification.
+### Demo identity follow-up
+
+Reviewed the existing Clerk demo admission, sign-in return path, session ownership, and prompt name injection. The name validator now accepts Unicode combining marks used in Hindi names and rejects control characters and non-name characters; the voice prompt identifies the name as data. Existing voice and persistence changes were retained. The authenticated demo call requirement differs from the original anonymous demo requirement; see DECISIONS.md.
+
+Focused voice route checks: 8 passed, 2 PostgreSQL-dependent skipped. Full backend suite: 143 passed, 22 PostgreSQL-dependent skipped; one existing Starlette deprecation warning. Browser suite: 27 passed. Ruff lint and format checks passed for changed Python files. A live Clerk sign-in, paid provider conversation, database save and recording upload were not exercised.
