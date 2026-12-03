@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { ThemeToggle } from "../../components/shared/theme-switcher";
 import { Brand } from "../../components/shared/brand";
 
 type AuthShellProps = {
@@ -23,6 +24,7 @@ export function AuthShell({
           <Link className="brand-link" href="/" aria-label="Baka-chan home">
             <Brand />
           </Link>
+          <ThemeToggle />
         </div>
 
         <div className="auth-panel__content">

@@ -22,8 +22,8 @@
 }
 
 .auth-panel__content {
-  width: min(100%, 410px);
-  margin: clamp(48px, 10vh, 112px) auto;
+  width: min(100%, 440px);
+  margin: clamp(36px, 7vh, 84px) auto;
 }
 
 .auth-panel__eyebrow,
@@ -55,7 +55,7 @@
 }
 
 .auth-panel__form {
-  margin-top: 30px;
+  margin-top: 24px;
 }
 
 .auth-panel__home {
@@ -73,24 +73,45 @@
   width: 100%;
 }
 
-.auth-clerk__card {
+.auth-clerk .auth-clerk__box {
   width: 100%;
-  padding: 18px;
+  max-width: 100%;
+  overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: 18px;
   background: var(--surface);
-  box-shadow: 0 14px 36px color-mix(in oklab, var(--ink) 16%, transparent);
+  box-shadow: 0 18px 52px color-mix(in oklab, var(--ink) 12%, transparent);
 }
 
 .auth-clerk .auth-clerk__card {
-  border-color: var(--line);
-  background: var(--surface);
-  box-shadow: 0 14px 36px color-mix(in oklab, var(--ink) 16%, transparent);
+  width: 100%;
+  padding: clamp(18px, 5vw, 30px);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
-.auth-clerk__title,
-.auth-clerk__subtitle {
-  display: none;
+.auth-clerk .auth-clerk__footer {
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  background-image: none;
+  color: var(--text-secondary);
+}
+
+.auth-clerk .auth-clerk__divider {
+  background: var(--line);
+}
+
+.auth-clerk .auth-clerk__title {
+  color: var(--fg);
+  font-size: 1.125rem;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+}
+
+.auth-clerk .auth-clerk__subtitle {
+  color: var(--text-secondary);
 }
 
 .auth-clerk__label {
@@ -101,7 +122,7 @@
 .auth-clerk__input {
   min-height: 46px;
   border-color: var(--line-strong);
-  border-radius: var(--radius-sm);
+  border-radius: 9px;
   background: var(--bg);
   color: var(--fg);
   box-shadow: none;
@@ -114,7 +135,7 @@
 
 .auth-clerk__primary {
   min-height: 46px;
-  border-radius: var(--radius-sm);
+  border-radius: 9px;
   background: var(--vermilion);
   color: var(--ink);
   font-weight: 600;
@@ -128,7 +149,7 @@
 .auth-clerk__social {
   min-height: 44px;
   border-color: var(--line-strong);
-  border-radius: var(--radius-sm);
+  border-radius: 9px;
   background: var(--surface);
   color: var(--fg);
   box-shadow: none;
@@ -234,7 +255,7 @@
 
 
 
-@media (max-width: 1100px) {
+@media (max-width: 860px) {
   .auth-page {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -256,14 +277,14 @@
     display: flex;
     height: 64px;
     justify-content: flex-end;
-    overflow: hidden;
+    align-items: center;
     margin-top: 4px;
     padding-right: 4px;
   }
 
   .auth-panel__mobile-art img {
     width: 62px;
-    height: 86px;
+    height: 62px;
     object-fit: contain;
     image-rendering: pixelated;
   }
