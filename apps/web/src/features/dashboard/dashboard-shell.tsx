@@ -80,7 +80,7 @@ const navigationGroups: NavigationGroup[] = [
         href: "/demo/loan-agent",
         icon: AudioLines,
         external: true,
-        tooltip: "Open the public Aangan Loan Assistant demo in a new tab",
+        tooltip: "Demo: AI loan advisor",
       },
     ],
   },
