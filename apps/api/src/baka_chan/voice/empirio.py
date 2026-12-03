@@ -62,6 +62,8 @@ LIFECYCLE_EVENTS = {
     "conversation.item.input_audio_transcription.completed",
     "conversation.item.input_audio_transcription.failed",
     "response.created",
+    "response.audio_transcript.done",
+    "response.output_audio_transcript.done",
     "response.function_call_arguments.done",
     "response.done",
 }
@@ -138,7 +140,10 @@ async def _send(ws: Connection, payload: Mapping[str, object]) -> None:
 
 
 async def _receive(ws: Connection) -> dict[str, object]:
-    raw = await ws.recv()
+    return _decode_event(await ws.recv())
+
+
+def _decode_event(raw: str | bytes) -> dict[str, object]:
     if not isinstance(raw, str) or len(raw) > MAX_PROVIDER_MESSAGE:
         raise VoiceError("provider_protocol", "Voice provider sent an invalid message.")
     try:
@@ -229,7 +234,10 @@ def normalize_event(
         if not response_id:
             return None
         return AssistantTranscript(
-            response_id, _string(event.get("transcript"), 12_000)
+            response_id,
+            _string(event.get("transcript"), 12_000),
+            item or None,
+            (index if type(index := event.get("content_index")) is int else None),
         )
     if kind == "response.function_call_arguments.done":
         call_id = _string(event.get("call_id"))
@@ -392,36 +400,57 @@ class EmpirioRealtime:
     # response.cancel and conversation.item.truncate as unsupported.
 
     async def events(self) -> AsyncGenerator[ProviderEvent]:
+        diagnostics: asyncio.Queue[dict[str, object]] = asyncio.Queue(maxsize=32)
+        worker = (
+            asyncio.create_task(self.report_events(diagnostics))
+            if self._log is not None
+            else None
+        )
         try:
             while True:
-                raw = await _receive(self._socket)
+                message = await self._socket.recv()
                 received_at = monotonic()
-                if self._log is not None:
-                    if self.trace_synthetic and raw["type"] in {
-                        "response.audio_transcript.done",
-                        "conversation.item.input_audio_transcription.completed",
-                    }:
-                        self._log.info(
-                            "voice.synthetic_transcript",
-                            event_type=raw["type"],
-                            item_id=_string(raw.get("item_id")),
-                            response_id=_string(raw.get("response_id")) or None,
-                            transcript=redact(_string(raw.get("transcript"), 12_000)),
-                        )
-                    self._report_event(raw)
+                raw = _decode_event(message)
                 event = normalize_event(raw, received_at=received_at)
+                if (
+                    worker is not None
+                    and raw["type"] in LIFECYCLE_EVENTS
+                    and not diagnostics.full()
+                ):
+                    diagnostics.put_nowait(raw)
                 if event is not None:
                     yield event
         except (OSError, WebSocketException, TimeoutError):
             raise VoiceError(
                 "provider_disconnected", "Voice provider connection was interrupted."
             ) from None
+        finally:
+            if worker is not None:
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
+
+    async def report_events(self, queue: asyncio.Queue[dict[str, object]]) -> None:
+        while True:
+            event = await queue.get()
+            await asyncio.to_thread(self._report_event, event)
 
     def _report_event(self, event: dict[str, object]) -> None:
         logger = self._log
         kind = event["type"]
         if logger is None or not isinstance(kind, str) or kind not in LIFECYCLE_EVENTS:
             return
+        if self.trace_synthetic and kind in {
+            "response.audio_transcript.done",
+            "response.output_audio_transcript.done",
+            "conversation.item.input_audio_transcription.completed",
+        }:
+            logger.info(
+                "voice.synthetic_transcript",
+                event_type=kind,
+                item_id=_identifier(_string(event.get("item_id"))),
+                response_id=_identifier(_string(event.get("response_id"))),
+                transcript=redact(_string(event.get("transcript"), 12_000)),
+            )
         response = _object(event.get("response"))
         item = _string(event.get("item_id"))
         response_id = _string(response.get("id") or event.get("response_id"))
