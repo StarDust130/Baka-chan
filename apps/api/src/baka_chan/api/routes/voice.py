@@ -529,17 +529,8 @@ async def public_aangan_voices(request: Request) -> VoiceCatalog:
 
 
 @router.websocket("/public/aangan/voice")
-async def public_aangan_voice_session(
-    socket: WebSocket, voice: Annotated[str | None, Query()] = None
-) -> None:
-    await admit_voice(
-        socket,
-        AANGAN_AGENT_ID,
-        AANGAN_VERSION,
-        language="hinglish",
-        public=True,
-        voice_override=voice,
-    )
+async def public_aangan_voice_session(socket: WebSocket) -> None:
+    await socket.close(code=4401)
 
 
 async def admit_voice(
