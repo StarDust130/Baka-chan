@@ -89,3 +89,43 @@ The production build served the playground loading shell. Local API checks confi
 Restored readiness validation for missing tables and columns. Moved FastEmbed loading into process startup with explicit weight provisioning. Added publish-time policy validation, tightened evidence and replay rules, bounded uploads, and reduced database statement round trips. The playground now distinguishes transport and session errors and requires saving editor changes before publishing.
 
 On disposable PostgreSQL, all 55 tests passed with 86% statement coverage. Local HTTP passed a 16-request signed fixture workflow. The first upload fell from 1,057.2 ms to 32.7 ms with weights on disk. See the [audit report](AUDIT_PHASES_1_3.md) for before and after measurements, tested failure paths and manual checks before Phase 4.
+
+## 2026-12-02 — Phase 4 voice playground
+
+Added an organization-scoped voice WebSocket, Qwen realtime tool proposals, server-selected speech and streaming synthesis, and a browser audio worklet with session diagnostics. The English support probe exercised a pinned FAQ and correctly withheld an unsupported Saturday answer even though retrieval found a related passage. The first live LAP attempt streamed part of the greeting before a provider synthesis disconnect. The phase remains in progress pending language and audio acceptance. See the [engineering report](PHASE_04_REPORT.md) and [testing guide](PHASE_04_TESTING.md).
+
+The sequential full suite passed 79 tests with 84% coverage, and five Chromium worklet tests passed. The live LAP retry reached the offer and first eligibility question. The callback guard now treats equivalent spoken and numeric time spellings the same, and a live retry reached the simulated callback outcome. The two measured English support replies took 3.69–4.64 s from provider VAD end to the first audio sent by the API.
+
+## 2026-12-02 — Phase 0–4 audit and native Qwen
+
+The playground now has two entry points. The packaged Aangan agent uses the same session engine as a published custom agent. Added Clerk lease renewal with a strict principal match. Fixed a same-evidence correction that could leave a conflicting fact confirmed. The native voice path uses one Qwen realtime WebSocket and checks the completed audio transcript before releasing PCM. Search-only turns and clear Aangan decisions skip the extra proposal generation. Added frontend CI. Live synthetic runs and remaining acceptance risks are recorded in the [audit report](AUDIT_PHASES_0_4.md).
+
+## 2026-12-03 — Loan demo integration
+
+Fast-forwarded main to include the new UI and connected `/demo/loan-agent` to the authenticated Aangan voice session. Removed the old playground controls, kept the shared audio transport, and selected automatic language detection. Interrupted or unverified replies now recover with a bounded retry or a visible notice. In a short synthetic live Qwen session the greeting and two English turns produced verified audio, with 2,513 ms and 1,621 ms from detected speech end to first API audio. This is not a human listening test. The full backend suite passed 102 tests, and 10 browser fixture tests passed. See the manual guide for setup and remaining acceptance.
+
+## 2026-12-03 — Public Aangan conversation recovery
+
+The guest demo now starts the packaged Aangan agent without Clerk. Each worker caps public starts and simultaneous calls. Private endpoints retain Clerk authentication. The public socket sends audio and sanitized call events. Development diagnostics show detected speech, completed turns and time to browser render.
+
+Live traces confirmed that microphone packets reached Qwen and VAD closed turns. “Yes, I am interested” was transcribed correctly but fell outside the offer confirmation phrases, while one unhinted Hindi sample was transcribed in Chinese. The verification gate also withheld a clarification after Qwen changed its wording. Added stage-specific explicit consent and shorter repeat prompts. Unsupported inputs cannot advance loan state.
+
+The final actual public page run used Chromium with synthetic microphone audio and live Qwen. One utterance interrupted the greeting and the same socket delivered three complete replies. Browser event-to-render latency was 2,545 ms, 1,726 ms and 3,542 ms. This excludes sound-device latency and does not verify human Hindi or Hinglish conversations. Backend tests passed 104 cases, and browser fixture tests passed 10.
+
+## Public Aangan conversation retest
+
+Brave with synthetic spoken answers and live Qwen completed an 11-turn English LAP call, including explicit cap acceptance and validated handoff. Stage-specific identity cues and directly validated numeric replies fixed two observed progression failures. Median fixture end to browser render was 4.54 s. A separate interruption led to a confirmed demo callback. Automatic Hinglish recognition failed and requested clarification. Physical pronunciation and acoustic timing remain open.
+
+## Public Aangan checklist audio delivery
+
+The adapter now streams native audio for checklist questions after the applicable tool result. Opening, offer, cap and terminal statements retain transcript verification. Rejected audio shows the intended message in the browser without another generation. A short Brave session with synthetic microphone speech and live Qwen rendered two checklist replies. Provider speech-stop notification to worklet render took 1.61–1.72 s. The microphone fixture end to worklet render took 2.85–2.94 s. A separate attempt showed the text fallback after a checked offer reply failed verification.
+
+## Public voice demo prompt and language choice
+
+Asha’s runtime prompt now uses the pending field and confirmed state for conversational checklist replies. Explicit short language choices update the active call without a tool proposal. The demo shows playback status instead of spoken text. Focused tests cover language switching while preserving identity state. Live delivery and latency for this prompt await microphone verification.
+
+## Public Aangan playback and idle handling
+
+The first PCM packet bypasses the playback pacing delay. Streamed replies preserve Qwen’s final audio transcript internally after forwarding the PCM. Supported explicit language requests retain their preference on the same session. The API waits for the estimated playback end and then allows 12 seconds for speech. It issues one audible follow-up and closes with a distinct silence reason after a second unanswered interval. An audio failure shows a playback notice and does not start that timer.
+
+Live Qwen through Brave rendered the idle follow-up 13.4 seconds after the greeting finished, then rendered the farewell. The qualification attempt rendered audio through the ₹75 lakh cap. The synthetic cap response was transcribed as an unrecognized fragment and the cap stayed unconfirmed. Three checklist replies reached browser render about 3 seconds after the synthetic source ended.
