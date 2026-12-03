@@ -86,6 +86,7 @@ async function demoFixture() {
       "exports.useAuth = () => ({ isLoaded: true, isSignedIn: window.demoSignedIn === true, getToken: async () => window.demoSignedIn ? 'test-session-token' : null });",
     ],
     ["./demo.css", ""],
+    ["next/image", 'module.exports = (props) => require("react").createElement("img", props);'],
     [
       "@animate-ui/react/icons",
       "exports.AnimateIcon = ({ children }) => children;",
@@ -126,7 +127,7 @@ async function demoFixture() {
     const { LoanAgentDemo } = require("./demo");
     const root = createRoot(document.querySelector("#fixture"));
     window.renderDemo = (showDiagnostics) => {
-      root.render(createElement(LoanAgentDemo, { phone: null, apiBase: location.origin, showDiagnostics }));
+      root.render(createElement(LoanAgentDemo, { phone: null, apiBase: location.origin, authEnabled: true, showDiagnostics }));
     };
     window.renderDemo(false);
   `;
@@ -908,7 +909,7 @@ test("warns on zero-only microphone input and keeps sending silence", async (t) 
   await waitForStatus(page, "ready");
 });
 
-test("opens anonymous Aangan calls and shows private development diagnostics", async (t) => {
+test("gates Aangan calls and shows development diagnostics after sign-in", async (t) => {
   const page = await browser.newPage();
   page.setDefaultTimeout(deadline);
   t.after(() => page.close());
@@ -916,15 +917,15 @@ test("opens anonymous Aangan calls and shows private development diagnostics", a
   const controlEvents = [];
   let peer;
   await page.routeWebSocket(
-    /\/api\/v1\/agents\/public\/aangan\/voice/,
+    /\/api\/v1\/agents\/demo\/aangan\/voice/,
     (socket) => {
       peer = socket;
       socketUrls.push(new URL(socket.url()));
-      accept(socket);
       socket.onMessage((message) => {
         if (typeof message !== "string") return;
         const event = JSON.parse(message);
-        if (event.type !== "ping") controlEvents.push(event);
+        if (event.type === "auth") accept(socket);
+        else if (event.type !== "ping") controlEvents.push(event);
         if (event.type === "end") {
           send(socket, { type: "ended", reason: "user_end" });
           socket.close({ code: 1000 });
@@ -956,7 +957,18 @@ test("opens anonymous Aangan calls and shows private development diagnostics", a
   );
   assert.equal(await page.evaluate(() => window.demoStreams.length), 0);
   assert.equal(socketUrls.length, 0);
-  await page.evaluate(() => window.renderDemo(true));
+  await startCall.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.waitFor();
+  assert.equal(await dialog.getByRole("link", { name: "Sign in to continue" }).getAttribute("href"), "/sign-in?demo=1");
+  assert.equal(await page.evaluate(() => window.demoMediaRequests.length), 0);
+  assert.equal(socketUrls.length, 0);
+  await dialog.getByRole("button", { name: "Not now" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.evaluate(() => {
+    window.demoSignedIn = true;
+    window.renderDemo(true);
+  });
   await page.getByText("Session diagnostics").waitFor();
   await page.getByRole("heading", { name: "Asha" }).waitFor();
   await page.getByRole("button", { name: "Start call" }).click();
@@ -1141,13 +1153,14 @@ test("discloses signed-in recording before start and shows the indicator only du
   assert.equal(await indicator.count(), 0);
 });
 
-test("shows public call connection quality from matching WebSocket probes", async (t) => {
+test("shows signed-in call connection quality from matching WebSocket probes", async (t) => {
   const page = await browser.newPage();
   t.after(() => page.close());
+  await page.addInitScript(() => { window.demoSignedIn = true; });
   const probes = [];
   let peer;
   await page.routeWebSocket(
-    "**/api/v1/agents/public/aangan/voice",
+    "**/api/v1/agents/demo/aangan/voice",
     (socket) => {
       peer = socket;
       socket.onMessage((message) => {
