@@ -6,11 +6,12 @@ import pytest
 from fastapi import FastAPI
 from pydantic import AnyHttpUrl, SecretStr
 
+from baka_chan.knowledge.files import MAX_FILE_BYTES
 from baka_chan.persistence.conversations import (
     DEMO_ORGANIZATION,
+    ConversationEnd,
     ConversationStart,
     create_conversation,
-    finalize_conversation,
     save_progress,
 )
 from baka_chan.persistence.recordings import (
@@ -40,7 +41,7 @@ async def start(
         started_at=datetime.now(UTC) - age,
         recording_consented=consent,
     )
-    async with app.state.sessions() as db:
+    async with app.state.sessions.begin() as db:
         await create_conversation(db, call)
         await create_conversation(db, call)
     return call
@@ -55,28 +56,33 @@ async def test_history_scopes_conversations_and_finalization_is_idempotent(
     transcript: list[dict[str, object]] = [
         {"sequence": 1, "speaker": "user", "text": "Sample"}
     ]
-    async with app.state.sessions() as db:
+    async with app.state.sessions.begin() as db:
         await save_progress(
             db,
-            call.id,
-            transcripts=transcript,
+            call,
+            transcripts=[],
             events=[],
             transcript_complete=False,
-            connected_at=call.started_at + timedelta(seconds=2),
             model="model",
             voice="voice",
         )
-        for status in ("completed", "failed"):
-            await finalize_conversation(
+    for status in ("completed", "failed"):
+        async with app.state.sessions.begin() as db:
+            await save_progress(
                 db,
-                call.id,
-                ended_at=call.started_at + timedelta(seconds=8),
-                status=status,
-                termination_reason="test",
-                facts={"confirmed": True},
-                outcome={"qualified": False},
-                metrics={"token_total": 100},
+                call,
+                transcripts=transcript if status == "completed" else [],
+                events=[],
                 transcript_complete=True,
+                connected_at=call.started_at + timedelta(seconds=2),
+                end=ConversationEnd(
+                    ended_at=call.started_at + timedelta(seconds=8),
+                    status=status,
+                    termination_reason="test",
+                    facts={"confirmed": True},
+                    outcome={"qualified": False},
+                    metrics={"token_total": 100},
+                ),
             )
     details = await client.get(f"{API}/{call.id}", headers=OWNER)
     assert details.status_code == 200, details.text
@@ -109,7 +115,7 @@ async def test_stale_conversations_are_marked_incomplete(
     assert data["termination_reason"] == "unfinished_session"
     assert data["duration_ms"] is None
     assert not data["transcript_complete"]
-    assert data["recording_status"] == "unavailable"
+    assert data["recording_status"] == "failed"
 
 
 @pytest.mark.postgres
@@ -120,10 +126,27 @@ async def test_recording_upload_retries_and_playback_require_ownership(
     app.state.settings.supabase_url = AnyHttpUrl("https://storage.example")
     app.state.settings.supabase_storage_key = SecretStr("server-test")
     calls: list[str] = []
+    public_bucket = True
+    upload_attempts = 0
 
     async def storage(request: httpx.Request) -> httpx.Response:
+        nonlocal upload_attempts
         assert request.headers["Authorization"] == "Bearer server-test"
         calls.append(request.method)
+        if request.method == "GET":
+            assert request.url.path == f"/storage/v1/bucket/{RECORDING_BUCKET}"
+            return httpx.Response(200, json={"public": public_bucket})
+        if request.method == "HEAD":
+            assert request.url.path.startswith(
+                f"/storage/v1/object/authenticated/{RECORDING_BUCKET}/"
+            )
+            return httpx.Response(
+                200,
+                headers={
+                    "Content-Length": str(len(WEBM)),
+                    "Content-Type": "audio/webm",
+                },
+            )
         if "/sign/" in request.url.path:
             assert request.content == b'{"expiresIn":120}'
             suffix = request.url.path.removeprefix("/storage/v1")
@@ -131,12 +154,17 @@ async def test_recording_upload_retries_and_playback_require_ownership(
                 200, json={"signedURL": f"{suffix}?token=playback-test"}
             )
         assert request.headers["x-upsert"] == "false"
-        assert request.headers["content-length"] == str(len(WEBM))
-        assert await request.aread() == WEBM
+        assert await request.aread() in (WEBM, large_recording)
+        assert request.headers["content-length"] == str(len(request.content))
         assert f"/{RECORDING_BUCKET}/" in request.url.path
-        if len(calls) == 1:
-            return httpx.Response(503)
-        return httpx.Response(409, json={"error": "Duplicate"})
+        upload_attempts += 1
+        if upload_attempts == 1:
+            # A proxy success without an object key cannot prove persistence.
+            return httpx.Response(200, json={})
+        if upload_attempts == 2:
+            return httpx.Response(409, json={"error": "Duplicate"})
+        key = request.url.path.removeprefix("/storage/v1/object/")
+        return httpx.Response(200, json={"Key": key})
 
     def fake_storage(_self: RecordingStorage) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -145,6 +173,7 @@ async def test_recording_upload_retries_and_playback_require_ownership(
         )
 
     monkeypatch.setattr(RecordingStorage, "client", fake_storage)
+    large_recording = WEBM.ljust(MAX_FILE_BYTES + 1, b"\0")
     call = await start(app)
     path = f"{API}/{call.id}/recording"
     upload = {**OWNER, "Content-Type": "audio/webm;codecs=opus"}
@@ -166,7 +195,17 @@ async def test_recording_upload_retries_and_playback_require_ownership(
     ).status_code == 413
     assert calls == []
 
-    for status in (503, 200, 200):
+    preflight = await client.options(
+        path,
+        headers={
+            "Origin": "http://localhost:3000",
+            "Access-Control-Request-Method": "PUT",
+            "Access-Control-Request-Headers": "authorization,content-type",
+        },
+    )
+    assert preflight.status_code == 200
+    assert calls == []
+    for status in (503, 503, 200, 200):
         response = await client.put(
             path,
             headers=upload,
@@ -174,6 +213,7 @@ async def test_recording_upload_retries_and_playback_require_ownership(
             params={"duration_ms": 1000, "partial": True},
         )
         assert response.status_code == status, response.text
+        public_bucket = False
     assert response.json()["recording_status"] == "partial"
     assert response.json()["recording_duration_ms"] == 1000
     assert (
@@ -187,7 +227,15 @@ async def test_recording_upload_retries_and_playback_require_ownership(
     )
     assert signed.endswith("?token=playback-test")
     assert playback.headers["cache-control"] == "private, no-store"
-    assert calls == ["POST", "POST", "POST"]
+    assert calls == ["GET", "GET", "POST", "GET", "POST", "HEAD", "POST"]
+    # The per-recording limit overrides FastAPI's inherited knowledge-file limit.
+    longer_call = await start(app)
+    response = await client.put(
+        f"{API}/{longer_call.id}/recording", content=large_recording, headers=upload
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["recording_status"] == "available"
+    assert response.json()["recording_size"] == len(large_recording)
 
 
 @pytest.mark.postgres
