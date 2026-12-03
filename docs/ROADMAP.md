@@ -18,13 +18,13 @@ Baka-chan is being built incrementally, starting with a reliable, extensible con
 | 01 | ⚙️ Backend Foundation | ✅ Completed |
 | 02 | 🧠 Core Agent Engine | ✅ Completed (offline) |
 | 03 | 📚 Knowledge & Context Engine | ✅ Completed (hybrid retrieval) |
-| 04 | 🎙️ Realtime Voice Engine | ⏳ Upcoming |
+| 04 | 🎙️ Realtime Voice Engine | 🚧 In Progress |
 | 05 | 🌐 Browser & Shareable Agents | ⏳ Upcoming |
 | 06 | 📞 Telephony Integration | ⏳ Upcoming |
 | 07 | 🛡️ Reliability & Deployment | ⏳ Upcoming |
-| — | 🎨 Baka-chan Studio | 🔜 Coming Soon |
+| — | 🎨 Baka-chan Studio | 🚧 In Progress|
 
-**Current focus:** Phases 1–3 engineering audit and review
+**Current focus** — Phase 4 public Aangan voice acceptance in Brave.
 
 ---
 
@@ -205,36 +205,42 @@ Agents retrieve accurate, relevant information from their own knowledge bases, m
 
 **Goal:** Enable fast, natural speech-to-speech conversations using replaceable realtime AI providers.
 
+**Status — in progress.** Implementation, fixture checks and live acceptance have different evidence. See the [browser investigation and acceptance results](PHASE_04_REPORT.md).
+
 ### Must have
 
-- [ ] Realtime provider interface
-- [ ] EmpirioLabs WebSocket adapter
-- [ ] Configurable model and voice selection
-- [ ] Provider capability detection
-- [ ] Bidirectional audio streaming
-- [ ] Audio format normalization
-- [ ] Session initialization
-- [ ] Realtime transcription
-- [ ] Function calling integration
-- [ ] Validated tool-result delivery
-- [ ] Voice activity and turn detection
-- [ ] Barge-in and interruptions
-- [ ] Response cancellation
-- [ ] Playback buffer management
-- [ ] Bounded audio queues
-- [ ] Silence handling
-- [ ] Connection heartbeat
-- [ ] Session timeout and cleanup
-- [ ] Usage and cost tracking
-- [ ] Hindi, Hinglish and English voice testing
+| Item | Evidence and outstanding work |
+| --- | --- |
+| Realtime provider interface | Exercised by the real adapter and simulated provider. |
+| EmpirioLabs WebSocket adapter | Live Qwen session initialized and exchanged audio over one connection. |
+| Configurable model and voice selection | One supported model profile. The public demo offers its documented voices per call. |
+| Provider capability detection | Known model aliases and negotiated settings checked at startup. No general discovery across models. |
+| Bidirectional audio streaming | Confirmed on the public page in Brave with synthetic microphone speech. Physical human conversation remains an acceptance check. |
+| Audio format normalization | Capture worklet emits mono 16 kHz PCM16 LE. Playback worklet consumes 24 kHz PCM16. Live provider recognized English. |
+| Session initialization | Public greeting and ready event observed. Private authentication covered separately by fixtures. |
+| Realtime transcription | English utterances handled. Automatic Hindi recognition produced an unsupported transcript in the baseline. |
+| Function calling integration | Tool proposals associated with a caller turn and validated in the integrated engine tests. |
+| Validated tool-result delivery | Reducer, evidence checks and provider tool-result path exercised by fixtures. See report for live outcomes. |
+| Voice activity and turn detection | Three fixture utterances produced VAD events in the initial Brave call. |
+| Barge-in and interruptions | Browser queue flush exercised. Physical overlap and acoustic stop time require listening. |
+| Response cancellation | Local generation retirement is tested. Upstream Qwen cancellation depends on speech VAD. |
+| Playback buffer management | Worklet acknowledges render consumption and clears stale generations. |
+| Bounded audio queues | Browser upload/playback and provider limits have fixture coverage. Sustained live load remains open. |
+| Silence handling | Silent PCM continues to stream. Real-device silence and the known-speech control were measured separately. |
+| Connection heartbeat | WebSocket ping interval and timeout configured upstream. Live heartbeat-loss recovery not measured. |
+| Session timeout and cleanup | Per-session deadlines and resource disposal exercised by fixtures. |
+| Usage and cost tracking | Token usage comes from the provider. Monetary cost is available only with explicit provider reporting. |
+| Hindi, Hinglish and English voice testing | Partial live evidence. A fluent multilingual listening pass is outstanding. |
 
 ### Good to have
 
-- [ ] Multiple model support
-- [ ] Voice customization
-- [ ] Latency breakdown
-- [ ] Configurable speaking behaviour
-- [ ] Provider-specific recovery strategies
+| Item | Status |
+| --- | --- |
+| Multiple model support | Deferred. This phase uses the selected Qwen model. |
+| Voice customization | Per-call selection from the supported presets. |
+| Latency breakdown | Backend provider timing and browser render/clear timing. Physical end-to-end measurements remain open. |
+| Configurable speaking behaviour | Agent configuration supplies instructions. Wider tuning and natural delivery remain unverified. |
+| Provider-specific recovery strategies | Missing transcripts and withheld replies have bounded recovery. Extended outage and reconnect acceptance remains open. |
 
 ### Development model
 
