@@ -391,20 +391,17 @@ No new microservices, AI providers or databases are required for the initial imp
 - ✅ Trial phone number available
 - ✅ Voicebot applet available
 - ✅ Custom WebSocket URL configuration available
-- [ ] Confirm AgentStream account entitlement
-- [ ] Confirm KYC requirements
 - ✅ Implement secured temporary WebSocket test endpoint (disabled by default)
-- [ ] Deploy connectivity test to Heroku
-- [ ] Configure Voicebot test flow
-- [ ] Connect authorized inbound test call
-- [ ] Receive Exotel audio events
-- [ ] Send audio back to the caller
+- ✅ Configure Voicebot test flow
+- ✅ Connect authorized inbound test call
+- ✅ Receive Exotel audio events
+- ✅ Send audio back to the caller
 - ✅ Validate documented PCM formats and playback mark handling in focused tests
-- [ ] Verify negotiated audio format on a live call
-- [ ] Verify playback acknowledgement behavior on a live call
-- [ ] Verify stream termination and hangup on a live call
+- ✅ Verify negotiated audio format on a live call
+- ✅ Verify playback acknowledgement behavior on a live call
+- ✅ Verify stream termination and hangup on a live call
 
-**Acceptance gate:** A real telephone call must successfully exchange audio in both directions before full integration proceeds.
+**Acceptance gate:** A real telephone call must successfully exchange audio in both directions before full integration proceeds. The local Cloudflare Tunnel call met the audio gate at 16 kHz with audible echo and 80 playback acknowledgements. Exotel reported `128kbps` as advisory metadata. See the [development log](DEVELOPMENT_LOG.md) for the measured byte counts.
 
 If Exotel rejects streaming because of account restrictions, resolve provider permissions first.
 
@@ -412,16 +409,17 @@ If Exotel rejects streaming because of account restrictions, resolve provider pe
 
 **Goal:** Reuse the existing voice engine across browser and telephone channels.
 
-- [ ] Review existing browser transport boundaries
-- [ ] Extract minimal shared transport interface
-- [ ] Standardize incoming audio events
-- [ ] Standardize outgoing audio delivery
-- [ ] Standardize playback cancellation
-- [ ] Standardize playback completion
-- [ ] Standardize transport disconnect events
-- [ ] Separate transport identity from agent intelligence
-- [ ] Preserve existing browser protocol
-- [ ] Run browser regression tests
+- ✅ Review existing browser transport boundaries
+- ✅ Extract minimal shared transport interface
+- ✅ Standardize incoming audio events
+- ✅ Standardize outgoing audio delivery
+- ✅ Standardize playback cancellation
+- ✅ Standardize playback completion
+- ✅ Standardize transport disconnect events
+- ✅ Separate transport identity from agent intelligence
+- ✅ Verify browser protocol compatibility in automated tests
+- ✅ Run browser regression tests
+- ✅ Complete live browser acceptance with real audio, renewal and recording
 
 Avoid speculative abstractions. Extract only the functionality needed by both transports.
 
