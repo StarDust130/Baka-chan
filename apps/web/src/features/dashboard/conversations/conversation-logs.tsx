@@ -1,29 +1,32 @@
 "use client";
 
+import Image from "next/image";
+import Link from "next/link";
 import { useAuth } from "@clerk/nextjs";
 import { useSearchParams } from "next/navigation";
 import {
-  Activity,
-  ArrowLeft,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  X,
   Clock3,
   FileText,
   Headphones,
   PhoneCall,
+  Monitor,
   RefreshCw,
   Search,
   AlertCircle,
   Circle,
   SlidersHorizontal,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   conversationRequest,
   ConversationRequestError,
   type ConversationDetails,
+  type ConversationSummary,
   type ConversationPage,
   type GetToken,
 } from "./conversation-api";
@@ -34,7 +37,16 @@ import {
 } from "./recording-review";
 
 const PAGE_SIZE = 25;
-const TABS = ["Transcript", "Collected facts", "Execution events"] as const;
+const COLUMNS = [
+  "Agent",
+  "Channel",
+  "Date",
+  "Duration",
+  "Status",
+  "Outcome",
+  "Recording",
+];
+const TABS = ["Transcript", "Customer", "Performance", "Events"] as const;
 type Tab = (typeof TABS)[number];
 
 const DETAIL_CACHE_LIMIT = 8;
@@ -190,6 +202,21 @@ function Status({ value }: { value: string }) {
     </span>
   );
 }
+function Outcome({ value }: { value: string | null | undefined }) {
+  if (!value) return <>—</>;
+  const appearance: Record<string, { emoji: string; tone: string }> = {
+    qualified: { emoji: "✅", tone: "good" },
+    ineligible: { emoji: "❌", tone: "bad" },
+    declined: { emoji: "🚫", tone: "bad" },
+    incomplete: { emoji: "⏳", tone: "warn" },
+    callback_requested: { emoji: "📞", tone: "warn" },
+    transfer_requested: { emoji: "📞", tone: "warn" },
+    wrong_person: { emoji: "👤", tone: "neutral" },
+    completed: { emoji: "✔️", tone: "good" },
+  };
+  const display = appearance[value] ?? { emoji: "📋", tone: "neutral" };
+  return <span className="cl-outcome" data-tone={display.tone}><span aria-hidden="true">{display.emoji}</span> {titleCase(value)}</span>;
+}
 function Panel({
   children,
   title,
@@ -232,16 +259,27 @@ function Empty({
   title,
   text,
   children,
+  illustrated = false,
 }: {
   title: string;
   text: string;
   children?: ReactNode;
+  illustrated?: boolean;
 }) {
   return (
     <div className="cl-empty">
-      <span className="cl-empty-icon">
-        <FileText size={23} aria-hidden="true" />
-      </span>
+      {illustrated ? (
+        <Image
+          src="/static/conversation-review.png"
+          alt=""
+          width={112}
+          height={112}
+        />
+      ) : (
+        <span className="cl-empty-icon">
+          <FileText size={23} aria-hidden="true" />
+        </span>
+      )}
       <h3>{title}</h3>
       <p>{text}</p>
       {children}
@@ -249,12 +287,36 @@ function Empty({
   );
 }
 function Loading({ detail = false }: { detail?: boolean }) {
+  if (!detail)
+    return (
+      <div role="status">
+        <span className="sr-only">Loading call history</span>
+        <table className="cl-table cl-table-loading" aria-hidden="true">
+          <thead>
+            <tr>
+              {COLUMNS.map((label) => (
+                <th key={label}>{label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {Array.from({ length: 5 }, (_, index) => (
+              <tr key={index}>
+                {COLUMNS.map((label) => (
+                  <td key={label}>
+                    <i />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
   return (
     <div className="cl-skeleton" role="status">
-      <span className="sr-only">
-        {detail ? "Loading conversation details" : "Loading call history"}
-      </span>
-      {Array.from({ length: detail ? 4 : 5 }, (_, index) => (
+      <span className="sr-only">Loading conversation details</span>
+      {Array.from({ length: 4 }, (_, index) => (
         <i key={index} aria-hidden="true" />
       ))}
     </div>
@@ -317,6 +379,17 @@ function Entries({ data }: { data: Record<string, unknown> }) {
   );
 }
 
+function Channel({ call }: { call: ConversationSummary }) {
+  const phone = call.channel === "phone";
+  const Icon = phone ? PhoneCall : Monitor;
+  return (
+    <span className="cl-channel">
+      <Icon size={14} aria-hidden="true" />
+      {phone ? "Phone" : "Browser"}
+    </span>
+  );
+}
+
 function Overview({ call }: { call: ConversationDetails }) {
   return (
     <div className="cl-detail-stack">
@@ -327,6 +400,28 @@ function Overview({ call }: { call: ConversationDetails }) {
             value={<span className="cl-mono">{call.id}</span>}
           />
           <Field label="Agent" value={call.agent_name} />
+          <Field label="Channel" value={<Channel call={call} />} />
+          {call.channel === "phone" && (
+            <>
+              <Field
+                label="Direction"
+                value={titleCase(call.direction ?? "inbound")}
+              />
+              <Field label="Caller" value={call.masked_caller ?? "—"} />
+              <Field
+                label="Recording consent"
+                value={
+                  call.consent_at ? dateTime(call.consent_at) : "Unverified"
+                }
+              />
+              {call.consent_disclosure_version && (
+                <Field
+                  label="Disclosure version"
+                  value={call.consent_disclosure_version}
+                />
+              )}
+            </>
+          )}
           <Field label="Agent version" value={call.agent_version} />
           <Field
             label="Agent ID"
@@ -487,6 +582,100 @@ function ms(value: unknown) {
     : "—";
 }
 
+function Performance({ call }: { call: ConversationDetails }) {
+  const observations = call.metrics.response_observations;
+  const points = Array.isArray(observations)
+    ? observations.flatMap((row) =>
+        row &&
+        typeof row.turn_number === "number" &&
+        typeof row.response_latency_ms === "number" &&
+        Number.isFinite(row.response_latency_ms) &&
+        row.response_latency_ms >= 0
+          ? [{ turn: row.turn_number, latency: row.response_latency_ms }]
+          : [],
+      )
+    : [];
+  const maximum = Math.max(1, ...points.map(({ latency }) => latency));
+  return (
+    <Panel title="Backend response latency">
+      {points.length ? (
+        <ol className="cl-latency">
+          {points.map(({ turn, latency }, index) => (
+            <li key={index}>
+              <span>Turn {turn}</span>
+              <span className="cl-latency-track" aria-hidden="true">
+                <span style={{ width: `${(latency / maximum) * 100}%` }} />
+              </span>
+              <strong>{ms(latency)}</strong>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="cl-muted">
+          Per-turn latency was not captured for this call.
+        </p>
+      )}
+    </Panel>
+  );
+}
+
+function CallSheet({
+  children,
+  onClose,
+  callId,
+}: {
+  children: ReactNode;
+  onClose: () => void;
+  callId: string | null;
+}) {
+  const sheet = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = sheet.current;
+    if (!dialog) return;
+    if (callId) {
+      if (!dialog.open) dialog.showModal();
+      dialog.scrollTo(0, 0);
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [callId]);
+
+  function close() {
+    sheet.current?.close();
+    onClose();
+  }
+
+  return (
+    <dialog
+      ref={sheet}
+      id="call-review"
+      className="cl-sheet"
+      aria-labelledby="cl-sheet-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        close();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) close();
+      }}
+    >
+      <div className="cl-sheet-content">
+        <header className="cl-sheet-bar">
+          <h2 id="cl-sheet-title">Call details</h2>
+          <button
+            className="cl-icon-button"
+            aria-label="Close call details"
+            onClick={close}
+          >
+            <X size={20} aria-hidden="true" />
+          </button>
+        </header>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
 function CallDetail({
   call,
   apiBase,
@@ -513,7 +702,10 @@ function CallDetail({
           </span>
           <div>
             <h2>{call.agent_name}</h2>
-            <p>{dateTime(call.started_at)}</p>
+            <p className="cl-detail-context">
+              <Channel call={call} />
+              <span>{dateTime(call.started_at)}</span>
+            </p>
           </div>
         </div>
         <div className="cl-detail-actions">
@@ -561,8 +753,10 @@ function CallDetail({
       </div>
       {tab === "Transcript" ? (
         <TranscriptPanel call={call} review={review} />
-      ) : tab === "Collected facts" ? (
+      ) : tab === "Customer" ? (
         <CollectedData call={call} />
+      ) : tab === "Performance" ? (
+        <Performance call={call} />
       ) : (
         <Events call={call} />
       )}
@@ -655,6 +849,7 @@ function ConversationWorkspace({
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
+  const [channel, setChannel] = useState("");
   const [recording, setRecording] = useState("");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
@@ -677,6 +872,7 @@ function ConversationWorkspace({
   const invalidDates = Boolean(from && until && from >= until);
   if (query) params.set("q", query);
   if (status) params.set("status", status);
+  if (channel) params.set("channel", channel);
   if (recording) params.set("recording", recording);
   if (from && !invalidDates) params.set("started_from", from);
   if (until && !invalidDates) params.set("started_before", until);
@@ -688,9 +884,7 @@ function ConversationWorkspace({
   );
   const rows = history.data?.items;
   const invalidLink = linkedId !== null && !CALL_ID.test(linkedId);
-  const selectedId = invalidLink
-    ? null
-    : (linkedId?.toLowerCase() ?? rows?.[0]?.id);
+  const selectedId = invalidLink ? null : (linkedId?.toLowerCase() ?? null);
   const resultOffset = Number(
     new URLSearchParams(history.path ?? "").get("offset") ?? 0,
   );
@@ -701,11 +895,33 @@ function ConversationWorkspace({
     getToken,
     true,
   );
-  const measured = rows?.filter((call) => typeof call.duration_ms === "number");
-  const totalDuration = measured?.length
-    ? measured.reduce((sum, call) => sum + (call.duration_ms ?? 0), 0)
-    : null;
-  const activeFilters = Boolean(query || status || recording || from || until);
+  const review = (
+    <>
+      {detail.error && <Notice onRetry={refreshDetails}>{detail.error}</Notice>}
+      {detail.data && (
+        <CallDetail
+          key={detail.data.id}
+          call={detail.data}
+          apiBase={apiBase}
+          getToken={getToken}
+          onRefresh={refreshDetails}
+          refreshing={detail.pending}
+        />
+      )}
+      {!detail.data && detail.pending && <Loading detail />}
+    </>
+  );
+  const totals = history.data?.totals ?? (rows ? {
+    calls: rows.length,
+    completed: rows.filter((call) => call.status === "completed").length,
+    duration_ms: rows.some((call) => call.duration_ms != null)
+      ? rows.reduce((sum, call) => sum + (call.duration_ms ?? 0), 0)
+      : null,
+    playable_recordings: rows.filter((call) => isPlayable(call.recording_status)).length,
+  } : undefined);
+  const activeFilters = Boolean(
+    query || status || channel || recording || from || until,
+  );
 
   function changePage(next: number) {
     setOffset(next);
@@ -716,6 +932,7 @@ function ConversationWorkspace({
     setSearch("");
     setQuery("");
     setStatus("");
+    setChannel("");
     setRecording("");
     setFromDate("");
     setToDate("");
@@ -734,56 +951,51 @@ function ConversationWorkspace({
           <h1>
             Conversation logs<span>.</span>
           </h1>
-          <p>Review call recordings, transcripts and outcomes.</p>
+          <p>Review recordings, transcripts and outcomes.</p>
         </div>
-        <button
-          className="cl-button"
-          onClick={refresh}
-          disabled={history.pending}
-        >
-          <RefreshCw size={15} aria-hidden="true" /> Refresh
-        </button>
+        <div className="cl-header-actions">
+          <Link href="/dashboard/analytics" className="cl-header-link">
+            Analytics
+          </Link>
+          <button
+            className="cl-button"
+            onClick={refresh}
+            disabled={history.pending}
+          >
+            <RefreshCw size={15} aria-hidden="true" /> Refresh
+          </button>
+        </div>
       </header>
       <section
-        className="cl-summary-section"
-        aria-label="Current history page summary"
+        className="cl-summary"
+        aria-label={history.data?.totals ? "Totals for matching calls" : "Totals for this page"}
+        data-loading={history.pending && !history.data}
+        aria-busy={history.pending}
       >
-        <h2>This page</h2>
-        <div className="cl-summary">
-          <Metric label="Calls" value={rows ? String(rows.length) : "—"}>
-            <PhoneCall size={16} aria-hidden="true" />
-          </Metric>
-          <Metric
-            label="Completed"
-            value={
-              rows
-                ? String(
-                    rows.filter((call) => call.status === "completed").length,
-                  )
-                : "—"
-            }
-          >
-            <CheckCircle2 size={16} aria-hidden="true" />
-          </Metric>
-          <Metric label="Total call duration" value={duration(totalDuration)}>
-            <Clock3 size={16} aria-hidden="true" />
-          </Metric>
-          <Metric
-            label="Playable recordings"
-            value={
-              rows
-                ? String(
-                    rows.filter((call) => isPlayable(call.recording_status))
-                      .length,
-                  )
-                : "—"
-            }
-          >
-            <Activity size={16} aria-hidden="true" />
-          </Metric>
-        </div>
+        {rows && !history.data?.totals && <p>Totals for this page</p>}
+        <Metric label="Calls" value={totals?.calls.toLocaleString() ?? "—"}>
+          <PhoneCall size={16} />
+        </Metric>
+        <Metric
+          label="Completed"
+          value={totals?.completed.toLocaleString() ?? "—"}
+        >
+          <CheckCircle2 size={16} />
+        </Metric>
+        <Metric
+          label="Total Call Duration"
+          value={duration(totals?.duration_ms)}
+        >
+          <Clock3 size={16} />
+        </Metric>
+        <Metric
+          label="Playable Recordings"
+          value={totals?.playable_recordings.toLocaleString() ?? "—"}
+        >
+          <Headphones size={16} />
+        </Metric>
       </section>
-      <div className="cl-workspace" data-mobile-detail={Boolean(linkedId)}>
+      <div className="cl-workspace">
         <section
           className="cl-history"
           aria-label="Call history"
@@ -808,6 +1020,21 @@ function ConversationWorkspace({
             <div className="cl-filter-row">
               <label className="cl-select">
                 <select
+                  aria-label="Call channel"
+                  value={channel}
+                  onChange={(event) => {
+                    setChannel(event.target.value);
+                    setOffset(0);
+                    writeSelection(null);
+                  }}
+                >
+                  <option value="">All channels</option>
+                  <option value="browser">Browser</option>
+                  <option value="phone">Phone</option>
+                </select>
+              </label>
+              <label className="cl-select">
+                <select
                   value={status}
                   onChange={(event) => {
                     setStatus(event.target.value);
@@ -823,6 +1050,12 @@ function ConversationWorkspace({
                   ))}
                 </select>
               </label>
+            </div>
+            <details className="cl-date-filter">
+              <summary>
+                <SlidersHorizontal size={13} aria-hidden="true" /> More filters
+                {(from || until || recording) && " · Active"}
+              </summary>
               <label className="cl-select">
                 <select
                   value={recording}
@@ -840,12 +1073,6 @@ function ConversationWorkspace({
                   ))}
                 </select>
               </label>
-            </div>
-            <details className="cl-date-filter">
-              <summary>
-                <SlidersHorizontal size={13} aria-hidden="true" /> Date range
-                {(from || until) && " · Set"}
-              </summary>
               <div className="cl-filter-row">
                 <label>
                   From
@@ -876,7 +1103,7 @@ function ConversationWorkspace({
                 </p>
               )}
             </details>
-            {activeFilters && (
+            {activeFilters && rows?.length !== 0 && (
               <button
                 type="button"
                 className="cl-text-action"
@@ -886,67 +1113,102 @@ function ConversationWorkspace({
               </button>
             )}
           </div>
+          {invalidLink && <Notice>This call link is invalid.</Notice>}
           {history.error && <Notice onRetry={refresh}>{history.error}</Notice>}
           {!rows && !history.error && <Loading />}
           {rows?.length === 0 && (
             <Empty
+              illustrated={!activeFilters}
               title={
                 activeFilters ? "No matching calls" : "No conversations yet"
               }
               text={
                 activeFilters
                   ? "Try another search or date range."
-                  : "Your saved voice calls will appear here."
+                  : "Start a signed-in call to save its transcript here."
               }
-            />
+            >
+              {activeFilters ? (
+                <button
+                  type="button"
+                  className="cl-button"
+                  onClick={clearFilters}
+                >
+                  Clear filters
+                </button>
+              ) : (
+                <Link className="cl-button" href="/demo/loan-agent">
+                  Open voice demo
+                </Link>
+              )}
+            </Empty>
           )}
           {Boolean(rows?.length) && (
-            <ul className="cl-list">
-              {rows?.map((call) => (
-                <li key={call.id}>
-                  <button
-                    className="cl-call-row"
-                    aria-pressed={selectedId === call.id}
-                    onClick={() => writeSelection(call.id)}
+            <table className="cl-table" role="table" aria-label="Conversations">
+              <thead role="rowgroup">
+                <tr role="row">
+                  {COLUMNS.map((label) => (
+                    <th key={label} scope="col" role="columnheader">
+                      {label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody role="rowgroup">
+                {rows?.map((call) => (
+                  <tr
+                    key={call.id}
+                    role="row"
+                    onClick={(event) => {
+                      event.currentTarget
+                        .querySelector("button")
+                        ?.focus({ preventScroll: true });
+                      writeSelection(call.id);
+                    }}
                   >
-                    <span className="cl-call-copy">
-                      <strong>{call.agent_name}</strong>
-                      <span>
-                        {dateTime(call.started_at, true)} ·{" "}
-                        {duration(call.duration_ms)}
-                      </span>
-                      <span className="cl-call-meta">
-                        <Status value={call.status} />
-                        {call.business_outcome && (
-                          <span className="cl-history-outcome">
-                            {titleCase(call.business_outcome)}
-                          </span>
+                    <td role="cell">
+                      <button
+                        className="cl-open-call"
+                        aria-haspopup="dialog"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          writeSelection(call.id);
+                        }}
+                      >
+                        {call.agent_name}
+                      </button>
+                    </td>
+                    <td role="cell">
+                      <Channel call={call} />
+                    </td>
+                    <td role="cell">{dateTime(call.started_at, true)}</td>
+                    <td role="cell" data-label="Duration">
+                      {duration(call.duration_ms)}
+                    </td>
+                    <td role="cell">
+                      <Status value={call.status} />
+                    </td>
+                    <td role="cell" data-label="Outcome">
+                      <Outcome value={call.business_outcome} />
+                    </td>
+                    <td role="cell" data-label="Recording">
+                      <span className="cl-audio-label">
+                        {isPlayable(call.recording_status) && (
+                          <Headphones size={14} aria-hidden="true" />
                         )}
+                        {titleCase(call.recording_status)}
                       </span>
-                    </span>
-                    <span
-                      className="cl-audio-label"
-                      title={titleCase(call.recording_status)}
-                    >
-                      {isPlayable(call.recording_status) && (
-                        <Headphones size={14} aria-hidden="true" />
-                      )}
-                      {call.recording_status === "available"
-                        ? "Audio"
-                        : call.recording_status === "unavailable"
-                          ? "No audio"
-                          : titleCase(call.recording_status)}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           )}
           {history.data && (
             <footer className="cl-pagination">
               <span>
                 {rows?.length
-                  ? `${resultOffset + 1}–${resultOffset + rows.length}`
+                  ? `${resultOffset + 1}–${resultOffset + rows.length}${history.data?.totals ? ` of ${history.data.totals.calls.toLocaleString()}` : ""}`
                   : "No results"}
               </span>
               <div>
@@ -975,46 +1237,12 @@ function ConversationWorkspace({
             </footer>
           )}
         </section>
-        <section
-          className="cl-detail"
-          aria-label="Conversation details"
-          aria-busy={detail.pending}
-        >
-          {linkedId && (
-            <button
-              className="cl-text-action cl-back"
-              onClick={() => writeSelection(null)}
-            >
-              <ArrowLeft size={15} /> Call history
-            </button>
-          )}
-          {invalidLink && <Notice>This call link is invalid.</Notice>}
-          {detail.error && (
-            <Notice onRetry={refreshDetails}>{detail.error}</Notice>
-          )}
-          {detail.data && (
-            <CallDetail
-              key={`${detail.data.id}:${Boolean(linkedId)}`}
-              call={detail.data}
-              apiBase={apiBase}
-              getToken={getToken}
-              onRefresh={refreshDetails}
-              refreshing={detail.pending}
-            />
-          )}
-          {!detail.data && detail.pending && <Loading detail />}
-          {!selectedId &&
-            !invalidLink &&
-            (history.pending ? (
-              <Loading detail />
-            ) : (
-              <Empty
-                title="No call selected"
-                text="Choose a call to review its recording and transcript."
-              />
-            ))}
-        </section>
       </div>
+      <CallSheet callId={selectedId} onClose={() => writeSelection(null)}>
+        <div key={selectedId} className="cl-sheet-body">
+          {selectedId && review}
+        </div>
+      </CallSheet>
       <ComingSoon />
     </div>
   );
