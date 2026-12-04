@@ -1,5 +1,4 @@
 import asyncio
-import json
 from collections.abc import Callable, Iterator
 from threading import Event as ThreadEvent
 from uuid import UUID
@@ -13,6 +12,7 @@ from baka_chan.agents.schemas import AgentDefinition
 from baka_chan.api.routes import voice
 from baka_chan.core.config import Settings
 from baka_chan.engine.session import Event, Session
+from baka_chan.voice.protocol import InputAudio, TransportEnd
 
 AGENTS = "/api/v1/agents"
 MISSING_AGENT = "00000000-0000-0000-0000-000000000001"
@@ -103,7 +103,7 @@ def test_aangan_is_an_authenticated_packaged_version_with_isolated_sessions(
     sessions: list[Session] = []
 
     async def simulate(
-        socket: voice.VoiceSocket,
+        socket: voice.BrowserTransport,
         engine: Session,
         definition: AgentDefinition,
         _settings: Settings,
@@ -113,7 +113,7 @@ def test_aangan_is_an_authenticated_packaged_version_with_isolated_sessions(
         assert engine.version == 1 and engine.state.stage == "identify"
         assert definition.policy_key == "aangan-lap-v1"
         assert "verify_customer" in engine.permitted_tools
-        await socket.send_json({"type": "ready", "language": definition.language})
+        await socket.notify("ready", language=definition.language)
 
     monkeypatch.setattr(voice, "run_voice", simulate)
     with voice_client.websocket_connect(AANGAN, headers=ORIGIN) as socket:
@@ -139,17 +139,19 @@ def leased_voice(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     stopped: list[str] = []
 
     async def simulate(
-        socket: voice.VoiceSocket,
+        socket: voice.BrowserTransport,
         engine: Session,
         _definition: AgentDefinition,
         _settings: Settings,
     ) -> None:
-        initial_deadline = socket.lease.when()
-        await socket.send_json({"type": "ready"})
+        assert isinstance(socket.socket, voice.VoiceSocket)
+        initial_deadline = socket.socket.lease.when()
+        await socket.notify("ready")
         try:
             frame = await socket.receive()
-            assert frame["bytes"] == b"\x00\x00"
-            renewed_deadline = socket.lease.when()
+            assert isinstance(frame, InputAudio)
+            assert frame.pcm == b"\x00\x00"
+            renewed_deadline = socket.socket.lease.when()
             assert initial_deadline is not None and renewed_deadline is not None
             assert renewed_deadline > initial_deadline
         finally:
@@ -236,7 +238,7 @@ def test_voice_uses_published_org_scope_and_isolates_concurrent_sessions(
     active: list[Session] = []
 
     async def simulate(
-        socket: voice.VoiceSocket,
+        socket: voice.BrowserTransport,
         engine: Session,
         definition: AgentDefinition,
         _settings: Settings,
@@ -254,9 +256,9 @@ def test_voice_uses_published_org_scope_and_isolates_concurrent_sessions(
             )
         )
         assert [p.text for p in found.sources] == ["Weekday support opens at 9."]
-        await socket.send_json({"type": "ready", "session_id": str(engine.id)})
-        assert (await socket.receive())["bytes"] == b"\x00\x00"
-        assert json.loads((await socket.receive())["text"])["type"] == "end"
+        await socket.notify("ready", session_id=str(engine.id))
+        assert await socket.receive() == InputAudio(b"\x00\x00")
+        assert isinstance(await socket.receive(), TransportEnd)
 
     monkeypatch.setattr(voice, "run_voice", simulate)
     headers = {"Authorization": f"Bearer {clerk_token('alice')}"}
@@ -393,12 +395,13 @@ def test_authenticated_demo_uses_verified_owner_and_name(
         return "Asha Sharma"
 
     async def simulate(
-        socket: voice.VoiceSocket, engine: Session, *_args: object, **_kwargs: object
+        socket: voice.BrowserTransport,
+        engine: Session,
+        *_args: object,
+        **_kwargs: object,
     ) -> None:
         sessions.append(engine)
-        await socket.send_json(
-            {"type": "ready", "input_sample_rate": 16000, "output_sample_rate": 24000}
-        )
+        await socket.notify("ready", input_sample_rate=16000, output_sample_rate=24000)
 
     monkeypatch.setattr(voice, "fetch_clerk_user_name", name)
     monkeypatch.setattr(voice, "run_voice", simulate)
@@ -435,11 +438,9 @@ def test_demo_rejects_identity_changes_on_renewal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def simulate(
-        socket: voice.VoiceSocket, *_args: object, **_kwargs: object
+        socket: voice.BrowserTransport, *_args: object, **_kwargs: object
     ) -> None:
-        await socket.send_json(
-            {"type": "ready", "input_sample_rate": 16000, "output_sample_rate": 24000}
-        )
+        await socket.notify("ready", input_sample_rate=16000, output_sample_rate=24000)
         await socket.receive()
 
     monkeypatch.setattr(voice, "run_voice", simulate)
@@ -508,7 +509,7 @@ def test_voice_retries_cached_and_unavailable_renewal_without_blocking_audio(
         await socket.receive()
         audio_received.set()
         await socket.receive()
-        await socket.send_json({"type": "ready"})
+        await socket.notify("ready")
         await socket.receive()
 
     monkeypatch.setattr(voice, "verify_authentication", verify_with_outage)
@@ -545,9 +546,7 @@ def test_authenticated_demo_persists_owned_conversation(
     expected: str,
 ) -> None:
     async def simulate(socket, engine, definition, settings, *, capture, **kwargs):
-        await socket.send_json(
-            {"type": "ready", "input_sample_rate": 16000, "output_sample_rate": 24000}
-        )
+        await socket.notify("ready", input_sample_rate=16000, output_sample_rate=24000)
         user = {
             "id": "item-1",
             "speaker": "user",
@@ -563,7 +562,7 @@ def test_authenticated_demo_persists_owned_conversation(
         capture("capture_usage", {"total_tokens": 12})
         if reason == "disconnect":
             await socket.receive()
-        await socket.send_json({"type": "ended", "reason": reason})
+        await socket.notify("ended", reason=reason)
 
     monkeypatch.setattr(voice, "run_voice", simulate)
     token = clerk_token("no-org")
@@ -622,12 +621,11 @@ def test_voice_keeps_streaming_when_conversation_database_write_fails(
         raise TimeoutError
 
     async def simulate(socket, engine, definition, settings, **kwargs):
-        await socket.send_json(
-            {"type": "ready", "input_sample_rate": 16000, "output_sample_rate": 24000}
-        )
+        await socket.notify("ready", input_sample_rate=16000, output_sample_rate=24000)
         frame = await socket.receive()
-        await socket.send_bytes(frame["bytes"])
-        await socket.send_json({"type": "ended", "reason": "cancelled"})
+        assert isinstance(frame, InputAudio)
+        await socket.send_audio(frame.pcm)
+        await socket.notify("ended", reason="cancelled")
 
     monkeypatch.setattr(capture, "create_conversation", unavailable)
     monkeypatch.setattr(capture, "FINAL_RETRY_SECONDS", 0)
