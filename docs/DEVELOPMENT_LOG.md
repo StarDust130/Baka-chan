@@ -316,3 +316,29 @@ Focused voice route checks: 8 passed, 2 PostgreSQL-dependent skipped. Full backe
 - Updated landing navigation to show a dashboard link for signed-in users and retain sign-in links for signed-out users. Kept the dashboard mobile drawer mounted and removed backdrop blur to reduce opening work.
 - Checks: web TypeScript and ESLint passed; browser suite 27 passed; API suite 143 passed, 22 skipped. The navigation changes still need a manual mobile and signed-in browser check.
 
+
+## Phase 6.0 — Exotel connectivity proof (2026-12-04)
+
+Added an isolated, disabled-by-default Voicebot WebSocket echo route. It checks Basic credentials and account/stream metadata, accepts documented raw 16-bit PCM at the configured sample rate, bounds session duration and process-local concurrency, echoes buffered audio and tracks playback marks. It does not use the voice engine, persist audio, call a model or place calls. Incoming 320-byte multiples are allowed because Exotel describes approximately 100 ms input frames while its 3,200-byte minimum is inconsistent with 8 kHz 100 ms PCM; outgoing chunks meet the published minimum. Trailing audio smaller than 3,200 bytes is discarded on termination.
+
+Checks from `apps/api`: focused telephony and voice regression tests: 91 passed, 4 skipped; full `pytest -q`: 151 passed, 22 skipped; Ruff lint and format checks passed; Pyright reported zero errors. The skips include tests requiring a configured PostgreSQL test database. The initial focused run failed because an integer Literal did not parse the existing environment string; this was corrected and the checks above rerun. A Starlette TestClient deprecation warning remains.
+
+No deployment, Exotel API call, outbound call or telephone test was performed. AgentStream entitlement and live bidirectional audio are unverified. Authentication uses shared credentials; caller metadata has no independently verified signature, so it cannot establish an approved-caller identity. Restrict the provider flow to approved callers where available. The one-connection lock is per process; use one Heroku web dyno and one worker for this test. The application checks message size after the ASGI server receives a frame, so the server/proxy transport limit also matters. Exotel documents Voicebot WSS Basic authentication and protocol at https://support.exotel.com/support/solutions/articles/3000108630-working-with-the-stream-and-voicebot-applet and https://developer.exotel.com/docs/agentstream/websocket-protocol.
+
+### Phase 6.0 live initialization diagnostics
+
+A user-reported live call reached the local endpoint via Cloudflare Tunnel and passed WebSocket authentication, but was rejected before audio; the original logs did not identify which initialization check failed. Compared the parser with Exotel's published AgentStream protocol. Its connected/start examples do not establish a mismatch, so no protocol or authentication checks were relaxed. Added named rejection reasons, individual start-validation failures, allowlisted metadata field names and safe format classifications, plus account SID match status. Unknown field names and values are not logged, to avoid exposing untrusted content. Account comparison now handles non-ASCII input safely. Added regression tests for multi-field failures and log sanitization. Live metadata and a subsequent telephone result remain outstanding.
+
+Checks from `apps/api`: focused Exotel and voice tests 93 passed, 4 skipped; full suite 153 passed, 22 skipped; Ruff lint and format checks passed; Pyright zero errors. A Starlette TestClient deprecation warning remains. No provider call or deployment was made during this change.
+
+### Phase 6.0 — Exotel PCM metadata correction
+
+A live initialization reported matching account SID and 16 kHz, but rejected encoding and bit rate. Exotel's protocol example specifies `audio/x-raw` / `16`, while its Voicebot example specifies `raw` / `128` at 8 kHz and describes raw/slin PCM. The test route now accepts those documented PCM aliases and treats `16` as the documented bit-depth representation or validates kbps as sample rate × 16 / 1000. Numeric and decimal-string representations are supported; unknown codecs and inconsistent rates remain rejected. Development diagnostics expose bounded numeric format metadata and recognized codec names only. Actual live metadata values were not included in the report, so a new call is needed to confirm the fix.
+
+Checks from `apps/api`: Exotel integration tests 21 passed; full suite 164 passed, 22 skipped; Ruff lint and format checks passed; Pyright zero errors. Starlette TestClient reported its existing deprecation warning. No live call or deployment was performed during this change.
+
+### Phase 6.0 — AgentStream transport metadata
+
+Reviewed the Exotel echo server, Pipecat serializer, Exotel StreamKit example and AgentStream protocol. StreamKit shows `encoding=base64` and `bit_rate=128kbps` at 8 kHz; the protocol describes the underlying media as mono PCM16. The endpoint now accepts that transport label and a rate-matched `kbps` suffix, retains the documented PCM aliases, and rejects inconsistent rates. Incoming PCM is checked for 16-bit sample alignment rather than an assumed 320-byte packet boundary; output remains buffered to the documented chunk sizing. Temporary format metadata diagnostics were removed; sanitized rejection reasons remain. The 16 kHz `256kbps` case is an inference from PCM16 and is regression-tested, not yet confirmed by a live call.
+
+Checks from `apps/api`: Exotel tests 25 passed; full suite 168 passed, 22 skipped; Ruff lint and format checks passed; Pyright zero errors. The existing Starlette TestClient deprecation warning remains. No telephone call or deployment was made during this change; bidirectional audio remains unverified.

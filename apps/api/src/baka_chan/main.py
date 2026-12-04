@@ -13,7 +13,7 @@ from starlette.exceptions import HTTPException
 
 from baka_chan.api.dependencies import Organization, OrganizationAccess
 from baka_chan.api.errors import handle_failures, http_error, validation_error
-from baka_chan.api.routes import agents, conversations, health, voice
+from baka_chan.api.routes import agents, conversations, exotel, health, voice
 from baka_chan.core.config import Settings
 from baka_chan.core.logging import make_logger
 from baka_chan.knowledge.files import MAX_FILE_BYTES
@@ -63,6 +63,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
         max_body_size=MAX_FILE_BYTES,
     )
+    app.state.exotel_test_lock = asyncio.Lock()
     app.state.recording_uploads = asyncio.Semaphore(2)
     app.state.file_parsers = asyncio.Semaphore(2)
     app.state.voice_connections = asyncio.Semaphore(settings.voice_max_connections)
@@ -102,6 +103,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def current_organization(access: Organization) -> OrganizationAccess:
         return access
 
+    api.include_router(exotel.router)
     api.include_router(health.router)
     api.include_router(agents.router)
     api.include_router(voice.router)

@@ -77,12 +77,20 @@ class Settings(DatabaseSettings):
     supabase_url: AnyHttpUrl | None = None
     supabase_storage_key: SecretStr | None = None
     allowed_origins: list[AnyHttpUrl] = Field(default_factory=list)
+    exotel_test_enabled: bool = False
+    exotel_account_sid: SecretStr | None = None
+    exotel_stream_username: SecretStr | None = None
+    exotel_stream_password: SecretStr | None = None
+    exotel_sample_rate: int = Field(default=16000, ge=8000, le=24000)
+    exotel_test_duration_seconds: int = Field(default=30, ge=1, le=30)
     voice_trace_synthetic_demo: bool = False
     voice_max_connections: int = Field(default=8, ge=1, le=100)
     voice_max_inference_tokens: int = Field(default=300_000, ge=1, le=10_000_000)
 
     @model_validator(mode="after")
     def validate_connections(self) -> Self:
+        if self.exotel_sample_rate not in (8000, 16000, 24000):
+            raise ValueError("EXOTEL_SAMPLE_RATE must be 8000, 16000 or 24000")
         if self.clerk_secret_key is not None and (
             not self.clerk_secret_key.get_secret_value().strip()
             or self.clerk_issuer is None
