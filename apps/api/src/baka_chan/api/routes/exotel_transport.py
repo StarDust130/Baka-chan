@@ -73,6 +73,7 @@ class ExotelTransport:
         self.received_bytes = self.sent_bytes = self.acknowledged = self.clears = 0
         self.reason = "closed"
         self.input_rate = AudioRate(monotonic())
+        self.first_packet_ms: int | None = None
         self.startup_task: asyncio.Task[None] | None = None
 
     def start_ingress(self) -> None:
@@ -215,6 +216,13 @@ class ExotelTransport:
         if self.pending_packets >= MAX_PENDING_PACKETS:
             raise VoiceError("exotel_playback_backpressure", "Exotel playback stalled.")
         await self._send("media", media={"payload": base64.b64encode(pcm).decode()})
+        if self.first_packet_ms is None:
+            self.first_packet_ms = round(
+                (monotonic() - self.input_rate.started_at) * 1000
+            )
+            self.socket.app.state.logger.info(
+                "exotel.voice.first_packet", admitted_to_send_ms=self.first_packet_ms
+            )
         self.sent_bytes += len(pcm)
         await self._mark(None)
 
