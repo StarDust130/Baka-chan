@@ -15,9 +15,19 @@ import structlog
 from pydantic import ValidationError
 
 from baka_chan.agents.schemas import AgentDefinition
-from baka_chan.engine.session import Event, Rejected, Session, State, Value
+from baka_chan.engine.session import (
+    Event,
+    FieldIssue,
+    FieldRejected,
+    Rejected,
+    Session,
+    State,
+    Value,
+)
 from baka_chan.policies.prompt import (
     DEMO_CUSTOMER,
+    HINGLISH_CONTINUATION,
+    LAP_FINAL_QUESTIONS,
     next_voice_step,
     opening_instructions,
 )
@@ -178,10 +188,14 @@ class Turn:
     transcript_seen: bool = False
     first_audio_sent: bool = False
     stopped_at: float | None = None
+    committed: bool = False
+    response_started: bool = False
+    vad_recovery_requested: bool = False
     tool_rounds: int = 0
     terminal_attempts: int = 0
     recovered_empty_reply: bool = False
     tool_repair_attempted: bool = False
+    repairable_tools: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -223,9 +237,14 @@ class Response:
     done: bool = False
     success: bool = False
     tools: list[ToolRun] = field(default_factory=list)
+    tools_finished: bool = False
     followed_up: bool = False
     stale: bool = False
     finalized: bool = False
+    terminal: bool = False
+    held_audio: list[AudioFrame] = field(default_factory=list)
+    held_transcripts: list[str] = field(default_factory=list)
+    held_audio_bytes: int = 0
 
 
 class Conversation:
@@ -249,6 +268,8 @@ class Conversation:
         self.capture_receipt: tuple[int, str] | None = None
         self.engine = engine
         self.inbound = engine.channel == "phone"
+        self.is_lap = definition.policy_key == "aangan-lap-v1"
+        self.starts_in_hinglish = self.is_lap and definition.language == "hi-Latn"
         self.definition = definition
         self.realtime = realtime
         self.customer_name = engine.customer_name or DEMO_CUSTOMER
@@ -289,6 +310,7 @@ class Conversation:
         self.farewell_id: str | None = None
         self.terminating = False
         self.finishing = False
+        self.terminal_source_id: str | None = None
         self.terminal_receipt: int | None = None
         self.terminal_started_at: float | None = None
         self.terminal_generation_progress_at: float | None = None
@@ -358,7 +380,7 @@ class Conversation:
                         "provider_response_failed",
                     }:
                         if any(
-                            response.origin == "terminal_continuation"
+                            response.terminal
                             and response.done
                             and response.audio_started
                             and not response.stale
@@ -369,34 +391,7 @@ class Conversation:
                         continue
                     raise event
                 if isinstance(event, ReplyDeadline):
-                    if event.generation == self.reply_generation:
-                        self.log.warning(
-                            "voice.reply_progress_timeout",
-                            turn_id=self.turn_id(self.current_turn),
-                            pending_responses=len(self.active_responses),
-                            awaiting_ack=bool(self.expected_manual),
-                            continuation_deferred=self.deferred_reply is not None,
-                            generation=event.generation,
-                            grace_exhausted=self.stalled_generation == event.generation,
-                        )
-                        if self.stalled_generation != event.generation:
-                            self.stalled_generation = event.generation
-                            await self.emit(
-                                "notice",
-                                code="reply_delayed",
-                                message="Taking a little longer than usual…",
-                            )
-                            self.reply_timer = self.spawn(
-                                self.expire_reply(
-                                    event.generation,
-                                    delay=min(3, REPLY_PROGRESS_TIMEOUT_SECONDS),
-                                )
-                            )
-                            continue
-                        raise VoiceError(
-                            "provider_timeout",
-                            "The voice provider did not complete its reply in time.",
-                        )
+                    await self.handle_reply_deadline(event)
                     continue
                 if isinstance(event, PlaybackDrained):
                     if self.capture_receipt and event.id == self.capture_receipt[0]:
@@ -711,6 +706,54 @@ class Conversation:
         if not self.demo_ending and self.engine.end_reason is None:
             self.reply_timer = self.spawn(self.expire_reply(self.reply_generation))
 
+    async def handle_reply_deadline(self, event: ReplyDeadline) -> None:
+        if event.generation != self.reply_generation:
+            return
+        turn = self.current_turn
+        self.log.warning(
+            "voice.reply_progress_timeout",
+            turn_id=self.turn_id(turn),
+            active_responses=len(self.active_responses),
+            awaiting_ack=bool(self.expected_manual),
+            continuation_deferred=self.deferred_reply is not None,
+            grace_exhausted=self.stalled_generation == event.generation,
+        )
+        if self.stalled_generation != event.generation:
+            self.stalled_generation = event.generation
+            await self.emit(
+                "notice",
+                code="reply_delayed",
+                message="Taking a little longer than usual…",
+            )
+            self.reply_timer = self.spawn(
+                self.expire_reply(
+                    event.generation, delay=min(3, REPLY_PROGRESS_TIMEOUT_SECONDS)
+                )
+            )
+            return
+        if (
+            turn is not None
+            and turn.committed
+            and not turn.response_started
+            and not turn.recovered_empty_reply
+            and not self.speech_active
+            and not self.active_responses
+            and not self.expected_manual
+        ):
+            # VAD committed the caller turn without starting a reply. Reuse
+            # the same conversation and committed input for one request.
+            turn.recovered_empty_reply = True
+            turn.vad_recovery_requested = True
+            self.expected_manual.append(ManualResponse("auto", "vad_recovery"))
+            self.expect_reply_progress()
+            await self.realtime.create_response(
+                instructions=HINGLISH_CONTINUATION if self.starts_in_hinglish else None
+            )
+            return
+        raise VoiceError(
+            "provider_timeout", "The voice provider did not complete its reply in time."
+        )
+
     async def report_loop_lag(self) -> None:
         loop = asyncio.get_running_loop()
         while True:
@@ -803,7 +846,12 @@ class Conversation:
         self.farewell_requested = True
         self.expected_manual.append(ManualResponse("none", "farewell"))
         await self.realtime.create_response(
-            instructions=DEMO_FAREWELL, tool_choice="none"
+            instructions=(
+                f"{DEMO_FAREWELL} {HINGLISH_CONTINUATION}"
+                if self.starts_in_hinglish
+                else DEMO_FAREWELL
+            ),
+            tool_choice="none",
         )
 
     def turn_id(self, turn: Turn | None) -> str | None:
@@ -857,6 +905,9 @@ class Conversation:
             if response.playback_started and not response.audio_finished:
                 retired.append(response)
             response.audio_finished = True
+            response.held_audio.clear()
+            response.held_transcripts.clear()
+            response.held_audio_bytes = 0
         while not self.audio_output.empty():
             self.audio_output.get_nowait()
             self.audio_output.task_done()
@@ -890,7 +941,10 @@ class Conversation:
             )
             await self.interrupt(SpeechStarted(event.item))
         turn = self.current_turn
-        if turn is None or event.item != turn.item or turn.stopped_at is not None:
+        if turn is None or event.item != turn.item:
+            return
+        turn.committed |= event.committed
+        if turn.stopped_at is not None:
             return
         turn.stopped_at = (
             event.received_at if event.received_at is not None else monotonic()
@@ -956,21 +1010,30 @@ class Conversation:
         manual = self.expected_manual.popleft() if self.expected_manual else None
         if manual and manual.origin == "farewell":
             self.farewell_id = event.id
+        turn = self.current_turn
         response = Response(
             event.id,
-            self.current_turn,
+            turn,
             monotonic(),
             provider_started_at=event.received_at,
             requested_at=manual.requested_at if manual else None,
             origin=manual.origin if manual else "server_vad",
             allow_tools=not manual or manual.tool_choice == "auto",
             stale=self.speech_active
-            or (manual is not None and manual.tool_choice == "stale"),
+            or (manual is not None and manual.tool_choice == "stale")
+            # A late automatic reply can race the one missing-response retry.
+            # Only the first response may consume the outstanding request.
+            or (manual is None and turn is not None and turn.vad_recovery_requested),
+            terminal=manual is not None and manual.origin == "terminal_continuation",
         )
         self.responses[event.id] = response
         if response.origin == "terminal_continuation" and not response.stale:
             self.terminal_generation_progress_at = monotonic()
         self.active_responses.add(event.id)
+        if not response.stale:
+            if response.turn is not None:
+                response.turn.response_started = True
+            self.expect_reply_progress()
         if self.capture is not None:
             self.observe(
                 "capture_response",
@@ -1005,20 +1068,37 @@ class Conversation:
         self.audio_output.put_nowait((response, frame))
         self.queued_audio_bytes += size
 
-    def audio_is_gated(self, response: Response) -> bool:
-        if response.origin == "terminal_continuation":
-            return False
-        if self.engine.end_reason in {"policy", "inactivity"}:
-            return True
-        # Use the validated continuation when the proposal arrives before playback.
-        # Once PCM starts, finish the nonterminal reply to avoid cutting it mid-word.
-        return (
-            not response.audio_sent
-            and self.definition.policy_key == "aangan-lap-v1"
-            and any(
-                run.name in self.allowed and run.name != "search_knowledge"
-                for run in response.tools
+    def hold_output(self, response: Response, frame: AudioFrame) -> None:
+        if (
+            len(response.held_audio) >= MAX_QUEUED_AUDIO_CHUNKS - 1
+            or response.held_audio_bytes + len(frame.pcm) > MAX_QUEUED_AUDIO_BYTES
+        ):
+            raise VoiceError(
+                "playback_backpressure", "Voice playback could not keep up."
             )
+        response.held_audio.append(frame)
+        response.held_audio_bytes += len(frame.pcm)
+
+    def enqueue_pcm(
+        self, response: Response, pcm: bytes, received_at: float | None = None
+    ) -> None:
+        for offset in range(0, len(pcm), MAX_OUTPUT_CHUNK):
+            self.enqueue_output(
+                response,
+                AudioFrame(
+                    response.id, pcm[offset : offset + MAX_OUTPUT_CHUNK], received_at
+                ),
+            )
+
+    def has_pending_tools(self, response: Response) -> bool:
+        return any(
+            other is not response
+            and other.turn is response.turn
+            and not other.stale
+            and other.allow_tools
+            and other.tools
+            and not other.tools_finished
+            for other in self.responses.values()
         )
 
     async def queue_audio(self, event: AudioFrame) -> None:
@@ -1027,8 +1107,11 @@ class Conversation:
             response is None
             or response.stale
             or response.done
-            or self.audio_is_gated(response)
             or self.output_blocked
+            or (
+                self.engine.end_reason in {"policy", "inactivity"}
+                and not response.terminal
+            )
             or (self.farewell_id is not None and event.id != self.farewell_id)
         ):
             return
@@ -1041,19 +1124,16 @@ class Conversation:
                 response.largest_chunk_gap = max(response.largest_chunk_gap, gap)
             response.last_chunk_at = event.received_at
         response.audio_started = True
-        if response.origin == "terminal_continuation":
+        if response.terminal or response.origin == "terminal_continuation":
             self.terminal_generation_progress_at = monotonic()
         self.empty_retries = 0
         self.expect_reply_progress()
-        for offset in range(0, len(event.pcm), MAX_OUTPUT_CHUNK):
-            self.enqueue_output(
-                response,
-                AudioFrame(
-                    event.id,
-                    event.pcm[offset : offset + MAX_OUTPUT_CHUNK],
-                    event.received_at,
-                ),
-            )
+        if self.is_lap and response.allow_tools:
+            # Qwen can generate audio before its tool proposal. Keep this
+            # response private until its full output identifies any tools.
+            self.hold_output(response, event)
+            return
+        self.enqueue_pcm(response, event.pcm, event.received_at)
 
     async def send_audio(self) -> None:
         while True:
@@ -1071,8 +1151,6 @@ class Conversation:
                 self.audio_output.task_done()
 
     async def send_audio_chunk(self, response: Response, frame: AudioFrame) -> None:
-        if self.audio_is_gated(response):
-            return
         delay = self.playback_end - MAX_PLAYBACK_LEAD_SECONDS - monotonic()
         if delay > 0:
             try:
@@ -1084,21 +1162,16 @@ class Conversation:
             wait_for_capacity is not None
             and not response.stale
             and not self.output_blocked
-            and not self.audio_is_gated(response)
         ):
             await wait_for_capacity(len(frame.pcm))
         first_audio = not response.audio_sent
         async with self.write_lock, asyncio.timeout(SOCKET_TIMEOUT):
-            if response.stale or self.output_blocked or self.audio_is_gated(response):
+            if response.stale or self.output_blocked:
                 return
             if first_audio:
                 response.playback_started = True
                 await self.transport.playback_started(self.turn_id(response.turn))
-                if (
-                    response.stale
-                    or self.output_blocked
-                    or self.audio_is_gated(response)
-                ):
+                if response.stale or self.output_blocked:
                     return
                 response.audio_sent = True
             await self.transport.send_audio(frame.pcm)
@@ -1162,7 +1235,7 @@ class Conversation:
         )
 
     async def assistant_transcript(self, event: AssistantTranscript) -> None:
-        response = self.responses.get(event.id)
+        response = await self.ensure_response(event.id)
         self.observe(
             "capture_transcript",
             speaker="assistant",
@@ -1172,18 +1245,28 @@ class Conversation:
             item_id=_identifier("item-", event.item) if event.item else None,
             content_index=event.content_index,
         )
-        if self.speech_active or (response is not None and response.stale):
+        if response is None or response.stale or self.speech_active:
             return
         text = event.text.strip()
         if not text:
             return
+        if self.is_lap and response.allow_tools:
+            if not response.done:
+                if len(response.held_transcripts) < 8:
+                    response.held_transcripts.append(text)
+                return
+            if response.tools or not response.audio_started:
+                return
+        await self.publish_assistant_transcript(response, text)
+
+    async def publish_assistant_transcript(self, response: Response, text: str) -> None:
         self.engine.context.remember("assistant", text[:1024])
         await self.emit(
             "transcript",
             role="assistant",
             text=redact(text),
             final=True,
-            turn_id=self.turn_id(response.turn if response else None),
+            turn_id=self.turn_id(response.turn),
         )
 
     async def tool_call(self, event: ToolCall) -> None:
@@ -1191,14 +1274,29 @@ class Conversation:
             return
         if len(self.seen_calls) >= MAX_TURNS * 4:
             return
-        response = self.responses.get(event.response)
-        if response is None:
-            response = await self.ensure_response(event.response)
+        response: Response | None
+        if event.response:
+            response = self.responses.get(event.response)
+            if response is None:
+                response = await self.ensure_response(event.response)
+        else:
+            # An id-less call can only be bound when one response is in
+            # flight. Completed provider output carries an explicit ID.
+            active = list(self.active_responses)
+            response = self.responses[active[0]] if len(active) == 1 else None
+            if self.diagnostics:
+                self.log.info(
+                    "voice.tool_call_response_association",
+                    call_id=_identifier("call-", event.id),
+                    tool=event.name if event.name in self.allowed else "unknown",
+                    associated=response is not None,
+                    active_responses=len(active),
+                )
         if response is None or response.done or len(response.tools) >= 4:
             return
         self.seen_calls.add(event.id)
         run = ToolRun(
-            event.response,
+            response.id,
             event.id,
             event.name,
             event.arguments,
@@ -1232,17 +1330,38 @@ class Conversation:
             )
         response.done = True
         response.success = event.success
-        if response.origin == "terminal_continuation" and not response.stale:
+        if (
+            response.terminal or response.origin == "terminal_continuation"
+        ) and not response.stale:
             self.terminal_generation_progress_at = monotonic()
         self.active_responses.discard(event.id)
+        pending_tools = self.has_pending_tools(response)
         if (
             not response.stale
+            and not pending_tools
             and response.turn is self.current_turn
             and not any(not self.responses[key].stale for key in self.active_responses)
         ):
             self.clear_reply_wait()
+        if response.held_audio:
+            if (
+                not response.stale
+                and response.success
+                and not response.tools
+                and not pending_tools
+                and self.engine.end_reason is None
+            ):
+                for frame in response.held_audio:
+                    self.enqueue_pcm(response, frame.pcm, frame.received_at)
+            else:
+                response.audio_started = False
+            response.held_audio.clear()
+            response.held_audio_bytes = 0
         if response.audio_started and not response.stale:
             self.enqueue_output(response, None)
+            for text in response.held_transcripts:
+                await self.publish_assistant_transcript(response, text)
+        response.held_transcripts.clear()
         if self.diagnostics:
             self.log.info(
                 "voice.response_done",
@@ -1288,19 +1407,22 @@ class Conversation:
         ):
             source, choice, instructions, origin = self.deferred_reply
             self.deferred_reply = None
-            if self.can_follow_up(source):
+            if origin == "terminal_continuation" or self.can_follow_up(source):
                 await self.create_follow_up(
                     source, tool_choice=choice, instructions=instructions, origin=origin
                 )
                 if not response.tools:
                     return
         if response.tools:
-            self.expect_reply_progress()
+            if self.can_follow_up(response):
+                self.expect_reply_progress()
             self.spawn(self.wait_for_tools(response))
-        else:
+        elif not pending_tools:
             await self.finalize_response(response)
 
     async def finish_audio(self, response: Response) -> None:
+        if response.audio_finished:
+            return
         if not response.playback_started:
             response.audio_finished = True
             return
@@ -1314,9 +1436,10 @@ class Conversation:
             receipt = None
             if (
                 response.audio_sent
+                and response.terminal
                 and self.engine.end_reason in {"policy", "inactivity"}
-                and response.origin == "terminal_continuation"
             ):
+                self.clear_silence()
                 self.playback_sequence += 1
                 self.terminal_receipt = self.playback_sequence
                 self.terminal_receipt_at = monotonic()
@@ -1357,7 +1480,8 @@ class Conversation:
             return
         response.finalized = True
         if self.engine.end_reason in {"policy", "inactivity"}:
-            await self.finish_terminal(response)
+            if response.terminal or response.id == self.terminal_source_id:
+                await self.finish_terminal(response)
             return
         if not response.success:
             await self.recover_empty_reply(response)
@@ -1423,8 +1547,12 @@ class Conversation:
             response,
             tool_choice="none" if response.tools or turn.tool_rounds else "auto",
             instructions=self.state_continuation(
-                "Continue from the latest caller answer and any returned tool results. "
-                "Do not repeat a tool operation already submitted for this answer."
+                LAP_FINAL_QUESTIONS
+                if self.demo_final_questions_due(turn)
+                else (
+                    "Continue from the latest caller answer and any returned tool results. "
+                    "Do not repeat a tool operation already submitted for this answer."
+                )
             ),
         )
 
@@ -1445,21 +1573,29 @@ class Conversation:
         if self.terminating:
             return
         turn = response.turn
-        if response.origin == "terminal_continuation" and response.audio_started:
+        if response.terminal and response.audio_started:
+            # The validated closing is already headed to playback.
+            return
+        if response.origin == "terminal_continuation":
+            # The one requested closing produced no audio. Do not ask again;
+            # report the failed delivery and end instead of looping.
+            await self.finish_without_farewell()
             return
         if response.followed_up or (
             self.deferred_reply is not None and self.deferred_reply[0] is response
         ):
             return
-        if (
-            turn is None
-            or not self.can_follow_up(response)
-            or turn.terminal_attempts >= 2
-        ):
+        if turn is None or turn.terminal_attempts >= 1:
             await self.finish_without_farewell()
             return
         turn.terminal_attempts += 1
         self.start_terminal_watchdog()
+        self.log.info(
+            "voice.termination",
+            stage="continuation_requested",
+            outcome=self.engine.state.outcome,
+            attempt=turn.terminal_attempts,
+        )
         await self.create_follow_up(
             response,
             tool_choice="none",
@@ -1492,6 +1628,7 @@ class Conversation:
         await self.events.put(ToolsFinished(response.id))
 
     async def finish_after_tools(self, response: Response) -> None:
+        response.tools_finished = True
         if self.terminating or self.output_blocked:
             return
         if self.demo_ending:
@@ -1501,38 +1638,100 @@ class Conversation:
             return
         turn = response.turn
         if self.engine.end_reason in {"policy", "inactivity"}:
-            await self.finish_terminal(response)
+            if response.terminal or response.id == self.terminal_source_id:
+                await self.finish_terminal(response)
             return
         if not self.can_follow_up(response):
             return
-        if not response.success:
-            await self.recover_empty_reply(response)
-            return
+        if not self.expected_manual and not self.active_responses:
+            self.clear_reply_wait()
         if not response.allow_tools:
             await self.finalize_response(response)
+            return
+        if not response.success:
+            await self.recover_empty_reply(response)
             return
         # Duplicate completion notifications must not replace a deferred repair.
         if response.followed_up or (
             self.deferred_reply is not None and self.deferred_reply[0] is response
         ):
             return
-        rejected = any(
-            run.result is None
-            or not run.result.get("accepted")
-            or run.result.get("unconfirmed")
-            for run in response.tools
-        )
         assert turn is not None
+        if self.demo_final_questions_due(turn):
+            await self.create_follow_up(
+                response,
+                tool_choice="none",
+                origin="tool_continuation",
+                instructions=self.state_continuation(LAP_FINAL_QUESTIONS),
+            )
+            return
         turn.tool_rounds += 1
-        # A premature collection proposal at the offer stage is repairable: the
-        # provider has heard the current answer, but chose the wrong operation.
-        # Never infer consent from the rejected collection or execute it ourselves.
+        results = [run.result for run in response.tools if run.result is not None]
+        technical = [
+            run
+            for run in response.tools
+            if run.result is not None
+            and (
+                run.result.get("category") == "technical"
+                or run.result.get("code") == "invalid_proposal"
+                or (
+                    run.name not in self.allowed
+                    and run.result.get("code") == "tool_unavailable"
+                )
+            )
+        ]
+        infrastructure = [
+            run
+            for run in response.tools
+            if run.result is not None and run.result.get("category") == "infrastructure"
+        ]
+        unconfirmed_fields: set[str] = set()
+        for run in response.tools:
+            if run.result is None:
+                continue
+            unconfirmed = run.result.get("unconfirmed")
+            if isinstance(unconfirmed, list):
+                unconfirmed_fields.update(
+                    field for field in unconfirmed if isinstance(field, str)
+                )
+        clarification = sorted(unconfirmed_fields)
+        business = [
+            run
+            for run in response.tools
+            if run.result is not None and run.result.get("category") == "business"
+        ]
+        context_failures = [
+            run
+            for run in response.tools
+            if run.result is not None and run.result.get("category") == "context"
+        ]
+        accepted_names = sorted(
+            {
+                run.name
+                for run in response.tools
+                if run.result is not None
+                and run.result.get("accepted")
+                and run.name in self.allowed
+            }
+        )
+        failed_names = sorted(
+            {
+                run.name
+                for run in response.tools
+                if run.result is not None
+                and not run.result.get("accepted")
+                and run.name in self.allowed
+            }
+        )
+        # A premature collection proposal at the offer stage is repairable even
+        # when another tool in the same response succeeded: the provider heard
+        # the current answer but chose the wrong business operation. Never infer
+        # consent from the rejected collection or execute it ourselves.
         repair_offer = (
             self.definition.policy_key == "aangan-lap-v1"
             and turn.stage == self.engine.state.stage == "offer"
             and "offer_response" in self.allowed
-            and bool(response.tools)
-            and all(
+            and any(
                 run.name == "collect_information"
                 and run.result is not None
                 and run.result.get("accepted") is False
@@ -1540,44 +1739,54 @@ class Conversation:
                 for run in response.tools
             )
         )
-        repair_arguments_or_selection = bool(response.tools) and all(
-            run.result is not None
-            and (
-                run.result.get("code") == "invalid_proposal"
-                or (
-                    run.name not in self.allowed
-                    and run.result.get("code") == "tool_unavailable"
-                )
-            )
-            for run in response.tools
+        repair_budget = (
+            not turn.tool_repair_attempted and turn.tool_rounds < MAX_TOOL_ROUNDS
         )
-        if (
-            (repair_offer or repair_arguments_or_selection)
-            and not turn.tool_repair_attempted
-            and turn.tool_rounds < MAX_TOOL_ROUNDS
-            and not response.audio_sent
-        ):
+        if (repair_offer or technical) and repair_budget:
             turn.tool_repair_attempted = True
             self.log.info(
                 "voice.tool_proposal_repair",
                 turn_id=self.turn_id(turn),
                 revision=self.engine.state.revision,
                 offer_decision=repair_offer,
+                technical=bool(technical),
+                clarification=bool(clarification),
+                accepted_tools=accepted_names,
+                failed_tools=failed_names,
             )
-            guidance = (
-                "The offer has already been discussed. Do not repeat the pitch or "
-                "amount. Reconsider only the latest caller audio in context. "
-                "If it clearly accepts the offer or explicitly requests the loan, "
-                "call offer_response with answer=true before collecting facts. "
-                "If the caller clearly refuses or wants to stop, call end_session. "
-                "If intent is unclear, speak one brief clarification and wait. "
-                "Never infer consent from a property detail or the rejected tool."
-                if repair_offer
-                else "Use the tool results to correct the schema or tool selection once "
-                "using only facts or intent clearly supported by the latest caller "
-                "audio. Respect the validated stage. If anything required is unclear, "
-                "ask one focused question and wait. Never infer consent or facts."
-            )
+            guidance = ""
+            if repair_offer:
+                guidance = (
+                    "The offer has already been discussed. Do not repeat the pitch or "
+                    "amount. Reconsider only the latest caller audio in context. "
+                    "If it clearly accepts the offer or explicitly requests the loan, "
+                    "call offer_response with answer=true before collecting facts. "
+                    "If the caller clearly refuses or wants to stop, call end_session. "
+                    "If intent is unclear, speak one brief clarification and wait. "
+                    "Never infer consent from a property detail or the rejected tool."
+                )
+                if accepted_names:
+                    guidance += (
+                        " These tools already succeeded and must not be re-sent: "
+                        + ", ".join(accepted_names)
+                        + "."
+                    )
+            elif technical:
+                guidance = (
+                    "Use the tool results to repair a rejected field format, schema "
+                    "or tool selection; the caller's answer still exists in the "
+                    "conversation. Correct only the failed operation"
+                    + (f" ({', '.join(failed_names)})" if failed_names else "")
+                    + " once, using only facts or intent clearly supported by the "
+                    "latest caller audio. Do not ask the caller to repeat something "
+                    "they already said."
+                )
+                if accepted_names:
+                    guidance += (
+                        " These tools already succeeded and must not be re-sent: "
+                        + ", ".join(accepted_names)
+                        + "."
+                    )
             await self.create_follow_up(
                 response,
                 tool_choice="auto",
@@ -1585,22 +1794,69 @@ class Conversation:
                 instructions=self.state_continuation(guidance),
             )
             return
-        tool_choice = (
-            "none" if rejected or turn.tool_rounds >= MAX_TOOL_ROUNDS else "auto"
+        force_speech = (
+            bool(technical)
+            or bool(infrastructure)
+            or bool(business)
+            or bool(context_failures)
+            or bool(clarification)
+            or turn.tool_rounds >= MAX_TOOL_ROUNDS
+            or not results
         )
+        guidance = None
+        if technical:
+            guidance = (
+                "The same technical problem remains after one correction attempt. "
+                "Do not call the failed tool again or claim it succeeded. Continue "
+                "with what is validated, or ask one focused clarification if needed."
+            )
+        elif infrastructure:
+            guidance = (
+                "The backend could not complete a tool operation. Do not retry it now "
+                "or claim success; explain briefly and continue only with validated "
+                "information."
+            )
+        elif business:
+            guidance = (
+                "The rejected operation is not allowed at this validated stage. Do not "
+                "retry it. Respond to the caller's latest intent with speech and at "
+                "most one focused question."
+            )
+        elif context_failures:
+            guidance = (
+                "The tool call could not be applied to the current caller turn. Do not "
+                "retry it; wait for the caller to finish and continue from validated "
+                "information."
+            )
+        elif clarification:
+            guidance = (
+                "Ask one short, focused clarification about: "
+                + ", ".join(clarification)
+                + ". Do not repeat accepted facts."
+            )
+        if (
+            not force_speech
+            and self.starts_in_hinglish
+            and accepted_names == ["verify_customer"]
+            and self.engine.state.stage == "offer"
+        ):
+            # Identity is settled, but an offer decision needs a new caller
+            # answer. Stream this speech-only turn as soon as Qwen has PCM.
+            force_speech = True
+            guidance = next_voice_step(self.definition, self.engine.state)
         await self.create_follow_up(
             response,
-            tool_choice=tool_choice,
+            tool_choice="none" if force_speech else "auto",
             origin="tool_continuation",
-            instructions=(
-                self.state_continuation(
-                    "Use the tool results to explain the issue or clarify the caller's "
-                    "answer if needed. Do not retry the operation on this answer or "
-                    "claim the rejected action succeeded."
-                )
-                if rejected
-                else None
-            ),
+            instructions=self.state_continuation(guidance) if guidance else None,
+        )
+
+    def demo_final_questions_due(self, turn: Turn) -> bool:
+        return (
+            self.public_demo
+            and self.is_lap
+            and turn.stage != "ready"
+            and self.engine.state.stage == "ready"
         )
 
     def state_continuation(self, guidance: str = "") -> str:
@@ -1618,10 +1874,15 @@ class Conversation:
             if state.outcome is not None and self.engine.end_reason != "inactivity"
             else ""
         )
+        if self.public_demo and self.is_lap and state.outcome == "qualified":
+            next_step = (
+                "The demo handoff is complete. Thank the caller warmly and say goodbye."
+            )
+        language = HINGLISH_CONTINUATION if self.starts_in_hinglish else ""
         return (
             f"{guidance} Validated stage: {state.stage}. Revision: {state.revision}. "
             f"Confirmed fields: {confirmed}. Validated outcome: {state.outcome or 'pending'}. "
-            f"{next_step} Address the latest caller intent and keep the established language."
+            f"{next_step} Address the latest caller intent and keep the established language. {language}"
         ).strip()
 
     def can_follow_up(self, response: Response) -> bool:
@@ -1675,6 +1936,14 @@ class Conversation:
                 response_id=_identifier("response-", response.id),
                 generation=self.reply_generation,
             )
+        if self.starts_in_hinglish and HINGLISH_CONTINUATION not in (
+            instructions or ""
+        ):
+            instructions = (
+                f"{instructions} {HINGLISH_CONTINUATION}"
+                if instructions
+                else self.state_continuation(HINGLISH_CONTINUATION)
+            )
         try:
             await self.realtime.create_response(
                 tool_choice=tool_choice,
@@ -1711,7 +1980,7 @@ class Conversation:
                     self.log.warning("voice.terminal_playback_ack_timeout")
                     break
             elif any(
-                response.origin == "terminal_continuation"
+                response.terminal
                 and response.done
                 and response.audio_started
                 and not response.stale
@@ -1789,6 +2058,7 @@ class Conversation:
         run.result = payload
         run.result_sent.set()
         if self.diagnostics:
+            payload_issues = payload.get("issues")
             self.log.info(
                 "voice.tool_result_sent",
                 response_id=_identifier("response-", run.response),
@@ -1796,7 +2066,15 @@ class Conversation:
                 accepted=payload["accepted"],
                 tool=run.name if run.name in self.allowed else "unknown",
                 code=payload.get("code"),
+                category=payload.get("category"),
                 stage=payload.get("stage"),
+                issues=[
+                    issue.get("code")
+                    for issue in payload_issues
+                    if isinstance(issue, dict)
+                ]
+                if isinstance(payload_issues, list)
+                else [],
                 elapsed_ms=_milliseconds(started),
             )
 
@@ -1806,13 +2084,25 @@ class Conversation:
         resulting_state = None
         failure = "invalid_proposal"
         detail = None
+        issues: tuple[FieldIssue, ...] = ()
         if name not in self.allowed:
             await self.send_tool_result(
                 run, self.tool_payload(name, None, "tool_unavailable"), started
             )
             return
+        if name == "handoff" and self.demo_final_questions_due(turn):
+            await self.send_tool_result(
+                run,
+                self.tool_payload(name, None, "wrong_question", LAP_FINAL_QUESTIONS),
+                started,
+            )
+            return
         rejection = voice_tool_rejection(
-            self.definition, name, turn.stage, self.engine.state.stage
+            self.definition,
+            name,
+            turn.stage,
+            self.engine.state.stage,
+            repairing=name in turn.repairable_tools,
         )
         if rejection is not None:
             await self.send_tool_result(
@@ -1837,11 +2127,17 @@ class Conversation:
                             arguments=arguments,
                         )
                     )
+            except FieldRejected as exc:
+                # The answer was intelligible but its representation was wrong.
+                # Return field-level feedback so the model can correct the same
+                # answer without asking the caller to repeat it.
+                failure, detail = "invalid_proposal", str(exc)
+                issues = exc.issues
             except Rejected as exc:
                 failure, detail = "policy_rejected", str(exc)
             except ValidationError as exc:
                 fields = self.allowed[name].model_fields
-                issues = []
+                labels = []
                 for issue in exc.errors(
                     include_url=False, include_context=False, include_input=False
                 )[:4]:
@@ -1851,8 +2147,8 @@ class Conversation:
                         if location and location[0] in fields
                         else "arguments"
                     )
-                    issues.append(f"{label} ({issue['type']})")
-                detail = "Tool schema validation failed: " + ", ".join(issues) + "."
+                    labels.append(f"{label} ({issue['type']})")
+                detail = "Tool schema validation failed: " + ", ".join(labels) + "."
             except TimeoutError:
                 failure = "tool_timeout"
             except Exception as exc:
@@ -1862,24 +2158,48 @@ class Conversation:
                 failure = "tool_failed"
 
         accepted = resulting_state is not None
+        if accepted and resulting_state.issues:
+            issues = resulting_state.issues
+        technical = (not accepted and failure == "invalid_proposal") or (
+            accepted and any(issue.code != "conflict" for issue in issues)
+        )
+        if technical:
+            # A repair on this same caller turn may legitimately target a stage
+            # advanced by another tool in the failed response.
+            turn.repairable_tools.add(name)
         if accepted and self.engine.end_reason in {"policy", "inactivity"}:
+            self.terminal_source_id = run.response
             # Cover a provider stall even before its terminal tool response.done.
             self.start_terminal_watchdog()
-        payload = self.tool_payload(name, resulting_state, failure, detail)
+        payload = self.tool_payload(
+            name, resulting_state, failure, detail, issues=issues
+        )
+        if name == "end_session":
+            self.log.info(
+                "voice.termination_observed",
+                accepted=accepted,
+                code=payload.get("code"),
+                category=payload.get("category"),
+                stage=self.engine.state.stage,
+                outcome=self.engine.state.outcome,
+            )
         if name == "collect_information" and resulting_state is not None:
             submitted = arguments.get("answers")
             if isinstance(submitted, dict):
                 unconfirmed = sorted(
                     key
                     for key in submitted
-                    if not resulting_state.facts[key].confirmed
+                    if key not in resulting_state.facts
+                    or not resulting_state.facts[key].confirmed
                     or resulting_state.stage == f"ask:{key}"
                 )
                 if unconfirmed:
                     payload["unconfirmed"] = unconfirmed
-                    payload["message"] = (
-                        "Some proposed fields remain unconfirmed. Clarify the outstanding details before advancing."
-                    )
+                    if "issues" not in payload:
+                        payload["message"] = (
+                            "Some proposed fields remain unconfirmed. Clarify only the "
+                            "outstanding details before advancing."
+                        )
 
         await self.send_tool_result(run, payload, started)
         self.observe(
@@ -1944,12 +2264,36 @@ class Conversation:
             )
         }
 
+    @staticmethod
+    def failure_category(failure: str) -> str:
+        if failure == "invalid_proposal":
+            return "technical"
+        if failure in {"tool_timeout", "tool_failed"}:
+            return "infrastructure"
+        if failure in {"stale_turn", "no_completed_turn", "tool_unavailable"}:
+            return "context"
+        return "business"
+
+    def issue_summaries(
+        self, issues: tuple[FieldIssue, ...]
+    ) -> list[dict[str, object]]:
+        return [issue.summary() for issue in issues]
+
+    def state_category(self, issues: tuple[FieldIssue, ...]) -> str:
+        if any(issue.code != "conflict" for issue in issues):
+            return "technical"
+        if issues:
+            return "clarification"
+        return "success"
+
     def tool_payload(
         self,
         name: str,
         state: State | None,
         failure: str,
         detail: str | None = None,
+        *,
+        issues: tuple[FieldIssue, ...] = (),
     ) -> dict[str, object]:
         current = state or self.engine.state
         confirmed = self.confirmed_facts(current)
@@ -1966,8 +2310,13 @@ class Conversation:
             "confirmed": confirmed,
             "missing": missing,
         }
+        if issues:
+            payload["issues"] = self.issue_summaries(issues)
         if state is None:
+            category = self.failure_category(failure)
             payload["code"] = failure
+            payload["category"] = category
+            payload["retryable"] = category == "technical"
             payload["message"] = detail or {
                 "invalid_proposal": "The tool arguments did not match its schema.",
                 "wrong_question": "This answer was given before the current decision was asked.",
@@ -1991,9 +2340,17 @@ class Conversation:
                     "otherwise clarify briefly. Do not repeat the offer or invent consent."
                 )
             return payload
+        payload["category"] = self.state_category(issues)
         if current.outcome is not None:
             payload["message"] = next_voice_step(
                 self.definition, current, inbound=self.inbound
+            )
+        elif issues:
+            payload["message"] = (
+                "The valid fields were accepted. Correct or clarify only these fields "
+                "using the caller's existing answer: "
+                + ", ".join(issue.field for issue in issues)
+                + "."
             )
         elif name == "search_knowledge":
             payload["knowledge_status"] = current.knowledge_status
