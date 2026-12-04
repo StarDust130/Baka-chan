@@ -1,10 +1,6 @@
-import { DashboardPlaceholder } from "../../../features/dashboard/dashboard-placeholder";
+import { Studio } from "../../../features/dashboard/studio/studio";
 
-export default function PlaygroundPage() {
-  return (
-    <DashboardPlaceholder
-      title="Playground"
-      description="Voice and text testing tools are not connected yet."
-    />
-  );
+export default async function Page({ searchParams }: { searchParams: Promise<{ agent?: string }> }) {
+  const { agent } = await searchParams;
+  return <Studio mode="playground" agentId={agent} />;
 }
