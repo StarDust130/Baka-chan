@@ -26,11 +26,13 @@ export async function loadAnalytics(
   signal: AbortSignal,
   start: number,
   end: number,
+  channel = "",
 ): Promise<AnalyticsData> {
   const bounds = new URLSearchParams({
     start: new Date(start).toISOString(),
     end: new Date(end).toISOString(),
   });
+  if (channel) bounds.set("channel", channel);
   let requestMs: number | null = null;
   let serverMs: number | null = null;
   const result = await conversationRequest<AnalyticsResponse>(
