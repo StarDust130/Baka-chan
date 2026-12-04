@@ -12,7 +12,7 @@ from typing import Annotated, Literal, Protocol
 from uuid import UUID, uuid4
 
 import structlog
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, field_validator
 
 from baka_chan.agents.schemas import (
     AgentDefinition,
@@ -67,8 +67,54 @@ class Callback(DefinitionModel):
     preferred_time: Name
 
 
+END_REASONS = (
+    "declined",
+    "incomplete",
+    "wrong_person",
+    "customer_hangup",
+    "completed",
+)
+END_OUTCOMES: Mapping[str, Outcome] = MappingProxyType(
+    {
+        "declined": "declined",
+        "incomplete": "incomplete",
+        "wrong_person": "wrong_person",
+        "customer_hangup": "completed",
+        "completed": "completed",
+    }
+)
+END_ALIASES = MappingProxyType(
+    {
+        "hangup": "customer_hangup",
+        "hang_up": "customer_hangup",
+        "hang-up": "customer_hangup",
+        "customer_ended": "customer_hangup",
+        "call_cut": "customer_hangup",
+        "disconnect": "customer_hangup",
+        "refused": "declined",
+        "refusal": "declined",
+        "not_interested": "declined",
+        "opt_out": "declined",
+        "wrong-person": "wrong_person",
+        "not_customer": "wrong_person",
+        "cannot_continue": "incomplete",
+        "unavailable": "incomplete",
+        "done": "completed",
+    }
+)
+
+
 class End(DefinitionModel):
-    reason: Literal["declined", "incomplete"]
+    reason: Literal[
+        "declined", "incomplete", "wrong_person", "customer_hangup", "completed"
+    ] = "incomplete"
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def normalize_reason(cls, value: object) -> object:
+        if isinstance(value, str):
+            return END_ALIASES.get(value.strip().lower(), value.strip().lower())
+        return value
 
 
 @dataclass(frozen=True)
@@ -77,6 +123,33 @@ class Fact:
     confirmed: bool
     evidence: str
     revision: int
+
+
+@dataclass(frozen=True)
+class FieldIssue:
+    """One rejected or uncertain field, with repair-safe public feedback."""
+
+    field: str
+    code: Literal["unknown_field", "invalid_type", "invalid_value", "conflict"]
+    message: str
+    expected: str | None = None
+    supported: tuple[str, ...] = ()
+
+    def summary(self) -> dict[str, object]:
+        result: dict[str, object] = {"field": self.field, "code": self.code}
+        if self.expected is not None:
+            result["expected"] = self.expected
+        if self.supported:
+            result["supported"] = list(self.supported)
+        return result
+
+
+class FieldRejected(Rejected):
+    """A collection proposal with no applicable answers."""
+
+    def __init__(self, issues: tuple[FieldIssue, ...]):
+        self.issues = issues
+        super().__init__("; ".join(issue.message for issue in issues))
 
 
 @dataclass(frozen=True)
@@ -89,6 +162,7 @@ class State:
     sources: tuple[Passage, ...] = ()
     callback_time: str | None = None
     outcome_reasons: tuple[str, ...] = ()
+    issues: tuple[FieldIssue, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -134,50 +208,113 @@ class CollectionPolicy:
     def start(self, definition: AgentDefinition) -> State:
         return State(stage=self.next_stage({}))
 
-    def validate(self, key: str, value: Value) -> None:
-        accepted = {
-            "string": (str,),
-            "integer": (int,),
-            "number": (float, int),
-            "boolean": (bool,),
-        }
+    TYPES = {
+        "string": (str,),
+        "integer": (int,),
+        "number": (float, int),
+        "boolean": (bool,),
+    }
+
+    def expected(self, key: str) -> str:
+        return {
+            "string": "text",
+            "integer": "a whole number",
+            "number": "a number",
+            "boolean": "true or false",
+        }.get(self.fields.get(key, ""), "a valid value")
+
+    def normalize(self, key: str, value: Value) -> Value:
+        """Convert unambiguous representations; never guess ambiguous values."""
+        return value
+
+    def issue(self, key: str, value: Value) -> FieldIssue | None:
         kind = self.fields.get(key)
-        if (
-            kind is None
-            or type(value) not in accepted[kind]
-            or (isinstance(value, float) and not math.isfinite(value))
-        ):
-            raise Rejected("Unknown field or invalid field type")
+        if kind is None:
+            return FieldIssue(
+                key,
+                "unknown_field",
+                f'Unknown field "{key}". Use one of the configured field keys.',
+                supported=tuple(self.fields),
+            )
+        invalid_type = type(value) not in self.TYPES[kind]
+        if invalid_type or (isinstance(value, float) and not math.isfinite(value)):
+            expected = self.expected(key)
+            return FieldIssue(
+                key,
+                "invalid_type",
+                f'"{key}" expects {expected}.',
+                expected=expected,
+            )
+        return None
+
+    def validate(self, key: str, value: Value) -> None:
+        problem = self.issue(key, value)
+        if problem is not None:
+            raise Rejected(problem.message)
+
+    def confirmed(
+        self, prior: Fact | None, answer: Answer, value: Value, evidence: str
+    ) -> tuple[bool, bool]:
+        """Return confirmation and whether this was a genuine conflict."""
+        if prior is None:
+            return answer.confirmed, False
+        if prior.evidence == evidence:
+            if prior.value != value:
+                return False, True
+            # Repeating one uncertain turn must not turn it into confirmation.
+            return prior.confirmed, False
+        if answer.correction:
+            return answer.confirmed, False
+        if prior.value == value:
+            return prior.confirmed or answer.confirmed, False
+        return False, True
 
     def apply(
         self, state: State, tool: str, args: DefinitionModel, evidence: str
     ) -> State:
         if isinstance(args, End):
-            return replace(state, outcome=args.reason)
+            return replace(state, outcome=END_OUTCOMES[args.reason], issues=())
         if isinstance(args, Callback):
             return replace(
-                state, outcome="callback_requested", callback_time=args.preferred_time
+                state,
+                outcome="callback_requested",
+                callback_time=args.preferred_time,
+                issues=(),
             )
         if isinstance(args, Collect):
             facts = dict(state.facts)
+            issues: list[FieldIssue] = []
+            applied = False
             for key, answer in args.answers.items():
-                self.validate(key, answer.value)
+                value = self.normalize(key, answer.value)
+                problem = self.issue(key, value)
+                if problem is not None:
+                    issues.append(problem)
+                    continue
+                applied = True
                 prior = facts.get(key)
-                confirmed = answer.confirmed
-                if prior:
-                    if prior.evidence == evidence:
-                        confirmed = prior.confirmed and prior.value == answer.value
-                    elif not answer.correction:
-                        if prior.value == answer.value:
-                            confirmed = prior.confirmed or confirmed
-                        elif prior.confirmed:
-                            confirmed = False
-                facts[key] = Fact(answer.value, confirmed, evidence, state.revision + 1)
+                confirmed, conflict = self.confirmed(prior, answer, value, evidence)
+                if conflict:
+                    issues.append(
+                        FieldIssue(
+                            key,
+                            "conflict",
+                            f'Conflicting values were heard for "{key}". '
+                            "Clarify with one focused question.",
+                            expected=self.expected(key),
+                        )
+                    )
+                facts[key] = Fact(value, confirmed, evidence, state.revision + 1)
+            if not applied:
+                raise FieldRejected(tuple(issues))
             return replace(
-                state, facts=MappingProxyType(facts), stage=self.next_stage(facts)
+                state,
+                facts=MappingProxyType(facts),
+                stage=self.next_stage(facts),
+                issues=tuple(issues),
             )
         if tool == "handoff" and state.stage == "ready":
-            return replace(state, outcome="completed")
+            return replace(state, outcome="completed", issues=())
         raise Rejected("Action unavailable at this stage")
 
 
@@ -288,6 +425,7 @@ class Session:
                 revision=self._state.revision + 1,
                 outcome="incomplete",
                 stage="ended",
+                issues=(),
             )
 
     def apply(self, event: Event) -> State:
@@ -356,6 +494,7 @@ class Session:
                 current,
                 sources=sources,
                 knowledge_status="found" if sources else "not_found",
+                issues=(),
             )
         else:
             updated = self._policy.apply(
