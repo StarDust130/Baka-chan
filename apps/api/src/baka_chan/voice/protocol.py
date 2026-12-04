@@ -27,6 +27,7 @@ class SpeechStarted:
 class SpeechStopped:
     item: str
     received_at: float | None = None
+    committed: bool = False
 
 
 @dataclass(frozen=True)
