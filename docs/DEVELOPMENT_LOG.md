@@ -664,3 +664,7 @@ Restored the dashboard scrollbar on conversation logs. When an older API respons
 ### Conversation outcome and scrolling layout
 
 Added colored emoji indicators to call outcomes and moved the conversation page scrollbar to the workspace edge while keeping its content centered. Web typecheck and lint passed, browser tests passed (27), and API tests passed (194 passed, 24 skipped).
+
+### Remove demo phone option
+
+Removed the public demo phone option, its number configuration and copy interaction. The browser voice call remains available. Web typecheck and lint passed, browser tests passed (27), and API tests passed (194 passed, 24 skipped).
