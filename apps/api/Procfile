@@ -1,1 +1,1 @@
-web: uvicorn baka_chan.main:create_app --factory --host 0.0.0.0 --port $PORT --workers 1
+web: uvicorn --no-access-log baka_chan.main:create_app --factory --host 0.0.0.0 --port $PORT --workers 1
