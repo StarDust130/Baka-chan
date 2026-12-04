@@ -4,8 +4,6 @@ from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from typing import Protocol
 
-from starlette.types import Message
-
 type CaptureEvent = Callable[[str, dict[str, object]], None]
 
 
@@ -14,6 +12,10 @@ class VoiceError(RuntimeError):
         self.code = code
         self.message = message
         super().__init__(message)
+
+
+class TransportClosed(Exception):
+    """A transport write encountered a closed connection."""
 
 
 @dataclass(frozen=True)
@@ -80,17 +82,17 @@ class ToolsFinished:
 
 
 @dataclass(frozen=True)
-class BrowserInterrupt:
+class TransportInterrupt:
     pass
 
 
 @dataclass(frozen=True)
-class BrowserEnd:
+class TransportEnd:
     pass
 
 
 @dataclass(frozen=True)
-class BrowserDisconnected:
+class TransportDisconnected:
     pass
 
 
@@ -136,9 +138,9 @@ type ProviderEvent = (
 )
 type VoiceEvent = (
     ProviderEvent
-    | BrowserInterrupt
-    | BrowserEnd
-    | BrowserDisconnected
+    | TransportInterrupt
+    | TransportEnd
+    | TransportDisconnected
     | PlaybackDone
     | DemoDeadline
     | PlaybackDrained
@@ -159,7 +161,28 @@ class Realtime(Protocol):
     async def result(self, call_id: str, result: dict[str, object]) -> None: ...
 
 
-class Browser(Protocol):
-    async def receive(self) -> Message: ...
-    async def send_json(self, payload: dict[str, object], /) -> None: ...
-    async def send_bytes(self, payload: bytes, /) -> None: ...
+@dataclass(frozen=True)
+class InputAudio:
+    pcm: bytes
+
+
+type TransportInput = (
+    InputAudio
+    | TransportInterrupt
+    | TransportEnd
+    | TransportDisconnected
+    | PlaybackDrained
+)
+
+
+class VoiceTransport(Protocol):
+    """One admitted session. PCM16 mono at 16 kHz in and 24 kHz out."""
+
+    async def receive(self) -> TransportInput: ...
+    async def send_audio(self, pcm: bytes) -> None: ...
+    async def playback_started(self, turn_id: str | None) -> None: ...
+    async def playback_finished(
+        self, turn_id: str | None, receipt: int | None
+    ) -> None: ...
+    async def cancel_playback(self, *, speech_started: bool) -> None: ...
+    async def notify(self, kind: str, **data: object) -> None: ...
