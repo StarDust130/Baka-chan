@@ -444,6 +444,7 @@ test("opens authenticated voice, streams PCM, mutes, interrupts and starts fresh
     }
   });
   await waitForStatus(page, "ready");
+  assert.deepEqual(await page.evaluate(() => window.record.states.slice(0, 2)), ["connecting", "ready"]);
   assert.deepEqual(JSON.parse(messages[0]), {
     type: "auth",
     token: "test-session-token",
@@ -483,6 +484,9 @@ test("opens authenticated voice, streams PCM, mutes, interrupts and starts fresh
   await page.waitForFunction(() => window.audible(), null, {
     timeout: deadline,
   });
+  assert.equal(await page.evaluate(() =>
+    window.record.events.filter((event) => Number.isFinite(event.start_to_first_render_ms)).length
+  ), 1);
   await page.evaluate(() => window.session.interrupt());
   await until(() =>
     messages.some((message) => message === '{"type":"interrupt"}'),
