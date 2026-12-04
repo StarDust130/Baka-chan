@@ -201,6 +201,10 @@ export class VoiceConnection {
 
   constructor(private readonly callbacks: Callbacks) {}
 
+  get active() {
+    return !this.disposed && this.phase !== "ended";
+  }
+
   async start(
     apiBase: string,
     path: string,
