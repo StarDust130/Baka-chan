@@ -13,7 +13,6 @@ from typing import Any
 
 import structlog
 from pydantic import ValidationError
-from starlette.websockets import WebSocketDisconnect
 
 from baka_chan.agents.schemas import AgentDefinition
 from baka_chan.engine.session import Event, Rejected, Session, State, Value
@@ -26,13 +25,10 @@ from baka_chan.policies.voice import redact, state_summary, voice_tool_rejection
 from baka_chan.voice.protocol import (
     AssistantTranscript,
     AudioFrame,
-    Browser,
-    BrowserDisconnected,
-    BrowserEnd,
-    BrowserInterrupt,
     CaptureEvent,
     DemoDeadline,
     InferenceLimit,
+    InputAudio,
     PlaybackDone,
     PlaybackDrained,
     Realtime,
@@ -45,8 +41,13 @@ from baka_chan.voice.protocol import (
     ToolCall,
     ToolsFinished,
     Transcript,
+    TransportClosed,
+    TransportDisconnected,
+    TransportEnd,
+    TransportInterrupt,
     VoiceError,
     VoiceEvent,
+    VoiceTransport,
 )
 
 MAX_INPUT_FRAME = 6400  # 200 ms of mono PCM16 at 16 kHz
@@ -230,7 +231,7 @@ class Conversation:
 
     def __init__(
         self,
-        ws: Browser,
+        transport: VoiceTransport,
         engine: Session,
         definition: AgentDefinition,
         realtime: Realtime,
@@ -241,7 +242,7 @@ class Conversation:
         public_demo: bool = False,
         capture: CaptureEvent | None = None,
     ):
-        self.ws = ws
+        self.transport = transport
         self.capture = capture
         self.capture_receipt: tuple[int, str] | None = None
         self.engine = engine
@@ -273,7 +274,6 @@ class Conversation:
         self.deferred_reply: tuple[Response, str, str | None, str] | None = None
         self.stalled_generation: int | None = None
         self.empty_retries = 0
-        self.last_ping_at = float("-inf")
         self.playback_sequence = 0
         self.playback_receipt: int | None = None
         self.silence_timer: asyncio.Task[None] | None = None
@@ -315,7 +315,7 @@ class Conversation:
         )
 
     async def run(self) -> None:
-        self.spawn(self.read_browser())
+        self.spawn(self.read_transport())
         self.spawn(self.forward_microphone())
         self.spawn(self.read_provider())
         self.spawn(self.send_audio())
@@ -429,11 +429,11 @@ class Conversation:
                             )
                             await self.maybe_start_farewell()
                     continue
-                if isinstance(event, BrowserDisconnected):
+                if isinstance(event, TransportDisconnected):
                     self.engine.close("disconnect")
                     self.terminating = True
                     break
-                if isinstance(event, BrowserEnd):
+                if isinstance(event, TransportEnd):
                     self.engine.close("cancelled")
                     self.terminating = True
                     break
@@ -462,7 +462,7 @@ class Conversation:
                 if isinstance(event, PlaybackDone):
                     self.terminating = True
                     break
-                if isinstance(event, (SpeechStarted, BrowserInterrupt)):
+                if isinstance(event, (SpeechStarted, TransportInterrupt)):
                     # Late provider VAD must not cancel a validated closing. An
                     # explicit browser interruption/end still works immediately.
                     if (
@@ -519,8 +519,8 @@ class Conversation:
     async def guard(self, work: Coroutine[Any, Any, None]) -> None:
         try:
             await work
-        except WebSocketDisconnect:
-            await self.events.put(BrowserDisconnected())
+        except TransportClosed:
+            await self.events.put(TransportDisconnected())
         except VoiceError as exc:
             await self.events.put(exc)
         except (OSError, TimeoutError):
@@ -548,7 +548,7 @@ class Conversation:
 
     async def emit(self, kind: str, **data: object) -> None:
         async with self.write_lock, asyncio.timeout(SOCKET_TIMEOUT):
-            await self.ws.send_json({"type": kind, **data})
+            await self.transport.notify(kind, **data)
         if kind not in {"ready", "ended"}:
             self.observe(kind, **data)
 
@@ -560,18 +560,15 @@ class Conversation:
             if self.audio_failed
             else self.engine.end_reason or "disconnect"
         )
-        with suppress(WebSocketDisconnect, OSError, TimeoutError):
+        with suppress(TransportClosed, OSError, TimeoutError):
             await self.emit("ended", reason=reason, outcome=self.engine.state.outcome)
 
-    async def read_browser(self) -> None:
+    async def read_transport(self) -> None:
         rate = AudioRate(monotonic())
         while True:
-            frame = await self.ws.receive()
-            if frame["type"] == "websocket.disconnect":
-                await self.events.put(BrowserDisconnected())
-                return
-            pcm = frame.get("bytes")
-            if pcm is not None:
+            event = await self.transport.receive()
+            if isinstance(event, InputAudio):
+                pcm = event.pcm
                 if self.diagnostics:
                     self.input_frames += 1
                     self.input_bytes += len(pcm)
@@ -619,49 +616,21 @@ class Conversation:
                 self.queued_input_bytes += len(pcm)
                 self.audio_input.put_nowait((pcm, received_at))
                 # The receiver must never await an upstream audio write. Yield
-                # fairly even when ASGI has many already-buffered frames.
+                # fairly even when the transport has buffered frames.
                 await asyncio.sleep(0)
                 continue
-            raw = frame.get("text")
-            if not raw or len(raw) > 128:
-                raise VoiceError("invalid_message", "Voice control message is invalid.")
-            try:
-                command = json.loads(raw)
-            except (ValueError, RecursionError):
-                raise VoiceError(
-                    "invalid_message", "Voice control message is invalid."
-                ) from None
-            if (
-                isinstance(command, dict)
-                and command.keys() == {"type", "id"}
-                and command["type"] == "ping"
-                and type(command["id"]) is int
-                and 0 <= command["id"] < 2**31
+            if isinstance(event, PlaybackDrained) and event.id not in (
+                self.playback_receipt,
+                self.terminal_receipt,
+                self.capture_receipt[0] if self.capture_receipt else None,
             ):
-                now = monotonic()
-                if now - self.last_ping_at >= 1:
-                    self.last_ping_at = now
-                    await self.emit("pong", id=command["id"])
                 continue
-            if (
-                isinstance(command, dict)
-                and command.keys() == {"type", "id"}
-                and command["type"] == "playback_drained"
-                and type(command["id"]) is int
-                and 0 < command["id"] <= MAX_RESPONSES
-            ):
-                await self.events.put(PlaybackDrained(command["id"]))
-                continue
-            if command == {"type": "end"}:
-                await self.events.put(BrowserEnd())
+            await self.events.put(event)
+            if isinstance(event, (TransportDisconnected, TransportEnd)):
                 return
-            if command == {"type": "interrupt"}:
-                await self.events.put(BrowserInterrupt())
-            else:
-                raise VoiceError("invalid_message", "Voice control message is invalid.")
 
     async def forward_microphone(self) -> None:
-        """One ordered upstream writer; browser controls remain responsive."""
+        """One ordered upstream writer keeps channel controls responsive."""
         while True:
             pcm, received_at = await self.audio_input.get()
             try:
@@ -815,7 +784,7 @@ class Conversation:
     def turn_id(self, turn: Turn | None) -> str | None:
         return _identifier("speech-", turn.item) if turn else None
 
-    async def interrupt(self, event: SpeechStarted | BrowserInterrupt) -> None:
+    async def interrupt(self, event: SpeechStarted | TransportInterrupt) -> None:
         if self.demo_ending and isinstance(event, SpeechStarted):
             return
         if isinstance(event, SpeechStarted):
@@ -870,11 +839,15 @@ class Conversation:
         self.playback_end = monotonic()
         self.playback_reset.set()
         self.playback_reset = asyncio.Event()
-        await self.emit(
-            "speech_started" if isinstance(event, SpeechStarted) else "interrupted"
-        )
+        speech_started = isinstance(event, SpeechStarted)
+        async with self.write_lock, asyncio.timeout(SOCKET_TIMEOUT):
+            await self.transport.cancel_playback(speech_started=speech_started)
+        self.observe("speech_started" if speech_started else "interrupted")
         for response in retired:
-            await self.emit("output_finished", turn_id=self.turn_id(response.turn))
+            turn_id = self.turn_id(response.turn)
+            async with self.write_lock, asyncio.timeout(SOCKET_TIMEOUT):
+                await self.transport.playback_finished(turn_id, None)
+            self.observe("output_finished", turn_id=turn_id)
         if self.diagnostics:
             self.log.info(
                 "voice.interruption",
@@ -1068,12 +1041,10 @@ class Conversation:
                 return
             if first_audio:
                 response.audio_sent = True
-                await self.ws.send_json(
-                    {"type": "output_started", "turn_id": self.turn_id(response.turn)}
-                )
+                await self.transport.playback_started(self.turn_id(response.turn))
                 if response.stale or self.output_blocked:
                     return
-            await self.ws.send_bytes(frame.pcm)
+            await self.transport.send_audio(frame.pcm)
             sent_at = monotonic()
             if self.terminal_started_at is not None and not response.stale:
                 self.terminal_playback_progress_at = sent_at
@@ -1277,7 +1248,7 @@ class Conversation:
             if response.stale or self.output_blocked:
                 return
             response.audio_finished = True
-            receipt = {}
+            receipt = None
             if (
                 self.engine.end_reason == "policy"
                 and response.origin == "terminal_continuation"
@@ -1285,7 +1256,7 @@ class Conversation:
                 self.playback_sequence += 1
                 self.terminal_receipt = self.playback_sequence
                 self.terminal_receipt_at = monotonic()
-                receipt["playback_id"] = self.terminal_receipt
+                receipt = self.terminal_receipt
                 self.log.info(
                     "voice.terminal_audio_sent", playback_id=self.terminal_receipt
                 )
@@ -1309,19 +1280,13 @@ class Conversation:
             ):
                 self.playback_sequence += 1
                 self.playback_receipt = self.playback_sequence
-                receipt["playback_id"] = self.playback_receipt
+                receipt = self.playback_receipt
                 if self.capture is not None:
                     self.capture_receipt = (
                         self.playback_receipt,
                         _identifier("response-", response.id),
                     )
-            await self.ws.send_json(
-                {
-                    "type": "output_finished",
-                    "turn_id": self.turn_id(response.turn),
-                    **receipt,
-                }
-            )
+            await self.transport.playback_finished(self.turn_id(response.turn), receipt)
 
     async def finalize_response(self, response: Response) -> None:
         if response.finalized or response.stale or self.terminating:
@@ -1676,13 +1641,13 @@ class Conversation:
         self.spawn(self.terminal_watchdog())
 
     async def terminal_watchdog(self) -> None:
-        """Generation, paced output delivery and browser drain have separate bounds."""
+        """Generation, paced output delivery and playback drain have separate bounds."""
         started = self.terminal_started_at or monotonic()
         playback_started: float | None = None
         while not self.terminating and not self.finishing:
             now = monotonic()
             if self.terminal_receipt_at is not None:
-                # Wait for the actual matching browser receipt. The estimated
+                # Wait for the matching playback receipt. The estimated
                 # tail is only a failure deadline, not proof of delivery.
                 if (
                     now
@@ -2051,7 +2016,7 @@ class Conversation:
 
 
 async def run_conversation(
-    ws: Browser,
+    transport: VoiceTransport,
     engine: Session,
     definition: AgentDefinition,
     realtime: Realtime,
@@ -2066,7 +2031,7 @@ async def run_conversation(
     capture: CaptureEvent | None = None,
 ) -> None:
     conversation = Conversation(
-        ws,
+        transport,
         engine,
         definition,
         realtime,
