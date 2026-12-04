@@ -126,3 +126,46 @@ ceiling. The app checks message length after WebSocket receipt, so the server
 frame and queue limits in step 1 also matter. See the
 [AgentStream protocol](https://developer.exotel.com/docs/agentstream/websocket-protocol)
 and the [Voicebot applet setup](https://docs.exotel.com/exotel-agentstream/voicebot-applet).
+
+### Phases 6.3 and 6.4 live acceptance
+
+1. Back up PostgreSQL and run `uv run --locked alembic upgrade head` from
+   `apps/api`. Configure `EXOTEL_OWNER_USER_ID` and
+   `EXOTEL_OWNER_ORGANIZATION_ID` with a real Clerk workspace member. Use
+   that user with the workspace active for the dashboard check.
+2. Configure the normal 16 kHz Voicebot branch to use
+   `/api/v1/telephony/exotel/voice` and disable **Record this?**. Confirm
+   the inbound AI demo greeting and that Asha asks why the caller called.
+   Ask about a synthetic loan, confirm identity and interest separately,
+   interrupt playback, then end the call after the final acknowledgement.
+   Confirm an inbound phone entry with a masked number and an unavailable
+   recording. Repeat with caller hangup and verify the partial transcript.
+3. Ask Exotel to enable **Secure Recordings** and API access to
+   `PreSignedRecordingUrl` from **Bulk Call Details** for this account.
+   Confirm Voicebot MP3 recording is eligible for that endpoint and
+   verify the exact signed S3 hostname. Set `EXOTEL_API_KEY`,
+   `EXOTEL_API_TOKEN`, `EXOTEL_RECORDING_API_HOST` and
+   `EXOTEL_RECORDING_HOST`. The existing private Supabase
+   `call-recordings` bucket must accept `audio/mpeg` in addition to its
+   browser formats, with the existing 32 MiB application limit and
+   server-side storage credentials.
+4. Configure the disclosed, explicit IVR opt-in branch before the recorded
+   Voicebot applet. Give that applet a dedicated Basic password from
+   `EXOTEL_CONSENT_STREAM_PASSWORD` and the
+   `/api/v1/telephony/exotel/voice/recorded` path. Set
+   `EXOTEL_CONSENT_DISCLOSURE_VERSION`. Enable **Record this?** for standard
+   MP3 on that applet only. Route decline, invalid input and timeout to the
+   recording-disabled branch. Optionally configure the completion Passthru
+   GET to `/api/v1/telephony/exotel/recording-hint` with its standard
+   `CallSid`. Ensure platform and proxy access logs omit query strings.
+5. Place approved test calls for yes, no and timeout. Verify only the
+   opt-in call moves from pending to playable after Exotel publishes the
+   recording. Verify a restart while pending and confirm the owner can play
+   the resulting audio while another user or workspace receives no access.
+   Verify existing browser history, recording upload, playback and
+   All/Browser/Phone filters for history and analytics.
+
+[Voicebot recording options](https://docs.exotel.com/exotel-agentstream/recording-options-in-the-voicebot-applet)
+[Exotel secure recordings](https://support.exotel.com/support/solutions/articles/3000101773-secure-your-call-recordings-private-beta-)
+[Exotel Bulk Call Details](https://developer.exotel.com/api/call-details-bulk)
+[Supabase private playback](https://supabase.com/docs/guides/storage/serving/downloads)
