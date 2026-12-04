@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 from sqlalchemy.sql.elements import ColumnElement
@@ -85,6 +85,9 @@ class RecordingMetadata(BaseModel):
 
 class ConversationSummary(RecordingMetadata):
     id: UUID
+    channel: Literal["browser", "phone"]
+    direction: str | None
+    masked_caller: str | None
     organization_id: str
     agent_id: UUID
     agent_name: str
@@ -109,9 +112,20 @@ class ConversationDetails(ConversationSummary):
     facts: dict[str, object]
     outcome: dict[str, object]
     metrics: dict[str, object]
+    consent_at: datetime | None
+    consent_source: str | None
+    consent_disclosure_version: str | None
+
+
+class ConversationTotals(BaseModel):
+    calls: int
+    completed: int
+    duration_ms: int | None
+    playable_recordings: int
 
 
 class ConversationPage(BaseModel):
+    totals: ConversationTotals
     items: list[ConversationSummary]
     next_offset: int | None
 
@@ -185,6 +199,7 @@ async def history(
     q: Annotated[str | None, Query(max_length=100)] = None,
     status: Annotated[str | None, Query(max_length=32)] = None,
     recording: Annotated[str | None, Query(max_length=32)] = None,
+    channel: Literal["browser", "phone"] | None = None,
     started_from: datetime | None = None,
     started_before: datetime | None = None,
 ) -> ConversationPage:
@@ -196,6 +211,8 @@ async def history(
     changed = await mark_stale(db, scope)
     reconciled = perf_counter()
     conditions = [scope]
+    if channel is not None:
+        conditions.append(Record.channel == channel)
     if q and (query := q.strip()):
         matches = [
             Record.agent_name.icontains(query, autoescape=True),
@@ -229,10 +246,29 @@ async def history(
         .mappings()
         .all()
     )
+    totals = (
+        (
+            await db.execute(
+                select(
+                    func.count().label("calls"),
+                    func.count()
+                    .filter(Record.status == "completed")
+                    .label("completed"),
+                    func.sum(Record.duration_ms).label("duration_ms"),
+                    func.count()
+                    .filter(Record.recording_status.in_(("available", "partial")))
+                    .label("playable_recordings"),
+                ).where(*conditions)
+            )
+        )
+        .mappings()
+        .one()
+    )
     queried = perf_counter()
     if changed:
         await db.commit()
     page = ConversationPage(
+        totals=ConversationTotals.model_validate(totals),
         items=[ConversationSummary.model_validate(row) for row in rows[:limit]],
         next_offset=offset + limit if len(rows) > limit else None,
     )
@@ -254,6 +290,7 @@ async def analytics(
     response: Response,
     start: datetime,
     end: datetime,
+    channel: Literal["browser", "phone"] | None = None,
 ) -> AnalyticsPage:
     private(response)
     if start.tzinfo is None or end.tzinfo is None or start >= end:
@@ -268,7 +305,11 @@ async def analytics(
                 select(*summary_columns, outcome_result, Record.metrics)
                 .where(
                     owner.scope(),
-                    Record.organization_id == DEMO_ORGANIZATION,
+                    or_(
+                        Record.channel == "phone",
+                        Record.organization_id == DEMO_ORGANIZATION,
+                    ),
+                    Record.channel == channel if channel else true(),
                     Record.started_at >= start,
                     Record.started_at < end,
                 )
@@ -385,7 +426,7 @@ async def recording_failure(
 ) -> Response:
     scope = owner.scope() & (Record.id == conversation_id)
     record = await owned(db, scope)
-    if not record.recording_consented:
+    if record.channel != "browser" or not record.recording_consented:
         raise HTTPException(409, "Recording consent was not given")
     scope &= Record.recording_status.in_(("pending", "unavailable"))
     if body.status == "unavailable":
@@ -453,7 +494,7 @@ async def upload_recording(
     private(response)
     scope = owner.scope() & (Record.id == conversation_id)
     record = await owned(db, scope)
-    if not record.recording_consented:
+    if record.channel != "browser" or not record.recording_consented:
         raise HTTPException(409, "Recording consent was not given")
     await db.commit()
     mime_type = (
