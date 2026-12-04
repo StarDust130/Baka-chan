@@ -6,20 +6,9 @@ export const metadata: Metadata = {
   description: "Try the Aangan Loan Assistant voice demo from Baka-chan.",
 };
 
-function getConfiguredPhone() {
-  const display = process.env.NEXT_PUBLIC_AANGAN_DEMO_PHONE?.trim();
-  if (!display) return null;
-
-  const normalized = display.replace(/[\s().-]/g, "");
-  if (!/^\+?\d{7,15}$/.test(normalized)) return null;
-
-  return { display, href: `tel:${normalized}` };
-}
-
 export default function LoanAgentDemoPage() {
   return (
     <LoanAgentDemo
-      phone={getConfiguredPhone()}
       apiBase={process.env.NEXT_PUBLIC_BAKA_API_URL ?? ""}
       authEnabled={Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY)}
       showDiagnostics={process.env.NODE_ENV === "development"}
