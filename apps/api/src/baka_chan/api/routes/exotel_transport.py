@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import hmac
+import re
 import struct
 from time import monotonic
 from uuid import uuid4
@@ -17,6 +18,7 @@ from baka_chan.api.routes.exotel import (
 )
 from baka_chan.voice.conversation import AudioRate
 from baka_chan.voice.protocol import (
+    CaptureEvent,
     InputAudio,
     PlaybackDrained,
     TransportClosed,
@@ -61,6 +63,8 @@ class ExotelTransport:
         self.stream = stream
         self.call = call
         self.account = account
+        self.masked_caller: str | None = None
+        self.capture: CaptureEvent | None = None
         self.resampler = PcmDownsampler()
         self.output = bytearray()
         self.pending: dict[str, int | None] = {}
@@ -91,15 +95,15 @@ class ExotelTransport:
                     "audio_rate_limit", "Telephone audio exceeded the streaming rate."
                 )
 
-    async def finish_startup(self) -> None:
+    async def finish_startup(self, *, propagate_error: bool = True) -> None:
         task = self.startup_task
         if task is not None:
             if not task.done():
                 task.cancel()
             try:
-                await task
-            except asyncio.CancelledError:
-                pass
+                (result,) = await asyncio.gather(task, return_exceptions=True)
+                if propagate_error and isinstance(result, Exception):
+                    raise result
             finally:
                 self.startup_task = None
 
@@ -262,6 +266,9 @@ class ExotelTransport:
     async def notify(self, kind: str, **data: object) -> None:
         if kind == "ready":
             await self.finish_startup()
+        if self.capture is not None and kind in {"ready", "ended"}:
+            self.capture(kind, data)
+        if kind == "ready":
             self.socket.app.state.logger.info(
                 "exotel.voice.provider_ready",
                 provider_setup_ms=data.get("connect_ms"),
@@ -300,4 +307,8 @@ async def admit_stream(socket: WebSocket, account: str) -> ExotelTransport:
     ):
         raise InvalidStream("unsupported_audio_format")
     # The live 16 kHz PCM stream reported 128kbps. Bitrate is advisory.
-    return ExotelTransport(socket, stream, call, account)
+    transport = ExotelTransport(socket, stream, call, account)
+    caller = start.get("from")
+    if isinstance(caller, str) and re.fullmatch(r"\+?[0-9]{7,15}", caller):
+        transport.masked_caller = "••••" + caller[-4:]
+    return transport
