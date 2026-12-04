@@ -84,6 +84,26 @@ class Settings(DatabaseSettings):
     exotel_account_sid: SecretStr | None = None
     exotel_stream_username: SecretStr | None = None
     exotel_stream_password: SecretStr | None = None
+    exotel_owner_user_id: str | None = Field(
+        default=None, pattern=r"^user_[A-Za-z0-9_-]+$", max_length=256
+    )
+    exotel_owner_organization_id: str | None = Field(
+        default=None, pattern=r"^org_[A-Za-z0-9_-]+$", max_length=128
+    )
+    exotel_consent_stream_password: SecretStr | None = None
+    exotel_consent_disclosure_version: str | None = Field(
+        default=None, pattern=r"^[A-Za-z0-9_.-]{1,64}$"
+    )
+    exotel_recording_api_host: Literal[
+        "api.exotel.com", "api.in.exotel.com", "api.sg.exotel.com"
+    ] = "api.exotel.com"
+    exotel_api_key: SecretStr | None = None
+    exotel_api_token: SecretStr | None = None
+    exotel_recording_host: str | None = Field(
+        default=None,
+        pattern=r"^(?:[a-z0-9-]+\.)?s3(?:[-.][a-z0-9-]+)?\.amazonaws\.com$",
+        max_length=128,
+    )
     exotel_sample_rate: int = Field(default=16000, ge=8000, le=24000)
     exotel_test_duration_seconds: int = Field(default=30, ge=1, le=30)
     voice_trace_synthetic_demo: bool = False
@@ -92,6 +112,36 @@ class Settings(DatabaseSettings):
 
     @model_validator(mode="after")
     def validate_connections(self) -> Self:
+        if bool(self.exotel_owner_user_id) != bool(self.exotel_owner_organization_id):
+            raise ValueError("Telephone history requires both Exotel owner identifiers")
+        if (
+            self.app_env == "production"
+            and self.exotel_enabled
+            and not self.exotel_owner_user_id
+        ):
+            raise ValueError(
+                "Production telephone calls require an explicit Clerk owner binding"
+            )
+        if self.exotel_consent_stream_password is not None:
+            if (
+                not self.exotel_consent_stream_password.get_secret_value()
+                or self.exotel_consent_stream_password == self.exotel_stream_password
+                or not all(
+                    (
+                        self.exotel_owner_user_id,
+                        self.exotel_consent_disclosure_version,
+                        self.exotel_api_key,
+                        self.exotel_api_token,
+                        self.exotel_recording_host,
+                        self.supabase_url,
+                        self.supabase_storage_key,
+                        self.database_url,
+                    )
+                )
+            ):
+                raise ValueError(
+                    "The recorded Exotel branch requires distinct credentials, ownership, disclosure and private storage"
+                )
         if self.exotel_sample_rate not in (8000, 16000, 24000):
             raise ValueError("EXOTEL_SAMPLE_RATE must be 8000, 16000 or 24000")
         if self.clerk_secret_key is not None and (
