@@ -3,7 +3,7 @@
 import asyncio
 import json
 from collections.abc import AsyncGenerator, Callable
-from contextlib import suppress
+from contextlib import aclosing, suppress
 from datetime import UTC, datetime
 from time import monotonic
 from typing import Literal, cast
@@ -13,7 +13,7 @@ import pytest
 
 from baka_chan.agents.schemas import AgentDefinition, VersionRead
 from baka_chan.api.routes.browser_transport import BrowserSocket, BrowserTransport
-from baka_chan.engine.session import Session, State
+from baka_chan.engine.session import Collect, Session, State
 from baka_chan.policies.lap import lap_definition
 from baka_chan.policies.prompt import (
     LAP_PROMPT_V1,
@@ -22,8 +22,16 @@ from baka_chan.policies.prompt import (
     voice_instructions,
 )
 from baka_chan.policies.registry import POLICIES
-from baka_chan.voice.conversation import AudioRate, run_conversation
-from baka_chan.voice.empirio import QWEN, EmpirioRealtime, normalize_event
+from baka_chan.voice.conversation import (
+    AudioRate,
+    run_conversation,
+)
+from baka_chan.voice.empirio import (
+    QWEN,
+    EmpirioRealtime,
+    normalize_event,
+    tool_parameters,
+)
 from baka_chan.voice.protocol import (
     AssistantTranscript,
     AudioFrame,
@@ -198,13 +206,37 @@ def collect(**values: object) -> dict[str, object]:
     }
 
 
+async def propose_tool(
+    provider: FakeProvider,
+    name: str,
+    arguments: dict[str, object],
+    *,
+    success: bool = True,
+) -> dict[str, object]:
+    index = len(provider.results)
+    provider.emit(
+        SpeechStarted(f"item-{index}"),
+        SpeechStopped(f"item-{index}"),
+        ResponseStarted(f"response-{index}"),
+        ToolCall(
+            f"response-{index}",
+            f"call-{index}",
+            name,
+            json.dumps(arguments),
+        ),
+        ResponseDone(f"response-{index}", success, {"total_tokens": 4}),
+    )
+    await wait_until(lambda: len(provider.results) > index)
+    return provider.results[-1][1]
+
+
 def test_voice_prompt_keeps_stage_in_dynamic_context() -> None:
     definition = lap_definition("hi-Latn")
     instructions = voice_instructions(definition, definition.allowed_tools)
     assert "everyday Indian Hinglish" in instructions
     assert "Use the latest backend state and revision" in instructions
     assert LAP_PROMPT_V1 not in instructions
-    assert "language preference through interruptions" in instructions
+    assert "established language through interruptions" in instructions
     assert "Speak first" in opening_instructions(definition)
     assert "prefer Hindi or English" not in opening_instructions(definition)
     assert "Initial validated stage" not in instructions
@@ -230,6 +262,27 @@ def test_normalize_transcript_failure_and_provider_language() -> None:
             "language": "zh",
         }
     ) == Transcript("caller", "", True, failed=True, language="zh")
+
+
+def test_tool_calls_without_response_id_are_not_dropped() -> None:
+    assert normalize_event(
+        {
+            "type": "response.function_call_arguments.done",
+            "call_id": "call-1",
+            "name": "verify_customer",
+            "arguments": '{"answer":true}',
+        }
+    ) == ToolCall("", "call-1", "verify_customer", '{"answer":true}')
+
+
+def test_collect_schema_is_flat_for_realtime_tool_callers() -> None:
+    schema = tool_parameters("collect_information", Collect)
+    assert "$defs" not in schema
+    assert schema["required"] == ["answers"]
+    answers = cast(dict[str, object], schema["properties"])["answers"]
+    assert isinstance(answers, dict)
+    assert "additionalProperties" in answers
+    assert "patternProperties" not in json.dumps(schema)
 
 
 def test_normalize_event_maps_native_audio_transcripts_tools_and_usage() -> None:
@@ -343,6 +396,7 @@ async def test_provider_enables_automatic_native_responses_and_function_outputs(
     assert detection == {
         "type": "server_vad",
         "create_response": True,
+        "silence_duration_ms": 600,
     }
     assert session["input_audio_transcription"] == {"model": QWEN.transcription}
 
@@ -370,6 +424,38 @@ async def test_provider_enables_automatic_native_responses_and_function_outputs(
         "response": {"modalities": ["text", "audio"], "tool_choice": "auto"},
     }
     assert cast(dict[str, object], wire.requests[-2]["item"])["call_id"] == "call-1"
+
+
+@pytest.mark.asyncio
+async def test_completed_provider_output_recovers_a_tool_with_its_response_id() -> None:
+    realtime = EmpirioRealtime(
+        Wire(
+            {
+                "type": "response.done",
+                "response": {
+                    "id": "reply",
+                    "status": "completed",
+                    "output": [
+                        {
+                            "type": "function_call",
+                            "status": "completed",
+                            "call_id": "verify",
+                            "name": "verify_customer",
+                            "arguments": '{"answer":true}',
+                        }
+                    ],
+                },
+            }
+        ),
+        QWEN,
+    )
+    async with aclosing(realtime.events()) as events:
+        assert await anext(events) == ToolCall(
+            "reply", "verify", "verify_customer", '{"answer":true}'
+        )
+        done = await anext(events)
+        assert isinstance(done, ResponseDone)
+        assert done.id == "reply" and done.success
 
 
 @pytest.mark.asyncio
@@ -544,6 +630,145 @@ async def test_wrong_tool_selection_can_be_repaired_on_the_same_offer_turn() -> 
 
 
 @pytest.mark.asyncio
+async def test_tool_call_without_response_id_uses_the_active_response() -> None:
+    engine, provider, browser, task = await start()
+    try:
+        await complete_opening(provider, browser)
+        provider.emit(
+            SpeechStarted("item-1"),
+            SpeechStopped("item-1"),
+            ResponseStarted("r1"),
+            ToolCall("", "call-1", "verify_customer", '{"answer":true}'),
+            ResponseDone("r1", True, {"total_tokens": 4}),
+        )
+        await wait_until(lambda: len(provider.results) == 1)
+        assert provider.results[0][0] == "call-1"
+        assert provider.results[0][1]["accepted"] is True
+        assert engine.state.stage == "offer"
+    finally:
+        await stop(task)
+
+
+@pytest.mark.asyncio
+async def test_partial_field_repair_keeps_valid_facts_and_fixes_only_the_failure() -> (
+    None
+):
+    engine, provider, browser, task = await start()
+    try:
+        await complete_opening(provider, browser)
+        assert (await propose_tool(provider, "verify_customer", {"answer": True}))[
+            "accepted"
+        ]
+        assert (await propose_tool(provider, "offer_response", {"answer": True}))[
+            "accepted"
+        ]
+        results = len(provider.results)
+        continuations = len(provider.create_requests)
+        provider.emit(
+            SpeechStarted("collector"),
+            SpeechStopped("collector"),
+            ResponseStarted("collect-response"),
+            ToolCall(
+                "collect-response",
+                "partial-call",
+                "collect_information",
+                json.dumps(
+                    {
+                        "answers": {
+                            "property_type": {
+                                "value": "Flat",
+                                "confirmed": True,
+                            },
+                            "market_value": {
+                                "value": "about fifty lakh",
+                                "confirmed": True,
+                            },
+                        }
+                    }
+                ),
+            ),
+            ResponseDone("collect-response", True, {"total_tokens": 4}),
+        )
+        await wait_until(lambda: len(provider.results) > results)
+        _, result = provider.results[-1]
+        assert result["accepted"] is True
+        assert result["category"] == "technical"
+        issues = cast(list[dict[str, object]], result["issues"])
+        assert [(issue["field"], issue["code"]) for issue in issues] == [
+            ("market_value", "invalid_type")
+        ]
+        assert issues[0]["expected"] == "a whole number"
+        assert result["confirmed"] == {"property_type": "residential"}
+        assert "market_value" not in engine.state.facts
+        assert engine.state.stage == "ask:ownership"
+        await wait_until(lambda: len(provider.create_requests) > continuations)
+        assert provider.create_requests[-1]["tool_choice"] == "auto"
+        assert "repair" in str(provider.create_requests[-1]["instructions"])
+
+        provider.emit(
+            ResponseStarted("repair"),
+            ToolCall(
+                "repair",
+                "call-2",
+                "collect_information",
+                json.dumps(collect(market_value="1.5 crore")),
+            ),
+            ResponseDone("repair", True, {"total_tokens": 4}),
+        )
+        await wait_until(lambda: len(provider.results) > results + 1)
+        _, repaired = provider.results[-1]
+        assert repaired["accepted"] is True
+        assert "issues" not in repaired
+        assert engine.state.facts["market_value"].value == 15_000_000
+        assert engine.state.facts["property_type"].value == "residential"
+        assert engine.state.stage == "ask:ownership"
+    finally:
+        await stop(task)
+
+
+@pytest.mark.asyncio
+async def test_conflicting_fact_is_clarified_without_repeating_accepted_fields() -> (
+    None
+):
+    engine, provider, browser, task = await start()
+    try:
+        await complete_opening(provider, browser)
+        assert (await propose_tool(provider, "verify_customer", {"answer": True}))[
+            "accepted"
+        ]
+        assert (await propose_tool(provider, "offer_response", {"answer": True}))[
+            "accepted"
+        ]
+
+        first = await propose_tool(
+            provider,
+            "collect_information",
+            collect(property_type="residential", ownership="sole"),
+        )
+        assert cast(dict[str, object], first["confirmed"])["ownership"] == "sole"
+        continuations = len(provider.create_requests)
+        conflict = await propose_tool(
+            provider, "collect_information", collect(ownership="joint")
+        )
+        assert conflict["accepted"] is True
+        assert conflict["category"] == "clarification"
+        assert conflict["unconfirmed"] == ["ownership"]
+        assert (
+            cast(dict[str, object], conflict["confirmed"])["property_type"]
+            == "residential"
+        )
+        assert engine.state.facts["ownership"].confirmed is False
+        assert [(issue.field, issue.code) for issue in engine.state.issues] == [
+            ("ownership", "conflict")
+        ]
+        await wait_until(lambda: len(provider.create_requests) > continuations)
+        assert provider.create_requests[-1]["tool_choice"] == "none"
+        assert "ownership" in str(provider.create_requests[-1]["instructions"])
+    finally:
+        await stop(task)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("arguments", "error"),
     [
@@ -631,11 +856,8 @@ async def test_barge_in_drops_stale_audio() -> None:
             ResponseStarted("r3"),
             AudioFrame("r3", b"\x04\x00"),
         )
-        await browser.expect("output_started")
-        await browser.expect("audio")
         browser.command("interrupt")
         await browser.expect("interrupted")
-        await browser.expect("output_finished")
         provider.emit(
             AudioFrame("r3", b"\x09\x00"),
             ResponseDone("r3", False, {}),
@@ -718,26 +940,11 @@ async def test_end_session_tool_is_validated_and_goodbye_audio_finishes(
             SpeechStopped("item-1"),
             ResponseStarted("r1"),
             ToolCall("r1", "decline", "end_session", '{"reason":"declined"}'),
-            AudioFrame("r1", b"\x7f\x00"),
+            *((AudioFrame("r1", b"\x7f\x00"),) if closing == "normal" else ()),
             ResponseDone("r1", True, {"total_tokens": 4}),
         )
-        await wait_until(lambda: len(provider.create_requests) == 2)
-        assert provider.create_requests[1]["tool_choice"] == "none"
-        assert engine.state.outcome == "declined"
+        await wait_until(lambda: engine.state.outcome == "declined")
         assert engine.end_reason == "policy"
-
-        if closing in {"tool_only", "empty"}:
-            provider.emit(
-                ResponseStarted("empty-closing"),
-                ToolCall(
-                    "empty-closing",
-                    "unexpected",
-                    "end_session",
-                    '{"reason":"declined"}',
-                ),
-                ResponseDone("empty-closing", True, {"total_tokens": 2}),
-            )
-            await wait_until(lambda: len(provider.create_requests) == 3)
 
         if closing == "manual":
             browser.command("end")
@@ -745,6 +952,54 @@ async def test_end_session_tool_is_validated_and_goodbye_audio_finishes(
             await asyncio.wait_for(task, 3)
             assert engine.state.outcome == "declined"
             return
+
+        if closing == "normal":
+            # A tool-turn goodbye is speculative. Only the validated closing
+            # is audible, and it streams without waiting for response.done.
+            await wait_until(lambda: len(provider.create_requests) == 2)
+            assert provider.create_requests[-1]["tool_choice"] == "none"
+            provider.emit(
+                ResponseStarted("closing"), AudioFrame("closing", b"\x06\x00")
+            )
+            assert await browser.expect("audio") == b"\x06\x00"
+            provider.emit(AudioFrame("closing", b"\x07\x00"))
+            assert await browser.expect("audio") == b"\x07\x00"
+            provider.emit(ResponseDone("closing", True, {"total_tokens": 2}))
+            finished = await browser.expect("output_finished")
+            assert isinstance(finished, dict)
+            assert finished["playback_id"] == 2
+            assert len(provider.create_requests) == 2
+            for control in (
+                {"type": "playback_drained", "id": 1},
+                {"type": "ping", "id": 42},
+            ):
+                browser.input.put_nowait(
+                    {"type": "websocket.receive", "text": json.dumps(control)}
+                )
+            assert await browser.expect("pong") == {"type": "pong", "id": 42}
+            assert not task.done()
+            browser.input.put_nowait(
+                {
+                    "type": "websocket.receive",
+                    "text": json.dumps(
+                        {"type": "playback_drained", "id": finished["playback_id"]}
+                    ),
+                }
+            )
+            ended = await browser.expect("ended")
+            assert ended == {
+                "type": "ended",
+                "reason": "policy",
+                "outcome": "declined",
+            }
+            await asyncio.wait_for(task, 3)
+            return
+
+        # No audio arrived with the terminal tool response, so exactly one
+        # goodbye continuation is requested.
+        await wait_until(lambda: len(provider.create_requests) == 2)
+        assert provider.create_requests[1]["tool_choice"] == "none"
+
         if closing == "empty":
             provider.emit(
                 ResponseStarted("closing"),
@@ -755,7 +1010,7 @@ async def test_end_session_tool_is_validated_and_goodbye_audio_finishes(
             assert notice["code"] == "closing_audio_unconfirmed"
             await browser.expect("ended")
             await asyncio.wait_for(task, 3)
-            assert len(provider.create_requests) == 3
+            assert len(provider.create_requests) == 2
             assert engine.state.outcome == "declined"
             return
 
@@ -881,10 +1136,11 @@ def test_lap_turn_remains_available_to_the_text_adapter() -> None:
 
 
 @pytest.mark.asyncio
-async def test_rejected_tools_recover_and_qualification_uses_only_confirmed_facts() -> (
-    None
-):
-    engine, provider, browser, task = await start()
+@pytest.mark.parametrize("public_demo", [False, True])
+async def test_rejected_tools_recover_and_qualification_uses_only_confirmed_facts(
+    public_demo: bool,
+) -> None:
+    engine, provider, browser, task = await start(public_demo=public_demo)
     step = 0
 
     async def propose(
@@ -900,9 +1156,19 @@ async def test_rejected_tools_recover_and_qualification_uses_only_confirmed_fact
             Transcript(item, text, True),
             ResponseStarted(response),
             ToolCall(response, call, tool, json.dumps(arguments)),
+            *(
+                (ToolCall(response, "early-handoff", "handoff", "{}"),)
+                if public_demo and text == "Ten years."
+                else ()
+            ),
             ResponseDone(response, not cancelled, {"total_tokens": 4}),
         )
         await wait_until(lambda: len(provider.create_requests) > continuations)
+        if public_demo and text == "Ten years.":
+            assert provider.results[-1][0] == "early-handoff"
+            assert provider.results[-1][1]["code"] == "wrong_question"
+            assert provider.results[-2][0] == call
+            return provider.results[-2][1]
         assert provider.results[-1][0] == call
         return provider.results[-1][1]
 
@@ -997,6 +1263,26 @@ async def test_rejected_tools_recover_and_qualification_uses_only_confirmed_fact
         ready = await propose("Ten years.", "collect_information", collect(tenure=10))
         assert ready["stage"] == "ready"
         assert engine.state.outcome is None
+        if public_demo:
+            invitation = provider.create_requests[-1]
+            assert invitation["tool_choice"] == "none"
+            assert "Invite one final loan question" in str(invitation["instructions"])
+            provider.emit(
+                ResponseStarted("final-questions"),
+                AudioFrame("final-questions", b"\x44\x00"),
+                ResponseDone("final-questions", True, {"total_tokens": 2}),
+            )
+            assert await browser.expect("audio") == b"\x44\x00"
+            await browser.drain_playback()
+            assert engine.state.outcome is None
+            provider.emit(
+                SpeechStarted("no-more-questions"),
+                SpeechStopped("no-more-questions"),
+                Transcript(
+                    "no-more-questions", "No more questions, please proceed.", True
+                ),
+            )
+
         continuations = len(provider.create_requests)
         provider.emit(
             ResponseStarted("handoff"),
@@ -1237,6 +1523,7 @@ async def test_first_pcm_precedes_metrics_and_reports_provider_time_separately()
             SpeechStopped("caller", received_at=now - 0.8),
             ResponseStarted("reply", received_at=now - 0.65),
             AudioFrame("reply", b"\x11\x00", received_at=now - 0.1),
+            ResponseDone("reply", True, {"total_tokens": 1}),
         )
         assert await browser.expect("audio") == b"\x11\x00"
         metrics = cast(dict[str, object], await browser.expect("metrics"))
@@ -1267,6 +1554,41 @@ async def test_first_audio_timeout_does_not_overlap_the_provider(
         await asyncio.wait_for(task, 2)
     assert error.value.code == "provider_timeout"
     assert len(provider.create_requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_committed_vad_turn_without_a_reply_recovers_on_the_same_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from baka_chan.voice import conversation
+
+    monkeypatch.setattr(conversation, "REPLY_PROGRESS_TIMEOUT_SECONDS", 0.05)
+    _, provider, browser, task = await start()
+    try:
+        await complete_opening(provider, browser)
+        provider.emit(
+            SpeechStarted("caller"),
+            SpeechStopped("caller"),
+            SpeechStopped("caller", committed=True),
+        )
+        await wait_until(lambda: len(provider.create_requests) == 2)
+        provider.emit(
+            ResponseStarted("recovery"),
+            AudioFrame("recovery", b"\x13\x00"),
+            ResponseDone("recovery", True, {"total_tokens": 1}),
+            ResponseStarted("late-automatic"),
+            AudioFrame("late-automatic", b"\x14\x00"),
+            ResponseDone("late-automatic", True, {"total_tokens": 1}),
+        )
+        assert await browser.expect("audio") == b"\x13\x00"
+        await browser.expect("output_finished")
+        await asyncio.sleep(0.125)
+        assert not task.done()
+        assert b"\x14\x00" not in browser.messages
+        assert len(provider.create_requests) == 2
+        assert provider.results == []
+    finally:
+        await stop(task)
 
 
 @pytest.mark.asyncio
@@ -1359,88 +1681,70 @@ async def test_interruption_flushes_eight_seconds_of_queued_audio(
 
 
 @pytest.mark.asyncio
-async def test_tool_continuation_is_ready_before_backlogged_playback_finishes() -> None:
-    _, provider, browser, task = await start()
-    original_pcm = b"\x01\x00" * 19_200
-    continuation_pcm = b"\x02\x00"
+async def test_verified_hinglish_offer_streams_with_the_language_preference() -> None:
+    _, provider, browser, task = await start(lap_definition("hi-Latn"))
     try:
         await complete_opening(provider, browser)
         provider.emit(
             SpeechStarted("caller"),
             SpeechStopped("caller"),
-            ResponseStarted("verification"),
-            AudioFrame("verification", original_pcm),
+            Transcript("caller", "Yes, you are speaking to the right person.", True),
+            ResponseStarted("verify"),
+            ToolCall("verify", "identity", "verify_customer", '{"answer":true}'),
+            ResponseDone("verify", True, {"total_tokens": 4}),
         )
-        assert await browser.expect("audio") == original_pcm[:9600]
-        provider.emit(
-            ToolCall("verification", "identity", "verify_customer", '{"answer":true}'),
-            ResponseDone("verification", True, {"total_tokens": 4}),
-        )
-        async with asyncio.timeout(0.5):
-            await wait_until(lambda: len(provider.create_requests) == 2)
-        assert provider.results[-1][1]["stage"] == "offer"
-        assert provider.create_requests[-1]["instructions"] is None
-        assert not any(
-            isinstance(message, dict)
-            and message.get("type") == "output_finished"
-            and message.get("turn_id") is not None
-            for message in browser.messages
-        )
-        provider.emit(
-            ResponseStarted("continuation"),
-            AudioFrame("continuation", continuation_pcm),
-            ResponseDone("continuation", True, {"total_tokens": 2}),
-        )
-        for offset in range(9600, len(original_pcm), 9600):
-            assert await browser.expect("audio") == original_pcm[offset : offset + 9600]
-        finished = cast(dict[str, object], await browser.expect("output_finished"))
-        assert "playback_id" not in finished
-        assert await browser.expect("audio") == continuation_pcm
-        finished = cast(dict[str, object], await browser.expect("output_finished"))
-        assert "playback_id" in finished
+        await wait_until(lambda: len(provider.create_requests) == 2)
+        request = provider.create_requests[-1]
+        assert request["tool_choice"] == "none"
+        assert "A whole English sentence" in str(request["instructions"])
+        assert "ask about interest" in str(request["instructions"])
+        provider.emit(AudioFrame("offer", b"\x42\x00"))
+        assert await browser.expect("audio") == b"\x42\x00"
+        provider.emit(ResponseDone("offer", True, {"total_tokens": 2}))
+        await browser.expect("output_finished")
     finally:
         await stop(task)
 
 
 @pytest.mark.asyncio
-async def test_tool_arriving_during_playback_start_notification_gates_first_pcm(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("tool_first", [False, True])
+async def test_business_audio_waits_for_tool_result_even_when_pcm_arrives_first(
+    tool_first: bool,
 ) -> None:
-    release_notification = asyncio.Event()
-    original_start = BrowserTransport.playback_started
-
-    async def wait_after_notification(
-        transport: BrowserTransport, turn_id: str | None
-    ) -> None:
-        await original_start(transport, turn_id)
-        if turn_id is not None:
-            await release_notification.wait()
-
-    monkeypatch.setattr(BrowserTransport, "playback_started", wait_after_notification)
     _, provider, browser, task = await start()
     try:
         await complete_opening(provider, browser)
+        proposal = ToolCall(
+            "verification", "identity", "verify_customer", '{"answer":true}'
+        )
+        speculative_audio = AudioFrame("verification", b"\x03\x00")
         provider.emit(
             SpeechStarted("caller"),
             SpeechStopped("caller"),
-            AudioFrame("verification", b"\x03\x00"),
-        )
-        await browser.expect("output_started")
-        provider.emit(
-            ToolCall("verification", "identity", "verify_customer", '{"answer":true}'),
+            ResponseStarted("verification"),
+            *(
+                (proposal, speculative_audio)
+                if tool_first
+                else (speculative_audio, proposal)
+            ),
+            AssistantTranscript("verification", "Speculative speech"),
             ResponseDone("verification", True, {"total_tokens": 4}),
         )
-        await wait_until(lambda: bool(provider.results))
-        release_notification.set()
-        finished = cast(dict[str, object], await browser.expect("output_finished"))
-        assert "playback_id" not in finished
-        assert b"\x03\x00" not in browser.messages
         await wait_until(lambda: len(provider.create_requests) == 2)
+        assert provider.results[-1][1]["stage"] == "offer"
+        assert provider.create_requests[-1]["instructions"] is None
         provider.emit(
             AudioFrame("continuation", b"\x04\x00"),
             ResponseDone("continuation", True, {"total_tokens": 2}),
         )
         assert await browser.expect("audio") == b"\x04\x00"
+        finished = await browser.expect("output_finished")
+        assert isinstance(finished, dict) and "playback_id" in finished
+        assert b"\x03\x00" not in browser.messages
+        assert not any(
+            isinstance(message, dict) and message.get("text") == "Speculative speech"
+            for message in browser.messages
+        )
     finally:
         await stop(task)
 
