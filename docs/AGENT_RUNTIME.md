@@ -71,3 +71,55 @@ Hybrid retrieval stores derived passages under organization, agent, revision and
 ### Policy endings in realtime calls
 
 An accepted terminal tool fixes the business outcome. The voice session requests a short farewell in the established language and rejects further business tools. If the provider returns no audio, the driver can request one more farewell. The browser acknowledges the closing response after its playback queue drains. The driver uses a deadline for missing audio or acknowledgement and reports an unconfirmed goodbye. Caller hangup and interruptions still stop playback promptly.
+
+## Voice transport
+
+After admission, a route gives `run_voice` a session-owned `VoiceTransport`.
+Empirio initialization and the conversation runner keep the provider connection,
+VAD, tools, policy decisions, response state, timing, queue bounds, and capture
+events. The route owns authentication, session setup, socket closure and
+persistence finalization. The browser adapter translates binary frames and
+control JSON. The browser socket wrappers still handle Clerk renewal,
+public-output filtering and recording metadata.
+
+- `receive` yields ordered PCM16 little-endian mono input at 16 kHz, a playback
+  receipt, a caller interruption or end request, or a disconnect. It must be
+  cancellable. The runtime has one receiver and a separate bounded input queue
+  and provider writer.
+- `send_audio` writes PCM16 little-endian mono output at 24 kHz.
+  `playback_started` and `playback_finished` delimit ordered output, and
+  `cancel_playback` flushes previously queued playback. Writes are awaited
+  under runtime deadlines. Adapters must keep any wire buffering bounded.
+- `playback_finished` may carry a session-local receipt ID. An adapter may
+  return `PlaybackDrained(id)` only for actual completion of the corresponding
+  output. The runtime allocates increasing IDs, ignores receipts that no longer
+  match, and waits for the closing receipt on normal policy termination.
+  Browser demo and usage limit cutoffs retain their existing bounded playback
+  timing. A disconnect or deadline can terminate delivery early.
+- `notify` carries presentation events such as readiness, transcript, and
+  status. Each adapter exposes the notifications its channel supports.
+  An adapter should report a closed input as `TransportDisconnected` and a
+  closed connection during a write as `TransportClosed`. The route owns
+  transport teardown after the runner cancels and joins its tasks.
+
+### Phase 6.2 boundary
+
+A future Exotel Voicebot route will validate its own credentials and start
+metadata, bind the accepted stream and call to an authorized session, and pass
+a `VoiceTransport` to the existing `run_voice` entry point. Its adapter owns
+base64 media frames, bounded packetization, streaming resampling between the
+negotiated call rate and the runtime rates, and translation of `stop` or socket
+loss to disconnect. It must send `mark` after the last corresponding media
+packet and map acknowledgements through a session-local mark table. Retire
+pending marks and unsent output on `clear` before accepting marks for a new
+response. Verify the provider's actual behaviour for late marks after clear
+before treating those marks as delivery evidence. Notifications can stay local
+when the wire protocol provides no equivalent.
+
+AgentStream documents bidirectional media, `mark` and `clear` for Voicebot.
+The official echo example demonstrates per-stream media round trips. The live
+16 kHz echo reported `128kbps`, so that field alone cannot establish the codec
+or negotiated rate. The isolated echo accepts advisory bitrate discrepancies.
+Verify the negotiated audio and audible playback for the AI adapter.
+[AgentStream WebSocket protocol](https://developer.exotel.com/docs/agentstream/websocket-protocol)
+[Exotel reference echo implementation](https://github.com/exotel/Agent-Stream-echobot)
