@@ -57,3 +57,18 @@ Keep the page open until the browser confirms the recording is saved. A call int
 The conversation review player requests a private signed URL only when the reviewer loads audio. It computes an amplitude waveform from decoded recording samples in the browser. The signed URL and any local object URL are scoped to the selected call and are released when the review closes or the account or workspace changes. A native media fallback preserves playback when a browser can play a format that Web Audio cannot decode or storage disallows a cross-origin download.
 
 Transcript entries can display playback controls when they carry a verified `recording_start_ms` and `recording_end_ms` for the same recording. Current voice sessions store provider/server observation timestamps and delivery states. They do not store recording-clock boundaries for caller speech or the response-specific rendered sample boundaries for agent speech. Current and historical rows therefore show observed call-relative times. Any future timing capture must establish those boundaries against the saved recorder's audio clock before enabling synchronization on live data.
+
+Migration `0006_phone_conversations` defaults existing rows to `browser`.
+Phone rows store inbound direction, Exotel account, call and stream SIDs,
+and at most the last four caller digits with a mask. The provider account
+and call pair is unique. The dashboard owner is configured separately from
+the caller and must present a matching Clerk user and organization claim.
+
+Phone consent records the authenticated IVR branch as its source, the
+server's stream admission time, and the configured disclosure version. The
+timestamp is the observed branch admission, not the exact keypress time.
+Unknown consent keeps recording unavailable. Pending imports store an
+attempt count and a due time that also serves as a claim lease. Imported
+audio uses the existing recording metadata. A disconnected or interrupted
+call may carry a partial recording. Transcript delivery and recording
+synchronization remain independent.
