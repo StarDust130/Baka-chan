@@ -153,10 +153,7 @@ async function demoFixture() {
     const { LoanAgentDemo } = require("./demo");
     const root = createRoot(document.querySelector("#fixture"));
     window.renderDemo = (showDiagnostics) => {
-      const phone = new URLSearchParams(location.search).has("phone")
-        ? { display: "+91 12345 67890", href: "tel:+911234567890" }
-        : null;
-      root.render(createElement(LoanAgentDemo, { phone, apiBase: location.origin, authEnabled: true, showDiagnostics }));
+      root.render(createElement(LoanAgentDemo, { apiBase: location.origin, authEnabled: true, showDiagnostics }));
     };
     if (location.pathname === "/conversation-logs") {
       const { ConversationLogs } = require("./conversation-logs");
@@ -1011,9 +1008,6 @@ test("gates Aangan calls and shows development diagnostics after sign-in", async
     },
   );
   await page.addInitScript(() => {
-    Object.defineProperty(navigator, "clipboard", {
-      value: { writeText: async (value) => { window.copiedPhone = value; } },
-    });
     const getMedia = navigator.mediaDevices.getUserMedia.bind(
       navigator.mediaDevices,
     );
@@ -1026,13 +1020,7 @@ test("gates Aangan calls and shows development diagnostics after sign-in", async
       return stream;
     };
   });
-  await page.goto(`${origin}/demo/loan-agent?phone`);
-  const phoneOption = page.getByRole("region", { name: "Prefer a real phone call?" });
-  await phoneOption.waitFor();
-  assert.equal(await phoneOption.getByRole("link", { name: "Call", exact: true }).getAttribute("href"), "tel:+911234567890");
-  await phoneOption.getByRole("button", { name: "Copy phone number" }).click();
-  await phoneOption.getByText("Phone number copied.").waitFor();
-  assert.equal(await page.evaluate(() => window.copiedPhone), "+911234567890");
+  await page.goto(`${origin}/demo/loan-agent`);
   const startCall = page.getByRole("button", { name: "Start call" });
   await startCall.waitFor();
   assert.equal(await page.getByText("Session diagnostics").count(), 0);
@@ -1060,9 +1048,6 @@ test("gates Aangan calls and shows development diagnostics after sign-in", async
   await page.getByRole("button", { name: "Start call" }).click();
   await page.getByRole("button", { name: "Mute microphone" }).waitFor();
   await page.getByRole("timer").waitFor();
-  await phoneOption.waitFor({ state: "hidden" });
-  assert.equal(await page.locator(".loan-phone-disclosure").getAttribute("inert"), "");
-  await page.waitForFunction(() => document.querySelector(".loan-phone-disclosure").getBoundingClientRect().height === 0);
   assert.equal(socketUrls[0].search, "");
   assert.deepEqual(controlEvents, []);
   assert.equal(socketUrls.length, 1);
@@ -1152,7 +1137,6 @@ test("gates Aangan calls and shows development diagnostics after sign-in", async
   await page.getByText("About 1 minute left in this demo.").waitFor();
   await page.getByRole("button", { name: "End call" }).click();
   await page.getByRole("button", { name: "Call again" }).waitFor();
-  await phoneOption.waitFor();
   assert.deepEqual(controlEvents, [
     { type: "playback_drained", id: 1 },
     { type: "end" },
