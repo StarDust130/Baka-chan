@@ -1,10 +1,5 @@
-import { DashboardPlaceholder } from "../../../features/dashboard/dashboard-placeholder";
+import { Studio } from "../../../features/dashboard/studio/studio";
 
-export default function AgentsPage() {
-  return (
-    <DashboardPlaceholder
-      title="Agents"
-      description="Agent creation and management will be available here."
-    />
-  );
+export default function Page() {
+  return <Studio mode="agents" />;
 }
