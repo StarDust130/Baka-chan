@@ -1832,19 +1832,24 @@ test("renders Studio template, knowledge and published Playground in Chromium", 
     return route.fulfill({ json: empty ? [] : [{ id: "support", draft, draft_revision: 1 }] });
   });
   let studioRecording;
+  let holdRecording = false;
+  let releaseUpload;
+  const pendingUpload = new Promise((resolve) => { releaseUpload = resolve; });
   await page.route(`**/conversations/${recordingId}/recording?*`, async (route) => {
     studioRecording = route.request().postDataBuffer();
+    if (holdRecording) await pendingUpload;
     await route.fulfill({ json: recordingMetadata(route.request(), "available") });
   });
   let studioPeer;
+  let recordingExpected = true;
   await page.routeWebSocket("**/api/v1/agents/support/versions/1/voice", (socket) => {
     studioPeer = socket;
     socket.onMessage((message) => {
       if (typeof message !== "string") return;
       const event = JSON.parse(message);
       if (event.type === "auth") {
-        assert.equal(event.recording_consent, true);
-        accept(socket, { conversation_id: recordingId, recording_allowed: true });
+        assert.equal(Boolean(event.recording_consent), recordingExpected);
+        accept(socket, { conversation_id: recordingId, recording_allowed: recordingExpected });
         socket.send(tone(660, 0.8));
         send(socket, { type: "transcript", role: "assistant", text: "Returns are accepted within 30 days." });
       }
@@ -1916,6 +1921,28 @@ test("renders Studio template, knowledge and published Playground in Chromium", 
     await page.getByRole("heading", { name: "Conversation ended" }).waitFor();
     await page.getByText("Recording saved", { exact: true }).waitFor();
     assert.ok(studioRecording.length > 0);
+
+    holdRecording = true;
+    await page.getByRole("button", { name: "Start conversation" }).click();
+    await page.getByText("Recording both speakers", { exact: true }).waitFor();
+    await page.waitForFunction(() => Number(document.querySelector(".studio-orb").style.getPropertyValue("--speaker")) > 0);
+    const previousUpload = page.waitForRequest((request) =>
+      request.url().includes(`/conversations/${recordingId}/recording?`),
+    );
+    await page.getByRole("button", { name: "End conversation" }).click();
+    await page.getByRole("heading", { name: "Conversation ended" }).waitFor();
+    const upload = await previousUpload;
+    recordingExpected = false;
+    await page.getByRole("checkbox", { name: /Record both speakers/ }).uncheck();
+    await page.getByRole("button", { name: "Start conversation" }).click();
+    await page.getByText("Returns are accepted within 30 days.").waitFor();
+    releaseUpload();
+    const response = await upload.response();
+    assert.equal(await response.finished(), null);
+    await page.getByRole("button", { name: "End conversation" }).click();
+    await page.getByRole("heading", { name: "Conversation ended" }).waitFor();
+    assert.equal(await page.getByText("Recording saved", { exact: true }).count(), 0);
+
     await page.setViewportSize({ width: 1120, height: 800 });
     empty = true;
     await page.goto(origin + "/studio-fixture?mode=agents");
@@ -1930,6 +1957,7 @@ test("renders Studio template, knowledge and published Playground in Chromium", 
     await savePreview("knowledge-light");
 
   } finally {
+    releaseUpload();
     await page.close();
   }
 });
