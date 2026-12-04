@@ -92,3 +92,37 @@ playback, and analytics entry. In a second call, close the tab during playback
 and verify the API finalizes the disconnected session. A tab closed before
 upload can leave a partial or unavailable recording. Use synthetic details and
 avoid exporting authorization frames from the socket trace.
+
+### Phase 6.2 inbound Exotel acceptance
+
+Use the existing Exotel Voicebot flow restricted to approved, consenting
+testers. Use synthetic customer details. Set these variables in
+`apps/api/.env` and keep the credentials out of shell history and logs.
+
+```dotenv
+EXOTEL_ENABLED=true
+EXOTEL_TEST_ENABLED=false
+EXOTEL_ACCOUNT_SID=<account SID>
+EXOTEL_STREAM_USERNAME=<dedicated stream username>
+EXOTEL_STREAM_PASSWORD=<dedicated strong stream password>
+EXOTEL_SAMPLE_RATE=16000
+EXOTEL_MAX_CONCURRENT_CALLS=1
+EXOTEL_MAX_CALL_DURATION_SECONDS=300
+EMPIRIOLABS_API_KEY=<existing realtime key>
+```
+
+1. From `apps/api`, run `uv run --locked uvicorn baka_chan.main:create_app --factory --host 127.0.0.1 --port 8000 --workers 1 --ws websockets --ws-max-size 140000 --ws-max-queue 8`.
+2. In another terminal run `cloudflared tunnel --url http://127.0.0.1:8000`. Use the assigned HTTPS hostname in the Voicebot URL as follows. Percent-encode reserved characters in the username and password separately.
+   ```text
+   wss://<username>:<password>@<assigned-host>.trycloudflare.com/api/v1/telephony/exotel/voice
+   ```
+3. Set the Voicebot applet to bidirectional streaming at 16 kHz. Place an approved inbound call. Verify the AI demo disclosure, intelligible audio in both directions, and natural speech speed. Interrupt a reply and check that queued stale audio clears. A packet already playing may finish.
+4. Complete a simulated LAP outcome and listen for the entire closing sentence before disconnect. Repeat with a caller hangup during speech and confirm the call slot becomes available. Check the aggregate `exotel.voice.admitted`, `exotel.voice.provider_ready` and `exotel.voice.closed` events.
+5. Disable the endpoint and stop the temporary tunnel when finished.
+
+The concurrency limit is local to one API process and is shared with the echo
+endpoint. The enabled route accepts 16 kHz mono PCM16 and applies a five-minute
+ceiling. The app checks message length after WebSocket receipt, so the server
+frame and queue limits in step 1 also matter. See the
+[AgentStream protocol](https://developer.exotel.com/docs/agentstream/websocket-protocol)
+and the [Voicebot applet setup](https://docs.exotel.com/exotel-agentstream/voicebot-applet).
