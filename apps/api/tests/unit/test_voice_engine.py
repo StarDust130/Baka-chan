@@ -2067,7 +2067,13 @@ async def test_inactivity_waits_for_playback(monkeypatch, channel):
     try:
         opening = str(provider.create_requests[0]["instructions"])
         assert "AI assistant" in opening
-        assert ("what brought them here" in opening) == (channel == "phone")
+
+        if channel == "phone":
+            assert "agree to participate as the demo customer" in opening
+            assert "Do not ask for their real name or why they called" in opening
+        else:
+            assert "speaking with the named customer" in opening
+
         assert engine.state.stage == "identify"
         provider.emit(
             ResponseStarted("opening"),

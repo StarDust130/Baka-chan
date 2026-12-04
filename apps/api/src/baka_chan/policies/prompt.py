@@ -522,8 +522,8 @@ def opening_instructions(
         }.get(definition.language, "")
         if inbound:
             return (
-                f"Speak first now as {definition.name}, the AI Loan Against Property "
-                f"advisor from {definition.company_name or 'the company'}. "
+                f"Speak first now as {definition.name}, an AI assistant and Loan Against "
+                f"Property advisor from {definition.company_name or 'the company'}. "
                 "Welcome the caller, disclose that this is a simulated loan consultation, "
                 "and ask whether they agree to participate as the demo customer. "
                 "Do not ask for their real name or why they called. "
