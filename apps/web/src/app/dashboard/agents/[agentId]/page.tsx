@@ -1,10 +1,18 @@
-import { DashboardPlaceholder } from "../../../../features/dashboard/dashboard-placeholder";
+import { Studio } from "../../../../features/dashboard/studio/studio";
 
-export default function AgentPage() {
+export default async function Page({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ agentId: string }>;
+  searchParams: Promise<{ created?: string }>;
+}) {
+  const { agentId } = await params;
   return (
-    <DashboardPlaceholder
-      title="Agent"
-      description="Agent details will appear here once agent management is available."
+    <Studio
+      mode="builder"
+      agentId={agentId}
+      created={(await searchParams).created === "1"}
     />
   );
 }
