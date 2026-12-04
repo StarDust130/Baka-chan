@@ -209,6 +209,7 @@ class Session:
         clock: Callable[[], float] = monotonic,
         user_id: str | None = None,
         customer_name: str | None = None,
+        channel: Literal["browser", "phone"] = "browser",
     ):
         definition = version.definition.model_copy(deep=True)
         self._policy = resolve_policy(definition, policies)
@@ -232,6 +233,7 @@ class Session:
         self.id: UUID = uuid4()
         self.user_id = user_id
         self.customer_name = customer_name
+        self.channel = channel
         self._clock = clock
         self._deadline = clock() + definition.max_session_seconds
         self._state = self._policy.start(definition)
@@ -273,7 +275,10 @@ class Session:
         return max(0, self._deadline - self._clock())
 
     def close(
-        self, reason: Literal["cancelled", "timeout", "disconnect", "limit", "failure"]
+        self,
+        reason: Literal[
+            "cancelled", "timeout", "disconnect", "limit", "failure", "inactivity"
+        ],
     ) -> None:
         if self.end_reason is None:
             self.end_reason = reason
