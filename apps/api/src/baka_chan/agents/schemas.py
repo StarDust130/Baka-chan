@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -37,6 +38,12 @@ class AgentDefinition(DefinitionModel):
     company_name: Name | None = None
     objective: Name | None = None
     instructions: Text
+    description: Name | None = None
+    role: Name | None = None
+    personality: Name | None = None
+    greeting: Text | None = None
+    conversation_guidance: Text | None = None
+    timezone: Name = "UTC"
     gender: Name | None = None
     language: Annotated[
         str,
@@ -44,7 +51,7 @@ class AgentDefinition(DefinitionModel):
     ] = "en"
     model_provider: Key | None = None
     model: Key | None = None
-    voice: Key | None = None
+    voice: Name | None = None
     knowledge_revision: Key | None = None
     allowed_tools: list[Key] = Field(default_factory=list, max_length=32)
     structured_fields: list[StructuredField] = Field(
@@ -56,6 +63,10 @@ class AgentDefinition(DefinitionModel):
 
     @model_validator(mode="after")
     def validate_definition(self) -> "AgentDefinition":
+        try:
+            ZoneInfo(self.timezone)
+        except (ValueError, ZoneInfoNotFoundError) as exc:
+            raise ValueError("Use a valid IANA timezone") from exc
         if (self.model_provider is None) != (self.model is None) or (
             self.voice is not None and self.model is None
         ):
