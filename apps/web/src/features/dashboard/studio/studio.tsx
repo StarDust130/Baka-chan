@@ -4,6 +4,8 @@ import { useAuth } from "@clerk/nextjs";
 import Image from "next/image";
 import {
   ArrowDownToLine,
+  Pencil,
+  Play,
   ArrowRight,
   AudioLines,
   BookOpen,
@@ -14,7 +16,13 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   VoiceConnection,
   type VoiceActivity,
@@ -75,7 +83,7 @@ type Agent = {
   draft_revision: number;
   updated_at: string;
 };
-type Version = { version: number; definition: Definition };
+type Version = { agent_id: string; version: number; definition: Definition };
 type Source = { source: string; text: string };
 type Voice = { name: string; description: string; preview_url?: string };
 type Mode = "agents" | "builder" | "knowledge" | "playground";
@@ -175,7 +183,7 @@ function WorkspaceStudio({
   const followTranscript = useRef(true);
   const [hasNewTranscript, setHasNewTranscript] = useState(false);
   const quotaDialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const viewport = transcriptViewport.current;
     if (!viewport || !transcript.length) return;
     if (followTranscript.current) {
@@ -214,22 +222,18 @@ function WorkspaceStudio({
     [getToken],
   );
   const refresh = useCallback(async () => {
-    const [list, count] = await Promise.all([
-      request<Agent[]>("/agents?limit=100"),
-      request<{ used: number; limit: number }>("/agents/usage"),
-    ]);
-    const entries = await Promise.all(
-      list.map(
-        async (item) =>
-          [
-            item.id,
-            await request<Version[]>("/agents/" + item.id + "/versions"),
-          ] as const,
-      ),
-    );
+    const overview = await request<{
+      agents: Agent[];
+      versions: Version[];
+      usage: { used: number; limit: number };
+    }>("/agents/overview");
+    const list = overview.agents;
+    const byAgent: Record<string, Version[]> = {};
+    for (const item of overview.versions) {
+      (byAgent[item.agent_id] ??= []).push(item);
+    }
     setAgents(list);
-    setUsage(count);
-    const byAgent = Object.fromEntries(entries);
+    setUsage(overview.usage);
     setVersions(byAgent);
     if (mode === "playground") {
       const playable = list.filter((item) => byAgent[item.id]?.length);
@@ -583,8 +587,24 @@ function WorkspaceStudio({
         {mode === "builder" && <Link href="/dashboard/agents">All agents</Link>}
       </header>
       {!loaded && (
-        <div className="studio-loading" role="status">
-          <span /> Loading workspace…
+        <div
+          className="studio-skeleton"
+          role="status"
+          aria-label="Loading workspace"
+        >
+          <div className="studio-skeleton__hero">
+            <i />
+            <div>
+              <i />
+              <i />
+              <i />
+            </div>
+          </div>
+          <div className="studio-skeleton__grid">
+            <i />
+            <i />
+          </div>
+          <i className="studio-skeleton__bar" />
         </div>
       )}
       {error && (
@@ -711,14 +731,29 @@ function WorkspaceStudio({
                     {item.draft.knowledge_revision
                       ? "Knowledge attached"
                       : "No knowledge"}{" "}
-                    · Updated {new Date(item.updated_at).toLocaleDateString()}
+                    {item.updated_at &&
+                      !Number.isNaN(Date.parse(item.updated_at)) && (
+                        <>
+                          {" "}
+                          · Updated{" "}
+                          {new Date(item.updated_at).toLocaleDateString()}
+                        </>
+                      )}
                   </p>
                 </div>
-                <div className="studio-actions">
-                  <Link href={"/dashboard/agents/" + item.id}>Edit</Link>
+                <div className="studio-actions studio-agent__actions">
+                  <Link
+                    className="studio-agent__edit"
+                    href={"/dashboard/agents/" + item.id}
+                  >
+                    <Pencil size={15} aria-hidden="true" /> Edit agent
+                  </Link>
                   {live && (
-                    <Link href={"/dashboard/playground?agent=" + item.id}>
-                      Test
+                    <Link
+                      className="studio-agent__test"
+                      href={"/dashboard/playground?agent=" + item.id}
+                    >
+                      <Play size={15} aria-hidden="true" /> Try a call
                     </Link>
                   )}
                   <button
@@ -792,15 +827,22 @@ function WorkspaceStudio({
               </div>
             </section>
           )}
-          <aside className="studio-roadmap">
-            <span className="studio-icon" aria-hidden="true">
-              ☎️
-            </span>
-            <div>
-              <h2>Connect a phone number</h2>
-              <p>Let callers reach your agent over the phone.</p>
+          <aside className="studio-connect">
+            <div className="studio-connect__copy">
+              <span className="studio-tag">Coming soon</span>
+              <h2>
+                Meet your callers on the phone{" "}
+                <span aria-hidden="true">✨</span>
+              </h2>
+              <p>
+                Give your agent a number and welcome conversations beyond the
+                browser.
+              </p>
             </div>
-            <span className="studio-tag">Coming soon</span>
+            <StudioArt
+              gif="Animated Lighthouse Beam Loop"
+              still="mascot-waving"
+            />
           </aside>
           {usage && (
             <footer className="studio-capacity">
@@ -1105,6 +1147,24 @@ function WorkspaceStudio({
             </section>
           )}
           {agent && (
+            <div className="studio-knowledge-intro">
+              <div>
+                <span className="studio-eyebrow">YOUR AGENT&apos;S LIBRARY</span>
+                <h2>
+                  Good answers start here <span aria-hidden="true">✨</span>
+                </h2>
+                <p>
+                  Give {agent.draft.name} the information it needs to help with
+                  confidence.
+                </p>
+              </div>
+              <StudioArt
+                gif="Animated Knowledge Upload and Organization-2"
+                still="mascot-confident"
+              />
+            </div>
+          )}
+          {agent && (
             <div className="studio-columns studio-library-layout">
               <section className="studio-panel studio-library">
                 <header className="studio-panel-heading">
@@ -1128,7 +1188,10 @@ function WorkspaceStudio({
                     <ArrowDownToLine size={22} aria-hidden="true" />
                   </span>
                   <strong>Drop your document here</strong>
-                  <span>or choose a file from your device</span>
+                  <span>PDF, Markdown or text · up to 2 MB</span>
+                  <span className="studio-upload-button">
+                    Browse files <ArrowRight size={14} aria-hidden="true" />
+                  </span>
                   <input
                     type="file"
                     accept=".pdf,.md,.txt"
@@ -1147,12 +1210,25 @@ function WorkspaceStudio({
                     Draft knowledge. Publish the agent to use these sources.
                   </p>
                 )}
-                {!documents.length && <p>No attached sources.</p>}
+                {!documents.length && (
+                  <div className="studio-sources-empty">
+                    <span aria-hidden="true">📚</span>
+                    <div>
+                      <strong>Your library is ready</strong>
+                      <p>Add a document or a note to get started.</p>
+                    </div>
+                  </div>
+                )}
                 {documents.map((doc) => (
                   <div className="studio-source" key={doc.source}>
-                    <span>
-                      <FileText size={15} aria-hidden="true" /> {doc.source} ·
-                      Ready
+                    <span className="studio-source__name">
+                      <span className="studio-source__icon">
+                        <FileText size={16} aria-hidden="true" />
+                      </span>
+                      <span>
+                        <strong>{doc.source}</strong>
+                        <small>Ready to use</small>
+                      </span>
                     </span>
                     <div className="studio-actions">
                       <button
@@ -1212,6 +1288,7 @@ function WorkspaceStudio({
                   <input
                     required
                     maxLength={120}
+                    placeholder="e.g. Returns policy"
                     value={source}
                     onChange={(event) => setSource(event.target.value)}
                   />
@@ -1221,15 +1298,16 @@ function WorkspaceStudio({
                   <textarea
                     required
                     maxLength={32000}
+                    placeholder="Add the details your agent should know…"
                     value={body}
                     onChange={(event) => setBody(event.target.value)}
                   />
                 </label>
                 <button
-                  className="btn"
+                  className="btn studio-context-save"
                   disabled={Boolean(busy) || Boolean(pin && loadedPin !== pin)}
                 >
-                  Save source
+                  Save source <ArrowRight size={15} aria-hidden="true" />
                 </button>
               </form>
             </div>
@@ -1286,6 +1364,23 @@ function WorkspaceStudio({
               </label>
             </div>
           )}
+          <div className="studio-play-intro">
+            <div>
+              <span className="studio-eyebrow">YOUR VOICE STUDIO</span>
+              <h2>
+                Let’s bring {sessionLabel || "your agent"} to life{" "}
+                <span aria-hidden="true">🎙️</span>
+              </h2>
+              <p>
+                Start a conversation, listen, and see how it responds in real
+                time.
+              </p>
+            </div>
+            <StudioArt
+              gif="ChatGPT GIF Dec 4, 2026, 04_34_36 PM-6"
+              still="daimon-mascot"
+            />
+          </div>
           <div className="studio-columns studio-play-layout">
             <section className="studio-panel studio-call" data-phase={phase}>
               <div className="studio-call__meta">
@@ -1415,6 +1510,9 @@ function WorkspaceStudio({
               <div
                 className="studio-transcript__scroll"
                 ref={transcriptViewport}
+                role="region"
+                aria-label="Conversation transcript"
+                tabIndex={0}
                 onScroll={(event) => {
                   const element = event.currentTarget;
                   const nearBottom =
@@ -1434,7 +1532,7 @@ function WorkspaceStudio({
                       </span>
                     ) : (
                       <StudioArt
-                        gif="Animated Neon Audio Playground Stickers-4"
+                        gif="ChatGPT GIF Dec 4, 2026, 04_34_23 PM-2"
                         still="mascot-hovering"
                       />
                     )}
@@ -1466,7 +1564,11 @@ function WorkspaceStudio({
                     setHasNewTranscript(false);
                     transcriptViewport.current?.scrollTo({
                       top: transcriptViewport.current.scrollHeight,
-                      behavior: "smooth",
+                      behavior: window.matchMedia(
+                        "(prefers-reduced-motion: reduce)",
+                      ).matches
+                        ? "instant"
+                        : "smooth",
                     });
                   }}
                 >
@@ -1483,6 +1585,24 @@ function WorkspaceStudio({
               )}
             </section>
           </div>
+          {!active && (
+            <div className="studio-play-tips">
+              <span aria-hidden="true">💡</span>
+              <div>
+                <strong>Make it your own</strong>
+                <p>
+                  Ask a question from your knowledge base or try a customer
+                  scenario. Edit the agent whenever you want to refine its
+                  answers.
+                </p>
+              </div>
+              {agent && (
+                <Link href={"/dashboard/agents/" + agent.id}>
+                  Edit agent <ArrowRight size={15} aria-hidden="true" />
+                </Link>
+              )}
+            </div>
+          )}
           <dialog
             className="studio-quota"
             ref={quotaDialog}

@@ -221,8 +221,8 @@ before(async () => {
   const studioArtwork = new Map(await Promise.all([
     "/gif/dashboard-gif/start-from-scratch.gif", "/gif/dashboard-gif/business-faq.gif",
     "/gif/dashboard-gif/Animated Voice AI Agent Dashboard-1.gif", "/gif/dashboard-gif/happy-robot.gif",
-    "/gif/dashboard-gif/Neon Agent Orbit Animation.gif",
-    "/gif/dashboard-gif/Animated Knowledge Stack with Glowing Ideas-3.gif", "/gif/dashboard-gif/Animated Neon Audio Playground Stickers-4.gif",
+    "/gif/dashboard-gif/Neon Agent Orbit Animation.gif", "/gif/dashboard-gif/Animated Lighthouse Beam Loop.gif",
+    "/gif/dashboard-gif/Animated Knowledge Upload and Organization-2.gif", "/gif/dashboard-gif/Animated Knowledge Stack with Glowing Ideas-3.gif", "/gif/dashboard-gif/Animated Neon Audio Playground Stickers-4.gif",
     "/artwork/characters/mascot-hovering.png",
     "/gif/dashboard-gif/customer-support.gif", "/gif/dashboard-gif/sales-discovery.gif", "/gif/dashboard-gif/appointment-assistant.gif",
     "/artwork/characters/mascot-waving.png",
@@ -1812,7 +1812,7 @@ test("renders Studio template, knowledge and published Playground in Chromium", 
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const draft = { name: "Support desk", instructions: "Use the store policy.", language: "en", allowed_tools: [], knowledge_revision: "policy" };
   let created;
-  let empty = false;
+  let empty = true;
   await page.route(/\/api\/v1\/agents(?:[/?]|$)/, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/publish")) return route.fulfill({ json: { version: 1, definition: draft } });
@@ -1820,6 +1820,11 @@ test("renders Studio template, knowledge and published Playground in Chromium", 
       created = route.request().postDataJSON();
       return route.fulfill({ json: { id: "support", draft: created }, status: 201 });
     }
+    if (path.endsWith("/overview")) return route.fulfill({ json: {
+      agents: empty ? [] : [{ id: "support", draft, draft_revision: 1, updated_at: "2026-12-04T10:00:00Z" }],
+      versions: empty ? [] : [{ agent_id: "support", version: 1, definition: draft }],
+      usage: { used: empty ? 0 : 1, limit: 1 },
+    } });
     if (path.endsWith("/usage")) return route.fulfill({ json: { used: 0, limit: 1 } });
     if (path.endsWith("/versions")) return route.fulfill({ json: [{ version: 1, definition: draft }] });
     if (path.endsWith("/knowledge/policy")) return route.fulfill({ json: { documents: [{ source: "Returns.txt", text: "Returns within 30 days." }] } });
@@ -1869,6 +1874,7 @@ test("renders Studio template, knowledge and published Playground in Chromium", 
     await page.getByRole("button", { name: "Create draft" }).click();
     await page.waitForURL(/dashboard\/knowledge\?agent=support&setup=1$/);
     assert.equal(created.name, "Support desk");
+    empty = false;
     await page.goto(origin + "/studio-fixture?mode=knowledge&agent=support&setup=1");
     await page.getByText("Support desk is ready to learn").waitFor();
     await page.getByRole("button", { name: "Publish and continue" }).click();
@@ -1878,7 +1884,8 @@ test("renders Studio template, knowledge and published Playground in Chromium", 
     await page.getByRole("heading", { name: "Keep building" }).waitFor();
     await savePreview("agents-populated");
     await page.goto(origin + "/studio-fixture?mode=knowledge&agent=support");
-    await page.getByText("Returns.txt · Ready").waitFor();
+    await page.getByText("Returns.txt", { exact: true }).waitFor();
+    await savePreview("knowledge-populated");
     await page.goto(origin + "/studio-fixture?mode=playground&agent=support");
     await page.getByRole("button", { name: "Start conversation" }).waitFor();
     assert.equal(await page.getByLabel("Published version").inputValue(), "1");

@@ -37,6 +37,14 @@ async def test_crud_and_organization_isolation(client: httpx.AsyncClient) -> Non
         await client.post(f"{url}/publish", json=revision, headers=ALICE)
     ).status_code == 200
     assert (await client.get(AGENTS, headers=BOB)).json() == []
+    overview = (await client.get(f"{AGENTS}/overview", headers=ALICE)).json()
+    assert [agent["id"] for agent in overview["agents"]] == [agent_id]
+    assert overview["versions"][0]["agent_id"] == agent_id
+    assert overview["usage"]["used"] == 1
+    assert (await client.get(f"{AGENTS}/overview", headers=BOB)).json()[
+        "versions"
+    ] == []
+
     member = {"Authorization": "Bearer member"}
     assert (await client.get(url, headers=member)).status_code == 200
     assert (await client.delete(url, headers=member)).status_code == 403

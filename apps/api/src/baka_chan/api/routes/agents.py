@@ -73,6 +73,47 @@ async def agent_usage(request: Request, access: Organization, session: Session):
     }
 
 
+@router.get("/overview")
+async def agent_overview(request: Request, access: Organization, session: Session):
+    agents = list(
+        await session.scalars(
+            active_agents(access.organization_id)
+            .order_by(Agent.created_at.desc(), Agent.id)
+            .limit(100)
+        )
+    )
+    ids = [agent.id for agent in agents]
+    versions = []
+    if ids:
+        versions = list(
+            await session.scalars(
+                select(AgentVersion)
+                .where(
+                    AgentVersion.organization_id == access.organization_id,
+                    AgentVersion.agent_id.in_(ids),
+                )
+                .order_by(AgentVersion.agent_id, AgentVersion.version.desc())
+            )
+        )
+    return {
+        "agents": [
+            AgentRead.model_validate(agent).model_dump(mode="json") for agent in agents
+        ],
+        "versions": [
+            VersionRead.model_validate(version).model_dump(mode="json")
+            for version in versions
+        ],
+        "usage": {
+            "used": await session.scalar(
+                select(func.count()).select_from(
+                    active_agents(access.organization_id).subquery()
+                )
+            ),
+            "limit": request.app.state.settings.max_agents_per_organization,
+        },
+    }
+
+
 @router.post("", status_code=201, response_model=AgentRead)
 async def create_agent(
     body: AgentDefinition, request: Request, access: ManageAgents, session: Session
