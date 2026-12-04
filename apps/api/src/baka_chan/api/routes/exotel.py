@@ -9,6 +9,7 @@ import re
 from uuid import uuid4
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from pydantic import SecretStr
 
 router = APIRouter()
 
@@ -55,11 +56,13 @@ def valid_id(value: object) -> bool:
     return isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value))
 
 
-def authorized(socket: WebSocket) -> bool:
+def authorized(socket: WebSocket, *, branch_password: SecretStr | None = None) -> bool:
     settings = socket.app.state.settings
     username, password = (
         settings.exotel_stream_username,
-        settings.exotel_stream_password,
+        branch_password
+        if branch_password is not None
+        else settings.exotel_stream_password,
     )
     if username is None or password is None or settings.exotel_account_sid is None:
         return False
