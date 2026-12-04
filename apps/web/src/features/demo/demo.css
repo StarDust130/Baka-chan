@@ -497,3 +497,71 @@
 .loan-saved-note__actions { display: flex; flex-wrap: wrap; gap: 0.875rem; margin-top: 0.75rem; font-size: 0.875rem; }
 .loan-saved-note__actions a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 0.2em; }
 .loan-saved-note__actions button { margin-inline-start: auto; color: var(--text-secondary); }
+
+.loan-phone-disclosure {
+  display: grid;
+  grid-template-rows: 1fr;
+  width: min(100%, 390px);
+  opacity: 1;
+  transition: grid-template-rows 220ms ease, opacity 160ms ease, visibility 0s;
+}
+.loan-phone-disclosure[data-visible="false"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition-delay: 0s, 0s, 220ms;
+  pointer-events: none;
+}
+.loan-phone-disclosure__clip { min-height: 0; overflow: hidden; }
+.loan-phone-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-top: 20px;
+  padding: 14px 3px 3px;
+  border-top: 1px solid var(--line);
+  text-align: start;
+}
+.loan-phone-option__number { display: grid; gap: 3px; }
+.loan-phone-option__number h2 {
+  font-size: .82rem;
+  font-weight: 600;
+  letter-spacing: -.015em;
+}
+.loan-phone-option__number > span {
+  color: var(--text-secondary);
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+  user-select: all;
+}
+.loan-phone-option__actions { display: flex; align-items: center; gap: 5px; }
+.loan-phone-option__actions :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  min-width: 44px;
+  padding-inline: 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: .78rem;
+}
+.loan-phone-option__actions .loan-phone-option__dial {
+  border: 1px solid var(--line);
+  color: var(--fg);
+  font-weight: 550;
+}
+.loan-phone-option__actions :is(a, button):hover {
+  color: var(--accent-text);
+  background: var(--surface);
+}
+.loan-phone-option__actions :is(a, button):focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .loan-phone-disclosure { transition: none; }
+}
