@@ -35,6 +35,7 @@ from baka_chan.api.dependencies import (
     verify_clerk_user,
 )
 from baka_chan.api.routes.agents import get_pinned_index, get_published_version
+from baka_chan.api.routes.browser_transport import BrowserTransport
 from baka_chan.core.config import Settings
 from baka_chan.core.exceptions import DependencyUnavailable
 from baka_chan.engine.session import Session
@@ -45,7 +46,7 @@ from baka_chan.policies.lap import lap_definition
 from baka_chan.policies.registry import POLICIES
 from baka_chan.voice.capture import ConversationCapture
 from baka_chan.voice.empirio import QWEN, USAGE_FIELDS, run_voice
-from baka_chan.voice.protocol import VoiceError
+from baka_chan.voice.protocol import TransportClosed, VoiceError
 from baka_chan.voice.voices import (
     DEFAULT_QWEN_VOICE,
     QWEN_VOICE_NAMES,
@@ -748,7 +749,7 @@ async def serve_voice(
                                 ),
                             )
                             await run_voice(
-                                authenticated_socket,
+                                BrowserTransport(authenticated_socket),
                                 engine,
                                 snapshot.definition,
                                 settings,
@@ -768,10 +769,12 @@ async def serve_voice(
                             )
                         else:
                             await run_voice(
-                                PublicVoiceSocket(
-                                    socket,
-                                    engine.id,
-                                    diagnostics=settings.app_env == "development",
+                                BrowserTransport(
+                                    PublicVoiceSocket(
+                                        socket,
+                                        engine.id,
+                                        diagnostics=settings.app_env == "development",
+                                    )
                                 ),
                                 engine,
                                 snapshot.definition,
@@ -779,7 +782,7 @@ async def serve_voice(
                                 voice_override=voice_override,
                                 public_demo=public,
                             )
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, TransportClosed):
         pass
     except HTTPException as exc:
         close_code, code = WS_ERRORS.get(exc.status_code, WS_ERRORS[503])
