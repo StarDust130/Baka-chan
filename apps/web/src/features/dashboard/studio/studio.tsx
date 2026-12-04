@@ -308,7 +308,11 @@ function WorkspaceStudio({
     };
   }, [mode, pin, request, selected]);
 
-  useEffect(() => () => call.current?.dispose(), [orgId]);
+  useEffect(() => () => {
+    const connection = call.current;
+    call.current = null;
+    connection?.dispose();
+  }, [orgId]);
   useEffect(() => {
     if (status !== "ready") return;
     const timer = window.setInterval(
@@ -440,8 +444,7 @@ function WorkspaceStudio({
   }
 
   function startCall() {
-    if (!agent || !version || active) return;
-    call.current?.dispose();
+    if (!agent || !version || call.current?.active) return;
     setError("");
     followTranscript.current = true;
     setHasNewTranscript(false);
@@ -457,7 +460,9 @@ function WorkspaceStudio({
       status: setStatus,
       activity: setActivity,
       connectionQuality: setQuality,
-      recordingStatus: setRecording,
+      recordingStatus: (status) => {
+        if (call.current === connection) setRecording(status);
+      },
       levels: (microphone, output) => {
         orbMeter.current?.style.setProperty("--mic", String(microphone));
         orbMeter.current?.style.setProperty("--speaker", String(output));
