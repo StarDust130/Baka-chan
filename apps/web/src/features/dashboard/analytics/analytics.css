@@ -518,3 +518,206 @@
     transition: none !important;
   }
 }
+
+
+
+/* Analytics — compact metric typography */
+
+.an-page .an-reading {
+  gap: 0.45rem;
+  align-content: start;
+}
+
+.an-page .an-reading dt {
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.an-page .an-reading > dd:not(.an-reading-note) {
+  font-size: clamp(1.5rem, 2.4vw, 2rem);
+  font-weight: 620;
+  line-height: 1.2;
+  letter-spacing: -0.045em;
+  color: var(--fg);
+}
+
+.an-page .an-reading > dd.an-reading-note {
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 1.6;
+  letter-spacing: normal;
+  color: var(--text-secondary);
+  overflow-wrap: break-word;
+  margin-top: 0.15rem;
+}
+
+.an-page .an-response-overview {
+  max-width: 32rem;
+  margin-bottom: 1.5rem;
+}
+
+.an-page .an-response-overview .an-reading > dd:not(.an-reading-note),
+.an-page .an-operations .an-reading > dd:not(.an-reading-note) {
+  font-size: 1.65rem;
+}
+
+.an-page .an-panel {
+  padding: clamp(1rem, 2vw, 1.5rem);
+}
+
+.an-page .an-panel-head {
+  margin-bottom: 1.25rem;
+}
+
+.an-page .an-panel-head h2 {
+  font-size: 1.05rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+.an-page .an-panel-head p {
+  font-size: 0.78rem;
+  line-height: 1.6;
+}
+
+.an-page .an-call-tools {
+  padding-top: 1rem;
+  border-top: 1px solid var(--dashboard-line);
+}
+
+/* Responsive analytics */
+
+@media (max-width: 768px) {
+  .an-page .an-operations,
+  .an-page .an-overview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 1.5rem;
+  }
+
+  .an-page .an-operations .an-reading:nth-child(odd),
+  .an-page .an-overview .an-reading:nth-child(odd) {
+    border-inline-start: 0;
+    padding-inline-start: 0;
+  }
+}
+
+@media (max-width: 420px) {
+  .an-page .an-operations {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+
+  .an-page .an-operations .an-reading {
+    border-inline-start: 0;
+    border-bottom: 1px solid var(--dashboard-line);
+    padding: 0 0 1rem;
+  }
+
+  .an-page .an-operations .an-reading:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+}
+
+/* Analytics — date range and refresh controls */
+
+.an-page .an-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.an-page .an-actions .an-control {
+  min-height: 40px;
+  border: 1px solid var(--dashboard-line);
+  border-radius: 8px;
+  background: var(--dashboard-control-surface);
+  font-size: 13px;
+  font-weight: 500;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+.an-page .an-range {
+  position: relative;
+  padding: 0;
+  gap: 0;
+  min-width: 156px;
+}
+
+.an-page .an-range > svg {
+  position: absolute;
+  left: 12px;
+  width: 15px;
+  height: 15px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.an-page .an-range select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  min-height: 38px;
+  padding: 0 34px 0 36px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.an-page .an-range::after {
+  content: "";
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--text-secondary);
+  border-bottom: 1.5px solid var(--text-secondary);
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+
+.an-page .an-range select option {
+  background: var(--dashboard-card-surface);
+  color: var(--fg);
+}
+
+.an-page .an-actions .an-control:hover:not(:disabled) {
+  background: var(--dashboard-hover-surface);
+  border-color: var(--line-strong);
+}
+
+.an-page .an-actions button.an-control {
+  padding-inline: 14px;
+  justify-content: center;
+  gap: 8px;
+}
+
+.an-page .an-actions button svg {
+  width: 15px;
+  height: 15px;
+}
+
+@media (max-width: 480px) {
+  .an-page .an-actions {
+    width: 100%;
+  }
+
+  .an-page .an-range {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .an-page .an-actions .an-control {
+    min-height: 44px;
+  }
+
+  .an-page .an-range select {
+    min-height: 42px;
+  }
+}
