@@ -447,54 +447,58 @@ The adapter accepts the verified 16 kHz Voicebot PCM profile. See the [local acc
 
 **Goal:** Make telephone conversations natural and reliable.
 
-- [ ] Inbound-specific agent greeting
-- [ ] AI identity disclosure
-- [ ] Recording consent handling
-- [ ] Caller context initialization
-- [ ] Realtime speech detection
-- [ ] Barge-in and interruption handling
-- [ ] Provider playback cancellation
-- [ ] Playback acknowledgement correlation
-- [ ] Silence handling
-- [ ] Customer hangup detection
-- [ ] Automatic agent hangup
-- [ ] Maximum call duration
-- [ ] Connection timeout handling
-- [ ] Provider failure handling
-- [ ] Graceful terminal response playback
-- [ ] Session resource cleanup
+- [x] Inbound-specific agent greeting
+- [x] AI identity disclosure
+- [x] Recording consent handling
+- [x] Caller context initialization
+- [x] Realtime speech detection
+- [x] Barge-in and interruption handling
+- [x] Provider playback cancellation
+- [x] Playback acknowledgement correlation
+- [x] Silence handling
+- [x] Customer hangup detection
+- [x] Automatic agent hangup
+- [x] Maximum call duration
+- [x] Connection timeout handling
+- [x] Provider failure handling
+- [x] Graceful terminal response playback
+- [x] Session resource cleanup
 
-Inbound callers must not be treated as previously verified customers merely because they dialed the agent's number.
+Inbound callers begin at identity verification after their purpose is understood.
+
+- [ ] Live acceptance of the inbound greeting and inactivity handling
 
 ### Phase 6.4 — Telephone Persistence & Recordings
 
 **Goal:** Store telephone conversations alongside existing browser conversations.
 
-- [ ] Conversation channel field
-- [ ] Browser and phone channel values
-- [ ] Provider call identifier
-- [ ] Provider stream identifier
-- [ ] Masked caller phone number
-- [ ] Call direction
-- [ ] Call lifecycle status
-- [ ] Call start, connection and end timestamps
-- [ ] Structured conversation outcomes
-- [ ] Caller and agent transcripts
-- [ ] Customer information
-- [ ] Tool execution events
-- [ ] Response latency metrics
-- [ ] Consent-aware recording collection
-- [ ] Authorized provider recording retrieval
-- [ ] Private Supabase recording storage
-- [ ] Recording availability status
-- [ ] Idempotent callback processing
-- [ ] Duplicate conversation prevention
-- [ ] Organization and agent ownership enforcement
-- [ ] Backward-compatible database migrations
+- [x] Conversation channel field
+- [x] Browser and phone channel values
+- [x] Provider call identifier
+- [x] Provider stream identifier
+- [x] Masked caller phone number
+- [x] Call direction
+- [x] Call lifecycle status
+- [x] Call start, connection and end timestamps
+- [x] Structured conversation outcomes
+- [x] Caller and agent transcripts
+- [x] Customer information
+- [x] Tool execution events
+- [x] Response latency metrics
+- [x] Consent-aware recording collection
+- [x] Authorized provider recording retrieval
+- [x] Private Supabase recording storage
+- [x] Recording availability status
+- [x] Idempotent callback processing
+- [x] Duplicate conversation prevention
+- [x] Organization and agent ownership enforcement
+- [x] Backward-compatible database migrations
 
 Phone recordings are collected through the telephone integration rather than browser MediaRecorder.
 
 Raw caller identifiers and recording URLs must never be exposed publicly.
+
+- [ ] Verify the live IVR branches, Exotel recording entitlement and private playback
 
 ### Phase 6.5 — Multi-Channel Demo UI
 
@@ -513,13 +517,13 @@ Existing route:
 
 #### Phone Call
 
-- [ ] Browser / Phone channel selector
-- [ ] Display configured Exotel number
-- [ ] Click-to-call action
-- [ ] Copy number action
+- [x] Show a secondary phone option below the browser controls while the browser call is idle or finished
+- [x] Display configured Exotel number
+- [x] Click-to-call action
+- [x] Copy number action
 - [ ] Explain trial PIN requirements
 - [ ] Clear inbound calling instructions
-- [ ] Mobile-friendly layout
+- [x] Mobile-friendly layout
 - [ ] Feature availability and error states
 - [ ] Recording disclosure
 - [ ] Controlled tester access
