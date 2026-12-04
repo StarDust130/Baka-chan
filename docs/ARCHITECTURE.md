@@ -84,3 +84,19 @@ Map validation, auth, authorization, missing resources, conflicts, rate limits, 
 ## Deployment intent
 
 Heroku API process with explicit entrypoint, graceful shutdown and release migrations; Vercel frontend directly connects to public TLS backend; Supabase regional choice close to backend where feasible. Use separate dev/demo environments, auth, least privilege, explicit origin allowlist, HTTPS/WSS, secret rotation. Configure monitoring and spending limits. Confirm real hosting plans and quotas before deployment; no hosting or call capability has been validated in this documentation pass.
+
+### Inbound telephone history and recording import
+
+Exotel and browser transports share the voice runtime. The inbound phone
+context prompts for why the caller contacted Asha before the simulated loan
+flow starts. Both transports use the same policy engine and recording
+playback receipts. Phone inactivity begins after acknowledged playback, with
+one contextual follow-up before the runtime can end the silent session.
+
+With a configured dashboard owner, the Exotel route reserves a conversation
+row before opening the AI connection. The existing capture worker saves
+snapshots and final outcomes. A lifespan task claims consented, ended phone
+rows in PostgreSQL and imports recordings independently of the call. A
+durable lease, bounded attempts, and content-addressed Storage uploads allow
+recovery after process interruption. Browser and phone history, analytics,
+and signed playback use the same owner-scoped API and dashboard.
