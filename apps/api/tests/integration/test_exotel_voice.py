@@ -2,6 +2,7 @@ import asyncio
 import base64
 import struct
 from typing import cast
+from uuid import uuid4
 
 import pytest
 from fastapi import WebSocket, WebSocketDisconnect
@@ -32,7 +33,7 @@ def client(app):
         yield client
 
 
-def start(ws, *, rate=16000, account="account"):
+def start(ws, *, rate=16000, account="account", call_sid="call"):
     ws.send_json({"event": "connected"})
     ws.send_json(
         {
@@ -41,7 +42,7 @@ def start(ws, *, rate=16000, account="account"):
             "start": {
                 "stream_sid": "stream",
                 "account_sid": account,
-                "call_sid": "call",
+                "call_sid": call_sid,
                 "media_format": {
                     "encoding": "base64",
                     "sample_rate": rate,
@@ -243,3 +244,66 @@ def test_delayed_playback_credits_allow_long_responses(client, monkeypatch):
                 batch.clear()
         send(ws, "mark", mark=ws.receive_json()["mark"])
         assert ws.receive()["code"] == 1000
+
+
+def test_recorded_branch_rejects_normal_stream_credentials(client, app):
+    app.state.settings.exotel_owner_user_id = "user_owner"
+    app.state.settings.exotel_owner_organization_id = "org_team"
+    app.state.settings.exotel_consent_stream_password = SecretStr("separate")
+    app.state.settings.exotel_consent_disclosure_version = "v1"
+    with (
+        pytest.raises(WebSocketDisconnect),
+        client.websocket_connect(f"{PATH}/recorded", headers=AUTH),
+    ):
+        pass
+
+
+@pytest.mark.postgres
+def test_phone_route_captures_partial_call_and_rejects_duplicate(
+    client, app, monkeypatch
+):
+    from threading import Event
+
+    ready = Event()
+
+    async def voice(transport, engine, definition, settings, *, capture):
+        assert engine.user_id is None and engine.channel == "phone"
+        await transport.notify("ready")
+        capture(
+            "capture_transcript",
+            {"id": "utterance", "speaker": "user", "text": "Hello"},
+        )
+        ready.set()
+        assert isinstance(await transport.receive(), TransportDisconnected)
+
+    call_sid = f"CA{uuid4().hex}"
+    settings = app.state.settings
+    settings.exotel_owner_user_id = "user_owner"
+    settings.exotel_owner_organization_id = "org_team"
+    monkeypatch.setattr(exotel_voice, "run_voice", voice)
+    with client.websocket_connect(PATH, headers=AUTH) as ws:
+        start(ws, call_sid=call_sid)
+        assert ready.wait(3)
+        send(ws, "stop", stop={"account_sid": "account", "call_sid": call_sid})
+        assert ws.receive()["code"] == 1000
+    with client.websocket_connect(PATH, headers=AUTH) as ws:
+        start(ws, call_sid=call_sid)
+        assert ws.receive()["code"] == 1008
+
+    async def check():
+        from sqlalchemy import select
+
+        from baka_chan.persistence.models import ConversationRecord as Record
+
+        async with app.state.sessions() as db:
+            row = await db.scalar(
+                select(Record).where(Record.provider_call_sid == call_sid)
+            )
+            assert row is not None
+            assert (
+                row.status == "disconnected" and row.termination_reason == "caller_stop"
+            )
+            assert row.transcripts[0]["text"] == "Hello"
+            assert row.recording_status == "unavailable" and not row.recording_consented
+
+    client.portal.call(check)
