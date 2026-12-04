@@ -94,10 +94,24 @@ async def test_history_scopes_conversations_and_finalization_is_idempotent(
     assert data["outcome"] == {"qualified": False}
     assert data["duration_ms"] == 6000
     assert data["recording_status"] == "unavailable"
+    await start(app, age=timedelta(minutes=1), consent=False)
     history = await client.get(API, headers=OWNER, params={"limit": 1})
     assert history.status_code == 200, history.text
     assert history.json()["items"][0]["id"] == str(call.id)
     assert "transcripts" not in history.json()["items"][0]
+    expected_totals = {
+        "calls": 2,
+        "completed": 1,
+        "duration_ms": 6000,
+        "playable_recordings": 0,
+    }
+    assert history.json()["totals"] == expected_totals
+    next_offset = history.json()["next_offset"]
+    assert next_offset == 1
+    second_page = await client.get(
+        API, headers=OWNER, params={"offset": next_offset, "limit": 1}
+    )
+    assert second_page.json()["totals"] == expected_totals
     assert (await client.get(f"{API}/{call.id}", headers=OTHER)).status_code == 404
     assert (await client.get(f"{API}/{call.id}")).status_code == 401
 
@@ -120,6 +134,8 @@ async def test_review_filters_and_analytics_use_verified_owner(
     assert "db_init;dur=" in history.headers["server-timing"]
     other = await client.get(API, headers=OTHER, params=filters)
     assert other.json()["items"] == []
+    assert other.json()["totals"]["calls"] == 0
+    assert history.json()["totals"]["calls"] == 1
     ranges = {"start": filters["started_from"], "end": filters["started_before"]}
     analytics = await client.get(f"{API}/analytics", headers=OWNER, params=ranges)
     assert analytics.status_code == 200, analytics.text
@@ -297,3 +313,109 @@ async def test_recording_consent_and_local_failure_are_reported_independently(
     details = await client.get(f"{API}/{consented.id}", headers=OWNER)
     assert details.json()["status"] == "started"
     assert details.json()["recording_status"] == "failed"
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
+async def test_phone_scope_and_recording_reconciliation(
+    app, client, clerk_token, monkeypatch
+):
+    from dataclasses import replace
+
+    import jwt
+    from sqlalchemy import select, update
+
+    from baka_chan.persistence import exotel_recordings
+    from baka_chan.persistence.models import ConversationRecord as Record
+
+    token = clerk_token("alice")
+    claims = jwt.decode(token, options={"verify_signature": False})
+    org = claims["o"]["id"]
+    settings = app.state.settings
+    settings.exotel_account_sid = SecretStr("ACtest")
+    settings.exotel_owner_user_id = claims["sub"]
+    settings.exotel_owner_organization_id = org
+    settings.exotel_consent_stream_password = SecretStr("test-only")
+    when = datetime.now(UTC)
+    call = ConversationStart(
+        id=uuid4(),
+        user_id=claims["sub"],
+        organization_id=org,
+        agent_id=uuid4(),
+        agent_name="Asha",
+        agent_version=1,
+        language="hi-Latn",
+        started_at=when,
+        channel="phone",
+        direction="inbound",
+        provider_account_sid="ACtest",
+        provider_call_sid=f"CA{uuid4().hex}",
+        provider_stream_sid="MZtest",
+        masked_caller="••••1234",
+        recording_consented=True,
+        consent_at=when,
+        consent_source="exotel_ivr_branch",
+        consent_disclosure_version="v1",
+    )
+    async with app.state.sessions.begin() as db:
+        assert await create_conversation(db, call)
+        assert not await create_conversation(db, replace(call, id=uuid4()))
+        await save_progress(
+            db,
+            call,
+            transcripts=[],
+            events=[],
+            transcript_complete=False,
+            connected_at=when,
+            end=ConversationEnd(when, "disconnected", "caller_stop", {}, {}, {}),
+        )
+    for _ in range(2):
+        callback = await client.get(
+            "/api/v1/telephony/exotel/recording-hint",
+            params={
+                "CallSid": call.provider_call_sid,
+                "RecordingUrl": "http://127.0.0.1/",
+            },
+        )
+        assert callback.status_code == 200
+
+    good_headers = {"Authorization": "Bearer alice"}
+    assert (
+        await client.get(
+            f"{API}/{call.id}", headers=OTHER | {"Authorization": "Bearer bob"}
+        )
+    ).status_code == 404
+    history = await client.get(API, headers=good_headers, params={"channel": "phone"})
+    assert history.status_code == 200, history.text
+    assert [row["id"] for row in history.json()["items"]] == [str(call.id)]
+    details = (await client.get(f"{API}/{call.id}", headers=good_headers)).json()
+    assert details["masked_caller"] == "••••1234"
+    assert details["consent_disclosure_version"] == "v1"
+    assert "provider_call_sid" not in details
+    assert (
+        await client.put(f"{API}/{call.id}/recording", headers=good_headers)
+    ).status_code == 409
+
+    async def unavailable(*args):
+        raise exotel_recordings.RecordingImportError("not ready")
+
+    monkeypatch.setattr(exotel_recordings, "import_recording", unavailable)
+    assert await exotel_recordings.reconcile_one(app.state.sessions, settings)
+    assert not await exotel_recordings.reconcile_one(app.state.sessions, settings)
+    async with app.state.sessions.begin() as db:
+        await db.execute(
+            update(Record)
+            .where(Record.id == call.id)
+            .values(recording_next_attempt_at=when)
+        )
+
+    async def imported(settings, row):
+        return f"{row.id}/verified.mp3", 512
+
+    monkeypatch.setattr(exotel_recordings, "import_recording", imported)
+    assert await exotel_recordings.reconcile_one(app.state.sessions, settings)
+    assert not await exotel_recordings.reconcile_one(app.state.sessions, settings)
+    async with app.state.sessions() as db:
+        row = await db.scalar(select(Record).where(Record.id == call.id))
+        assert row is not None and row.recording_status == "partial"
+        assert row.recording_attempts == 2
