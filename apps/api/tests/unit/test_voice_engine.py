@@ -6,7 +6,7 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import suppress
 from datetime import UTC, datetime
 from time import monotonic
-from typing import cast
+from typing import Literal, cast
 from uuid import uuid4
 
 import pytest
@@ -136,6 +136,7 @@ async def start(
     *,
     max_inference_tokens: int = 300_000,
     public_demo: bool = False,
+    channel: Literal["browser", "phone"] = "browser",
 ) -> tuple[Session, FakeProvider, FakeBrowser, asyncio.Task[None]]:
     definition = definition or lap_definition()
     agent_id = uuid4()
@@ -149,6 +150,7 @@ async def start(
         ),
         frozenset(definition.allowed_tools),
         POLICIES,
+        channel=channel,
     )
     provider, browser = FakeProvider(), FakeBrowser()
     task = asyncio.create_task(
@@ -1578,6 +1580,41 @@ async def test_transport_audio_send_failure_closes_provider_reader(
         assert error.value.code == "connection_interrupted"
         assert write_exited.is_set()
         assert provider.events_closed.is_set()
+    finally:
+        if not task.done():
+            await stop(task)
+
+
+@pytest.mark.asyncio
+async def test_inbound_opening_and_inactivity_wait_for_playback(monkeypatch):
+    from baka_chan.voice import conversation
+
+    monkeypatch.setattr(conversation, "FOLLOW_UP_SILENCE_SECONDS", 0.02)
+    monkeypatch.setattr(conversation, "PHONE_INACTIVITY_SECONDS", 0.02)
+    engine, provider, browser, task = await start(channel="phone")
+    try:
+        opening = str(provider.create_requests[0]["instructions"])
+        assert "AI assistant" in opening and "what brought them here" in opening
+        assert engine.state.stage == "identify"
+        provider.emit(
+            ResponseStarted("opening"),
+            AudioFrame("opening", b"\x10\x00"),
+            ResponseDone("opening", True, {"total_tokens": 1}),
+        )
+        await browser.drain_playback()
+        await wait_until(lambda: len(provider.create_requests) == 2)
+        provider.emit(
+            ResponseStarted("check-in"),
+            AudioFrame("check-in", b"\x10\x00"),
+            ResponseDone("check-in", True, {"total_tokens": 1}),
+        )
+        await browser.expect("audio")
+        assert not task.done()
+        await browser.drain_playback()
+        await asyncio.wait_for(task, 2)
+        assert engine.end_reason == "inactivity"
+        assert engine.state.outcome == "incomplete"
+        assert len(provider.create_requests) == 2
     finally:
         if not task.done():
             await stop(task)
