@@ -56,6 +56,8 @@ async function demoFixture() {
   );
   const appModules = {
     "./demo": "features/demo/loan-agent-demo.tsx",
+    "./studio": "features/dashboard/studio/studio.tsx",
+    "../../../app/voice-connection": "app/voice-connection.ts",
     "./conversation-logs": "features/dashboard/conversations/conversation-logs.tsx",
     "./analytics-dashboard": "features/dashboard/analytics/analytics-dashboard.tsx",
     "./analytics-api": "features/dashboard/analytics/analytics-api.ts",
@@ -108,9 +110,11 @@ async function demoFixture() {
         pushState(...args);
         dispatchEvent(new PopStateEvent("popstate"));
       };
+      exports.useRouter = () => ({ push: (url) => history.pushState({}, "", url) });
       exports.useSearchParams = () => new URLSearchParams(useSyncExternalStore(subscribe, () => location.search));`,
     ],
     ["./demo.css", ""],
+    ["./studio.css", ""],
     ["./recording-review.css", ""],
     ["next/image", 'module.exports = (props) => require("react").createElement("img", props);'],
     [
@@ -155,7 +159,17 @@ async function demoFixture() {
     window.renderDemo = (showDiagnostics) => {
       root.render(createElement(LoanAgentDemo, { apiBase: location.origin, authEnabled: true, showDiagnostics }));
     };
-    if (location.pathname === "/conversation-logs") {
+    if (location.pathname.startsWith("/studio-fixture")) {
+      const { Studio } = require("./studio");
+      window.fixtureIdentity = { userId: "owner", orgId: "test-org" };
+      const params = new URLSearchParams(location.search);
+      root.render(createElement(Studio, {
+        mode: params.get("mode"), template: params.get("template") ?? undefined,
+        agentId: params.get("agent") ?? undefined,
+        created: params.get("created") === "1",
+        setup: params.get("setup") === "1",
+      }));
+    } else if (location.pathname === "/conversation-logs") {
       const { ConversationLogs } = require("./conversation-logs");
       window.renderLogs = (identity) => {
         window.fixtureIdentity = identity;
@@ -204,6 +218,18 @@ before(async () => {
   const demo = await demoFixture();
   const reviewStyles = await readFile(new URL("features/dashboard/conversations/recording-review.css", sourceRoot), "utf8");
   const logsStyles = await readFile(new URL("features/dashboard/conversations/conversation-logs.css", sourceRoot), "utf8");
+  const studioArtwork = new Map(await Promise.all([
+    "/gif/dashboard-gif/start-from-scratch.gif", "/gif/dashboard-gif/business-faq.gif",
+    "/gif/dashboard-gif/Animated Voice AI Agent Dashboard-1.gif", "/gif/dashboard-gif/happy-robot.gif",
+    "/gif/dashboard-gif/Neon Agent Orbit Animation.gif",
+    "/gif/dashboard-gif/Animated Knowledge Stack with Glowing Ideas-3.gif", "/gif/dashboard-gif/Animated Neon Audio Playground Stickers-4.gif",
+    "/artwork/characters/mascot-hovering.png",
+    "/gif/dashboard-gif/customer-support.gif", "/gif/dashboard-gif/sales-discovery.gif", "/gif/dashboard-gif/appointment-assistant.gif",
+    "/artwork/characters/mascot-waving.png",
+    "/artwork/characters/cat-eared-robot-mascot.png", "/artwork/characters/mascot-confident.png",
+  ].map(async (path) => [path, await readFile(new URL("../public" + path, import.meta.url))])));
+  const studioStyles = await readFile(new URL("features/dashboard/studio/studio.css", sourceRoot), "utf8");
+  const dashboardStyles = await readFile(new URL("features/dashboard/dashboard.css", sourceRoot), "utf8");
   const demoStyles = await readFile(new URL("features/demo/demo.css", sourceRoot), "utf8");
   const analyticsStyles = await readFile(new URL("features/dashboard/analytics/analytics.css", sourceRoot), "utf8");
   const scripts = new Map([
@@ -259,6 +285,12 @@ before(async () => {
     } else if (request.url === "/recording-review.css") {
       response.setHeader("Content-Type", "text/css; charset=utf-8");
       response.end(reviewStyles);
+    } else if (studioArtwork.has(decodeURI(request.url))) {
+      response.setHeader("Content-Type", request.url.endsWith(".gif") ? "image/gif" : "image/png");
+      response.end(studioArtwork.get(decodeURI(request.url)));
+    } else if (request.url === "/studio.css") {
+      response.setHeader("Content-Type", "text/css; charset=utf-8");
+      response.end(dashboardStyles + studioStyles);
     } else if (request.url === "/demo.css" || request.url === "/analytics.css") {
       response.setHeader("Content-Type", "text/css; charset=utf-8");
       response.end(request.url === "/demo.css" ? demoStyles : analyticsStyles);
@@ -271,7 +303,9 @@ before(async () => {
     } else {
       response.setHeader("Content-Type", "text/html; charset=utf-8");
       response.end(
-        request.url.startsWith("/conversation-logs")
+        request.url.startsWith("/studio-fixture")
+          ? '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/studio.css"><style>body{margin:0;font-family:system-ui}#fixture{height:100dvh}</style><div id="fixture" class="dashboard-main__content"></div><script defer src="/fixture.js"></script>'
+          : request.url.startsWith("/conversation-logs")
           ? `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Conversation logs test</title><link rel="stylesheet" href="/conversation-logs.css"><link rel="stylesheet" href="/recording-review.css"><div id="fixture"></div><script defer src="/fixture.js"></script>`
           : request.url === "/recording-review"
           ? `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Recording review test</title><link rel="stylesheet" href="/recording-review.css"><div id="fixture"></div><script defer src="/fixture.js"></script>`
@@ -1772,4 +1806,123 @@ test("identifies history and analytics endpoint 404s as API failures", async (t)
       "The analytics endpoint returned 404. Check that the API is running the current version.",
     )
     .waitFor();
+});
+
+test("renders Studio template, knowledge and published Playground in Chromium", async () => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const draft = { name: "Support desk", instructions: "Use the store policy.", language: "en", allowed_tools: [], knowledge_revision: "policy" };
+  let created;
+  let empty = false;
+  await page.route(/\/api\/v1\/agents(?:[/?]|$)/, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/publish")) return route.fulfill({ json: { version: 1, definition: draft } });
+    if (route.request().method() === "POST") {
+      created = route.request().postDataJSON();
+      return route.fulfill({ json: { id: "support", draft: created }, status: 201 });
+    }
+    if (path.endsWith("/usage")) return route.fulfill({ json: { used: 0, limit: 1 } });
+    if (path.endsWith("/versions")) return route.fulfill({ json: [{ version: 1, definition: draft }] });
+    if (path.endsWith("/knowledge/policy")) return route.fulfill({ json: { documents: [{ source: "Returns.txt", text: "Returns within 30 days." }] } });
+    if (path.endsWith("/voices")) return route.fulfill({ json: { voices: [{ name: "Tina", description: "Warm" }] } });
+    return route.fulfill({ json: empty ? [] : [{ id: "support", draft, draft_revision: 1 }] });
+  });
+  let studioRecording;
+  await page.route(`**/conversations/${recordingId}/recording?*`, async (route) => {
+    studioRecording = route.request().postDataBuffer();
+    await route.fulfill({ json: recordingMetadata(route.request(), "available") });
+  });
+  let studioPeer;
+  await page.routeWebSocket("**/api/v1/agents/support/versions/1/voice", (socket) => {
+    studioPeer = socket;
+    socket.onMessage((message) => {
+      if (typeof message !== "string") return;
+      const event = JSON.parse(message);
+      if (event.type === "auth") {
+        assert.equal(event.recording_consent, true);
+        accept(socket, { conversation_id: recordingId, recording_allowed: true });
+        socket.send(tone(660, 0.8));
+        send(socket, { type: "transcript", role: "assistant", text: "Returns are accepted within 30 days." });
+      }
+      if (event.type === "end") {
+        send(socket, { type: "ended", reason: "user_end" });
+        socket.close({ code: 1000 });
+      }
+    });
+  });
+  const savePreview = async (name) => {
+    if (!process.env.STUDIO_PREVIEW_DIR) return;
+    await page.screenshot({ path: join(process.env.STUDIO_PREVIEW_DIR, name + ".png"), fullPage: true });
+  };
+  try {
+    await page.goto(origin + "/studio-fixture?mode=builder&template=customer-support");
+    assert.equal(await page.getByLabel("Name", { exact: true }).inputValue(), "Customer support");
+    assert.match(await page.getByLabel("Opening greeting").inputValue(), /customer support/);
+    await page.getByLabel("Name", { exact: true }).fill("Support desk");
+    await page.locator('.studio-draft-preview img').evaluate((image) => image.decode());
+    await savePreview("builder-top");
+    await page.getByRole("link", { name: "Advanced settings" }).click();
+    await page.locator("#agent-advanced summary").click();
+    await page.getByLabel("Maximum call duration (seconds)").scrollIntoViewIfNeeded();
+    assert.ok(await page.locator(".studio-scroll").evaluate((region) => region.scrollTop) > 0);
+    assert.equal(await page.getByLabel("Maximum call duration (seconds)").isVisible(), true);
+    await savePreview("builder-mobile");
+    await page.getByRole("button", { name: "Create draft" }).click();
+    await page.waitForURL(/dashboard\/knowledge\?agent=support&setup=1$/);
+    assert.equal(created.name, "Support desk");
+    await page.goto(origin + "/studio-fixture?mode=knowledge&agent=support&setup=1");
+    await page.getByText("Support desk is ready to learn").waitFor();
+    await page.getByRole("button", { name: "Publish and continue" }).click();
+    await page.waitForURL(/dashboard\/playground\?agent=support$/);
+    await page.goto(origin + "/studio-fixture?mode=agents");
+    await page.getByRole("link", { name: "Support desk" }).waitFor();
+    await page.getByRole("heading", { name: "Keep building" }).waitFor();
+    await savePreview("agents-populated");
+    await page.goto(origin + "/studio-fixture?mode=knowledge&agent=support");
+    await page.getByText("Returns.txt · Ready").waitFor();
+    await page.goto(origin + "/studio-fixture?mode=playground&agent=support");
+    await page.getByRole("button", { name: "Start conversation" }).waitFor();
+    assert.equal(await page.getByLabel("Published version").inputValue(), "1");
+    assert.equal(await page.getByRole("button", { name: "Start conversation" }).isEnabled(), true);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await savePreview("playground-mobile");
+    await page.getByRole("checkbox", { name: /Record both speakers/ }).check();
+    await page.getByRole("button", { name: "Start conversation" }).click();
+    await page.getByText("Returns are accepted within 30 days.").waitFor();
+    for (let index = 0; index < 18; index++) {
+      send(studioPeer, { type: "transcript", role: "customer", text: "Question " + index });
+    }
+    await page.getByText("Question 17").waitFor();
+    const viewport = page.locator(".studio-transcript__scroll");
+    await page.waitForFunction(() => {
+      const el = document.querySelector(".studio-transcript__scroll");
+      return el.scrollHeight - el.scrollTop - el.clientHeight < 3;
+    });
+    await viewport.evaluate((el) => { el.scrollTop = 0; el.dispatchEvent(new Event("scroll")); });
+    send(studioPeer, { type: "transcript", role: "assistant", text: "New answer" });
+    await page.getByRole("button", { name: "New messages" }).waitFor();
+    await page.getByRole("button", { name: "New messages" }).click();
+    await page.getByRole("button", { name: "New messages" }).waitFor({ state: "hidden" });
+
+    await page.locator('.studio-call[data-phase="speaking"]').waitFor();
+    await page.waitForFunction(() => Number(document.querySelector(".studio-orb").style.getPropertyValue("--speaker")) > 0);
+    await page.getByRole("button", { name: "End conversation" }).click();
+    await page.getByRole("heading", { name: "Conversation ended" }).waitFor();
+    await page.getByText("Recording saved", { exact: true }).waitFor();
+    assert.ok(studioRecording.length > 0);
+    await page.setViewportSize({ width: 1120, height: 800 });
+    empty = true;
+    await page.goto(origin + "/studio-fixture?mode=agents");
+    await page.getByRole("heading", { name: "Create your first agent" }).waitFor();
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = "dark";
+      document.body.style.cssText = "background:#1b1919;color:#f3eee8;font-family:system-ui;padding:20px";
+    });
+    await savePreview("agents-dark");
+    await page.goto(origin + "/studio-fixture?mode=knowledge");
+    await page.getByRole("heading", { name: "Give your agent the right answers" }).waitFor();
+    await savePreview("knowledge-light");
+
+  } finally {
+    await page.close();
+  }
 });
