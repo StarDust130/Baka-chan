@@ -13,7 +13,7 @@ from urllib.parse import urlencode
 
 import structlog
 from websockets.asyncio.client import connect
-from websockets.exceptions import WebSocketException
+from websockets.exceptions import InvalidStatus, WebSocketException
 
 from baka_chan.agents.schemas import AgentDefinition, DefinitionModel
 from baka_chan.core.config import Settings
@@ -774,6 +774,18 @@ async def run_voice(
             await transport.notify(
                 "ended", reason="timeout", outcome=engine.state.outcome
             )
+    except InvalidStatus as exc:
+        if exc.response.status_code == 402:
+            raise VoiceError(
+                "provider_usage_limit", "Voice provider reached its usage limit."
+            ) from None
+        if exc.response.status_code == 429:
+            raise VoiceError(
+                "provider_rate_limited", "Voice service is busy. Try again shortly."
+            ) from None
+        raise VoiceError(
+            "provider_disconnected", "Voice provider connection was interrupted."
+        ) from None
     except (OSError, WebSocketException):
         raise VoiceError(
             "provider_disconnected", "Voice provider connection was interrupted."
