@@ -342,3 +342,49 @@ Checks from `apps/api`: Exotel integration tests 21 passed; full suite 164 passe
 Reviewed the Exotel echo server, Pipecat serializer, Exotel StreamKit example and AgentStream protocol. StreamKit shows `encoding=base64` and `bit_rate=128kbps` at 8 kHz; the protocol describes the underlying media as mono PCM16. The endpoint now accepts that transport label and a rate-matched `kbps` suffix, retains the documented PCM aliases, and rejects inconsistent rates. Incoming PCM is checked for 16-bit sample alignment rather than an assumed 320-byte packet boundary; output remains buffered to the documented chunk sizing. Temporary format metadata diagnostics were removed; sanitized rejection reasons remain. The 16 kHz `256kbps` case is an inference from PCM16 and is regression-tested, not yet confirmed by a live call.
 
 Checks from `apps/api`: Exotel tests 25 passed; full suite 168 passed, 22 skipped; Ruff lint and format checks passed; Pyright zero errors. The existing Starlette TestClient deprecation warning remains. No telephone call or deployment was made during this change; bidirectional audio remains unverified.
+
+### Phase 6.0 — Successful live Exotel echo (2026-12-04)
+
+The supplied results from an inbound Voicebot call through Cloudflare Tunnel
+show successful WebSocket authentication and account and stream validation.
+Exotel reported 16,000 Hz and `bit_rate="128kbps"`. The endpoint received
+264,960 bytes and returned 262,400 bytes. Exotel sent 80 playback
+acknowledgements, and the tester confirmed audible echo. The final echo route
+treats bitrate as advisory, superseding the rejection behavior described in
+earlier entries. Phase 6.1 left the echo route intact and updated its tests to
+require successful echo and a sanitized warning for the observed metadata.
+
+## Phase 6.1 — Shared voice transport (2026-12-04)
+
+The browser route now wraps its existing authenticated and public sockets in
+`BrowserTransport`. The shared runtime consumes ordered PCM and normalized
+control events via `VoiceTransport`. The adapter serializes the existing
+browser messages and handles ping locally. Clerk renewal, session admission,
+recording metadata, public-output filtering and final persistence remain
+route-owned. The runtime still controls generation, queue bounds, pacing,
+tools, policies and capture. It waits for the matching receipt during normal
+policy termination and ignores stale receipts. Demo and usage limit cutoff
+timing retains its existing bounded estimates.
+
+Added coverage for a stale receipt during closing playback, concurrent session
+isolation, ordered input, transport disconnect, cancellation, and write errors
+and timeouts. Existing tests cover output ordering, playback clearing,
+backpressure, renewal and persistence. The initial backend baseline was
+interrupted after 112 passes, 4 database skips and one failure. The failure
+expected bitrate in the start rejection diagnostics. A later stale assertion
+waited for the echo socket to reject an advisory bitrate value.
+
+Live browser acceptance remains open. This phase made no live AI or telephone
+calls and performed no deployment. See the [browser acceptance
+procedure](TESTING.md#phase-61-manual-browser-acceptance) and the [Exotel adapter
+boundary](AGENT_RUNTIME.md#phase-62-boundary).
+
+Checks used a disposable pgvector PostgreSQL container migrated with
+`alembic upgrade head` and locally cached embedding weights. Focused backend
+regressions passed 125 tests, including all 25 Exotel echo cases. The final full
+`pytest -q -o faulthandler_timeout=30` run passed 194 with zero failures and
+zero skips. `pnpm --filter @baka-chan/web test:browser` passed 27 before and
+27 after with zero failures or skips. `ruff check .`, `ruff format --check .`,
+`pyright`, and `git diff --check` passed. Pyright reported zero errors and
+warnings. Pytest reported the existing Starlette TestClient deprecation
+warning. The temporary database was stopped after verification.
