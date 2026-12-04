@@ -472,3 +472,60 @@ PostgreSQL, the full backend suite passed 205 with zero skips. The browser
 suite passed 27. Ruff, formatting, Pyright and whitespace checks passed.
 The backend reported the existing Starlette TestClient deprecation warning.
 The disposable database was stopped.
+
+### Phase 6.2.1 — Voice startup timing
+
+The supplied live baseline was 1,445 ms for the provider WebSocket, 805 ms
+for session creation, 1,528 ms for configuration, and 1,624 ms for the
+opening response and delivery. The sum is 5,402 ms. The provider setup
+alone was 3,778 ms, already above the 1–2 second target.
+
+The Empirio beta adapter opens one session, validates `session.created`,
+sends one `session.update`, and validates `session.updated` before
+requesting the opening. The inspected documentation establishes no safe
+early-update sequence for this configuration. The opening uses the
+existing response instructions and tools. No measured evidence warrants
+trimming that payload or reusing a provider session.
+
+The browser shows connecting immediately, and microphone permission,
+fresh token acquisition, audio context resume and worklet loading already
+overlap. A cross-origin preconnect hint now lets the browser prepare DNS
+and transport during that work. Browser adoption and WebSocket connection
+reuse vary, so the hint's real benefit needs a deployed measurement.
+Authentication and the provider connection still begin on explicit call
+start. The browser now records the first audio render time, and Exotel
+records when the first telephone packet is written. A rendered frame is
+measured in Chromium. A telephone packet write is a server-side measure.
+
+Exotel's Greeting applet plays before Voicebot. It would add a step to
+first Asha audio, and the reviewed documentation did not identify an
+applet setting to overlap a connection announcement with provider setup.
+Deployment routing may contribute to the 1,445 ms handshake. Its share
+is unmeasured. Compare the existing provider connection, created,
+configured, and first-audio timings from the same deployment together
+with the new client render and telephone packet metrics before claiming
+a gain. No live after measurement was made in this phase.
+
+[EmpirioLabs Realtime API](https://docs.empiriolabs.ai/realtime)
+[Exotel Greeting applet](https://developer.exotel.com/docs/voice-v1/applets/greeting)
+
+Verification passed 183 backend tests with 22 database-dependent skips and
+27 Chromium tests with zero skips. The browser regression checks both the
+immediate connecting state and a single startup render metric. Ruff lint,
+Ruff formatting, Pyright and `git diff --check` passed.
+
+Live telephone follow-up on 2026-12-04 measured 1,480 ms to connect to
+Empirio, 815 ms to receive session creation, and 1,233 ms for configuration.
+Provider setup took 3,529 ms in total. The opening took 1,664 ms to reach
+the API, and the first telephone packet was sent 5,197 ms after admission.
+The opening audio ingress-to-send measure was 2 ms. These are server-side
+timestamps. They do not include the time before stream admission or between
+the API send and handset playback.
+
+The earlier 5,402 ms baseline and this 5,197 ms result are individual
+observations. This run does not establish a reproducible speed-up, and
+the browser preconnect hint does not operate on the telephone path.
+The largest opportunity is provider startup, including the network path
+from the API host. The provider documentation lists a single realtime
+hostname. A host-to-host benchmark or provider-confirmed faster startup
+sequence is needed to justify a deployment or protocol change.
