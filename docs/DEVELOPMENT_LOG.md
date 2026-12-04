@@ -755,3 +755,62 @@ A paired model comparison was attempted with an authorized $0.010 limit and a
 short output ceiling. Empirio rejected the first WebSocket handshake with HTTP
 402, before any response. No behavioral comparison or token usage was produced.
 The real-model result remains unverified.
+
+## 2026-12-04 — Asha collection repair and termination hardening
+
+Goal: fix seven observed runtime gaps without adding another model, classifier,
+orchestration layer or hardcoded script. The changes keep validation, idempotency,
+revision checks, tenant/session isolation and consent rules intact.
+
+Changed:
+- `engine/session.py`: field-level issues, partial apply, independent-evidence
+  confirmation/conflict rules, explicit-correction replacement, and broader
+  terminal reasons (`wrong_person`, `customer_hangup`, `completed` with aliases).
+- `policies/lap.py`: LAP amount, tenure, category, income and ownership
+  normalization; precise field feedback; no guessed values.
+- `policies/voice.py`: repair-aware stage guard and issue redaction in the voice
+  state summary.
+- `voice/conversation.py`: bounded repair categories, partial-field payloads,
+  successful-tool tracking, provider-ordered terminal audio release, single
+  terminal receipt, no duplicate continuation, terminal watchdog updates and
+  failure guidance. Clarification/conflict turns force speech.
+- `voice/empirio.py`: retain tool calls without `response_id`, associate them
+  with the active response, flatten the `collect_information` schema, and
+  validate requested tools against the provider acknowledgment.
+- `policies/prompt.py`: active V3 now documents integer-rupee conversion,
+  field-only technical repair, explicit customer hangup, and one goodbye with
+  no follow-up question or tool call.
+- Tests: added reducer, normalization, conflict, technical repair, missing
+  `response_id`, flat-schema, held-terminal-audio ordering, hangup-alias and
+  prompt contract coverage.
+
+Observed failures and fixes:
+- A partial collect initially rejected the whole proposal. It now applies valid
+  fields and reports the rejected field; a second repair call confirms only the
+  corrected field.
+- A conflict initially re-asked or could advance with stale speech. It now marks
+  the field unconfirmed, returns a clarification issue, forces
+  `tool_choice="none"`, and names only the conflicting field.
+- A terminal ordering test initially delivered a later goodbye chunk before an
+  earlier held chunk when validation completed before `response.done`. Terminal
+  audio is now held in provider order until the completion event; accepting the
+  terminal tool after completion releases it immediately.
+- Pyright exposed an unbound `guidance` value and an `object`-typed issues list;
+  both were corrected. Ruff formatting was also applied after the test edits.
+
+Commands and actual results (from `apps/api`):
+- `uv run pytest -q` → 224 passed, 24 skipped, 1 existing Starlette
+  `TestClient` deprecation warning, 17.66s.
+- `uv run ruff check src tests` → All checks passed.
+- `uv run ruff format --check src tests` → 57 files already formatted.
+- `uv run pyright` → 0 errors, 0 warnings, 0 informations.
+
+Limitations and blockers:
+- These are deterministic and simulated-provider tests. No paid provider calls,
+  telephone calls or live event captures were used, so actual Qwen tool-call
+  ordering, spoken repair wording and acoustic termination remain unverified.
+  Provider tool calls that omit both the response ID and an active response are
+  still ignored rather than guessed.
+- Web browser tests were not rerun because no web files changed in this phase.
+  Recording upload, Exotel behavior and live Hindi/English naturalness remain
+  pending authorized live verification.
