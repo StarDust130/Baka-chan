@@ -18,7 +18,12 @@ def redact(text: str) -> str:
 
 
 def voice_tool_rejection(
-    definition: AgentDefinition, tool: str, turn_stage: str, current_stage: str
+    definition: AgentDefinition,
+    tool: str,
+    turn_stage: str,
+    current_stage: str,
+    *,
+    repairing: bool = False,
 ) -> str | None:
     if definition.policy_key != "aangan-lap-v1":
         return None
@@ -30,7 +35,11 @@ def voice_tool_rejection(
         "accept_cap": "confirm_cap",
     }.get(tool)
     if decision_stage is not None and turn_stage != decision_stage:
-        return "wrong_question"
+        # A first-time decision still needs the caller's original turn to match
+        # the decision stage. Only a bounded repair of a previously rejected
+        # technical proposal may use a stage advanced by another tool.
+        if not (repairing and current_stage == decision_stage):
+            return "wrong_question"
     return None
 
 
@@ -49,4 +58,11 @@ def state_summary(state: State, fields: Mapping[str, str]) -> dict[str, object]:
             for key, fact in state.facts.items()
             if key in fields
         },
+        "issues": [
+            {
+                "field": issue.field if issue.field in fields else "unknown",
+                "code": issue.code,
+            }
+            for issue in state.issues
+        ],
     }
