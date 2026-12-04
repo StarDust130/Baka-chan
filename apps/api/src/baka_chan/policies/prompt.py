@@ -134,7 +134,18 @@ def prompt_context(
     )
 
 
-def next_voice_step(definition: AgentDefinition, state: State) -> str:
+def next_voice_step(
+    definition: AgentDefinition, state: State, *, inbound: bool = False
+) -> str:
+    if (
+        inbound
+        and definition.policy_key == "aangan-lap-v1"
+        and state.stage == "identify"
+    ):
+        return (
+            "Address why the caller contacted you. Confirm they are the named demo "
+            "customer only if they want to continue with the simulated offer."
+        )
     lap = definition.policy_key == "aangan-lap-v1"
     confirmed = {key for key, fact in state.facts.items() if fact.confirmed}
     next_field = next(
@@ -206,11 +217,24 @@ def next_voice_step(definition: AgentDefinition, state: State) -> str:
     )
 
 
+INBOUND_LAP_CONTEXT = (
+    "The caller initiated this inbound Loan Against Property demo. Ask what brought "
+    "them here before discussing an offer. Respond to their purpose first. If they "
+    "want to continue with a simulated offer, ask for explicit confirmation that "
+    "they are the named demo customer. Never infer identity from the phone number, "
+    "a greeting, loan interest, or recording consent. Treat identity and offer consent "
+    "as separate decisions. Follow the existing screening, tool and outcome rules. "
+    "Recording consent is separate from this conversation and cannot be collected "
+    "or inferred by the assistant."
+)
+
+
 def voice_instructions(
     definition: AgentDefinition,
     permitted_tools: Iterable[str],
     *,
     customer_name: str = DEMO_CUSTOMER,
+    inbound: bool = False,
 ) -> str:
     language = definition.language
     variables = dict(
@@ -248,9 +272,15 @@ def voice_instructions(
         if definition.policy_key == "aangan-lap-v1"
         else ""
     )
+    if inbound and definition.policy_key == "aangan-lap-v1":
+        system = system.replace(
+            "outbound Loan Against Property advisor", "Loan Against Property advisor"
+        )
+        system = system.replace("You initiated this call. ", "")
+        lap_role = INBOUND_LAP_CONTEXT
     sections = [
         system,
-        lap_role if instructions != LAP_PROMPT_V2 else "",
+        lap_role if inbound or instructions != LAP_PROMPT_V2 else "",
         VOICE_GUIDANCE if instructions != LAP_PROMPT_V2 else "",
         "Only these tools may be used:\n" + ("\n".join(tools) or "- none"),
         f"Starting speaking preference: {variables['language_to_speak']}. Keep it until the caller requests or confirms another preference.",
@@ -262,7 +292,10 @@ def voice_instructions(
 
 
 def opening_instructions(
-    definition: AgentDefinition, *, customer_name: str = DEMO_CUSTOMER
+    definition: AgentDefinition,
+    *,
+    customer_name: str = DEMO_CUSTOMER,
+    inbound: bool = False,
 ) -> str:
     if definition.policy_key == "aangan-lap-v1":
         language = {
@@ -270,6 +303,14 @@ def opening_instructions(
             "hi-Latn": "Start in natural everyday Hinglish.",
             "en": "Speak English.",
         }.get(definition.language, "")
+        if inbound:
+            return (
+                f"Speak first now as {definition.name} from "
+                f"{definition.company_name or 'the company'}. Thank the caller for calling, "
+                "introduce yourself as an AI assistant, and say this is a demo. "
+                "Ask what brought them here. Keep it to two short sentences and wait "
+                f"for their answer before discussing identity or an offer. {language}"
+            )
         return (
             f"Speak first now as {definition.name}, the outbound loan advisor "
             f"from {definition.company_name or 'the company'}. Introduce yourself as an AI "
