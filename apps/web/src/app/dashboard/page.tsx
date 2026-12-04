@@ -143,17 +143,13 @@ export default async function DashboardPage() {
             <h2 id="templates-title">Explore agent templates</h2>
             <p>Choose a starting point that fits your next idea.</p>
           </div>
-          <span
-            className="dashboard-home__coming-soon"
-            id="templates-coming-soon"
-          >
-            Template selection coming soon
-          </span>
+
         </div>
         <div className="dashboard-template-grid">
           {templates.map((template) => (
             <TemplateCard
               key={template.title}
+              href={"/dashboard/agents/new?template=" + template.artwork.name}
               title={template.title}
               description={template.description}
             >
