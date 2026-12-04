@@ -1,275 +1,976 @@
+
 <div align="center">
 
-# 🐈 Baka-chan
+<img src="apps/web/public/brand/logo.png" width="100" alt="Baka-chan" />
 
-### Build agents that don't just talk. They get work done.
+# Baka-chan
+
+### Give your business a voice.
+
+Build intelligent voice agents that listen, understand, speak naturally  
+and actually get things done.
 
 **One engine. Many agents. Endless conversations.**
 
-![Status](https://img.shields.io/badge/status-in%20development-orange)
-![Python](https://img.shields.io/badge/Python-3.12-3776AB)
-![FastAPI](https://img.shields.io/badge/backend-FastAPI-009688)
-![Next.js](https://img.shields.io/badge/frontend-Next.js-black)
-![PostgreSQL](https://img.shields.io/badge/database-PostgreSQL-4169E1)
+<br />
 
-[Vision](#-vision) · [Architecture](#-architecture) · [Roadmap](docs/ROADMAP.md) · [Documentation](#-documentation)
+<a href="https://baka-chan.chandrashekhar.me">
+  <img src="https://img.shields.io/badge/Explore_Platform-ED432B?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Explore Baka-chan" />
+</a>
+<a href="https://baka-chan.chandrashekhar.me/demo/loan-agent">
+  <img src="https://img.shields.io/badge/Talk_to_Asha-171717?style=for-the-badge&logo=googlemeet&logoColor=white" alt="Talk to Asha" />
+</a>
+
+<br /><br />
+
+![Status](https://img.shields.io/badge/Status-Beta-ED432B?style=flat-square)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-16-171717?style=flat-square&logo=nextdotjs&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white)
+
+<br />
+
+[About](#-what-is-baka-chan) ·
+[Live Demo](#-meet-asha) ·
+[Features](#-the-platform) ·
+[Architecture](#-under-the-hood) ·
+[Roadmap](#-whats-next) ·
+[Getting Started](#-getting-started)
 
 </div>
 
 ---
 
-## ✨ Vision
+## 👋 What is Baka-chan?
 
-Baka-chan is a configurable conversational AI platform for creating, testing, sharing and operating agents that communicate naturally and execute approved business tasks.
+Baka-chan is an AI-native conversational platform for creating, deploying and monitoring intelligent voice agents.
 
-Create an agent, give it instructions, knowledge, a voice and tools, then let people interact with it through a browser or a telephone. One runtime powers every agent; business configuration determines its behavior.
+Imagine giving your business an AI agent that understands your products, speaks your customer's language, answers questions, collects useful information and performs approved actions — all through a natural conversation.
 
-**Our first use case:** Aangan Capital's Loan Against Property (LAP) qualification agent, built for a technical assignment from SalesAgents AI. The LAP agent is a reference implementation, not a limitation of the platform.
+That's what Baka-chan is being built for.
 
-## 🎯 What we're building
+Give an agent its personality, instructions, knowledge, voice and tools. Test it in your browser, share it with your team and eventually connect it to a real telephone number.
 
-| Capability | MVP intent |
-| --- | --- |
-| 🤖 Configurable agents | Define identity, objective, language, voice, instructions and allowed tools |
-| 🧠 Realtime intelligence | Speech-to-speech conversations using EmpirioLabs |
-| 📚 Business knowledge | Supply text and retrieve relevant product information |
-| 🛠️ Validated actions | Collect structured facts, apply policies, request callbacks and finish sessions |
-| 🔗 Shareable demos | Let reviewers talk to an agent in a browser without admin login |
-| 📞 Telephone | Exotel outbound calls, subject to verified trial access |
-| 📊 Conversation records | Transcripts, permitted recordings, structured outcomes and operational metrics |
-| 🧪 Evaluations | Deterministic tests and realistic conversation regression cases |
+One reusable engine powers the entire experience.
 
-These are planned product capabilities, not claims of completed functionality. WhatsApp, dedicated numbers per agent, advanced knowledge ingestion and workflow integrations are future extensions.
+> **AI handles the conversation. Software handles the important decisions.**
 
-## 🏗️ Architecture
+---
+
+## 🎙️ Meet Asha
+
+<table>
+<tr>
+<td width="30%" align="center">
+  <img src="apps/web/public/gif/dashboard-gif/aangan-loan-assistant.gif" width="180" alt="Asha voice assistant" />
+</td>
+<td>
+
+### Your first conversation starts here.
+
+Asha is Baka-chan's first working voice agent, built around Aangan Capital's Loan Against Property qualification use case.
+
+She can speak Hindi, Hinglish and English, understand customer requirements, answer questions and guide conversations using structured business rules.
+
+<a href="https://baka-chan.chandrashekhar.me/demo/loan-agent">
+  <img src="https://img.shields.io/badge/Start_a_Conversation-ED432B?style=for-the-badge&logo=googlemeet&logoColor=white" alt="Try Asha" />
+</a>
+
+</td>
+</tr>
+</table>
+
+### What can Asha do?
+
+- 🗣️ Have real-time, speech-to-speech conversations.
+- 🌐 Communicate in Hindi, Hinglish and English.
+- 👂 Handle interruptions while speaking.
+- 🧠 Understand context and follow the conversation.
+- 📚 Retrieve relevant business knowledge.
+- 🛠️ Execute validated tools during conversations.
+- 📋 Collect structured customer information.
+- ✅ Evaluate loan eligibility through business policies.
+- 📅 Record callback and handoff requests.
+- 📊 Generate conversation transcripts, outcomes and metrics.
+
+The demo page is publicly accessible. Starting a browser conversation requires sign-in.
+
+> [!NOTE]
+> Asha is a demonstration, not a real financial service. Loan offers, qualification outcomes, callbacks and handoffs are simulated. Please use synthetic customer information.
+
+---
+
+## ✨ The Platform
+
+Everything an intelligent voice agent needs, brought together in one platform.
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+<img src="apps/web/public/gif/dashboard-gif/start-from-scratch.gif" width="130" alt="Custom voice agents" />
+
+### 🧩 Create your own agents
+
+Define an agent's personality, instructions, objective, voice, language, knowledge and tools.
+
+Build agents around your business rather than adapting your business to a fixed chatbot.
+
+`Backend implemented` · `Studio in development`
+
+</td>
+<td width="50%" valign="top">
+
+<img src="apps/web/public/gif/dashboard-gif/sales-discovery.gif" width="130" alt="Realtime conversations" />
+
+### 🎙️ Real-time voice
+
+Native speech-to-speech intelligence powered by realtime multimodal AI.
+
+Natural responses, voice activity detection, interruptions and contextual conversations.
+
+`Available in MVP`
+
+</td>
+</tr>
+
+<tr>
+<td width="50%" valign="top">
+
+<img src="apps/web/public/gif/dashboard-gif/business-faq.gif" width="130" alt="Knowledge engine" />
+
+### 📚 Business knowledge
+
+Give agents access to relevant documents, product information and business knowledge.
+
+Versioned retrieval helps agents find the right information at the right time.
+
+`Backend implemented`
+
+</td>
+<td width="50%" valign="top">
+
+<img src="apps/web/public/gif/dashboard-gif/customer-support.gif" width="130" alt="Multichannel communication" />
+
+### 📞 Talk from anywhere
+
+Interact with agents through your browser or a real telephone network.
+
+One intelligence engine, multiple communication channels.
+
+`Browser available` · `Telephony in development`
+
+</td>
+</tr>
+
+<tr>
+<td width="50%" valign="top">
+
+<img src="apps/web/public/gif/dashboard-gif/conversation-review.gif" width="130" alt="Conversation review" />
+
+### 📋 Every conversation matters
+
+Review conversation history, transcripts, recordings, collected customer information and structured outcomes.
+
+Understand what actually happened during a conversation.
+
+`Available in MVP`
+
+</td>
+<td width="50%" valign="top">
+
+<img src="apps/web/public/gif/dashboard-gif/asha-performance.gif" width="150" alt="Agent performance analytics" />
+
+### 📊 Measure what matters
+
+Monitor response latency, call duration, completion rates and business outcomes.
+
+Understand agent performance and continuously improve the experience.
+
+`Available in MVP`
+
+</td>
+</tr>
+</table>
+
+---
+
+## 🤖 One Engine, Many Possibilities
+
+Baka-chan isn't limited to a single industry or business workflow.
+
+The same underlying runtime is designed to power different types of agents.
+
+<table>
+<tr>
+<td width="33%" align="center">
+
+<img src="apps/web/public/gif/dashboard-gif/customer-support.gif" width="120" alt="Customer support" />
+
+**Customer Support**
+
+Answer questions and guide customers towards solutions.
+
+</td>
+<td width="33%" align="center">
+
+<img src="apps/web/public/gif/dashboard-gif/sales-discovery.gif" width="120" alt="Sales discovery" />
+
+**Sales Discovery**
+
+Understand customer needs through natural conversations.
+
+</td>
+<td width="33%" align="center">
+
+<img src="apps/web/public/gif/dashboard-gif/lead-qualification.gif" width="120" alt="Lead qualification" />
+
+**Lead Qualification**
+
+Collect relevant information and identify qualified prospects.
+
+</td>
+</tr>
+<tr>
+<td width="33%" align="center">
+
+<img src="apps/web/public/gif/dashboard-gif/appointment-assistant.gif" width="120" alt="Appointment assistant" />
+
+**Appointment Assistant**
+
+Help customers find and schedule suitable appointments.
+
+</td>
+<td width="33%" align="center">
+
+<img src="apps/web/public/gif/dashboard-gif/business-faq.gif" width="120" alt="Business FAQ" />
+
+**Business FAQ**
+
+Give customers useful information about products and services.
+
+</td>
+<td width="33%" align="center">
+
+<img src="apps/web/public/gif/dashboard-gif/start-from-scratch.gif" width="120" alt="Custom agent" />
+
+**Something New?**
+
+Build an agent around your own business workflow.
+
+</td>
+</tr>
+</table>
+
+These are intended use cases and upcoming Studio templates. Asha is currently the live reference implementation.
+
+---
+
+## ⚡ What Makes Baka-chan Different?
+
+### 01 — Native speech-to-speech
+
+Traditional voice agents often combine separate speech recognition, language generation and speech synthesis services.
+
+Baka-chan uses a realtime multimodal model that receives audio directly and generates spoken responses.
+
+This architecture supports more natural interactions without requiring a separate text-generation-to-TTS pipeline for every response.
+
+### 02 — AI that follows real business rules
+
+An AI model should not independently decide whether a customer qualifies for a financial product or whether an important operation is authorized.
+
+Baka-chan separates conversational intelligence from business decisions.
+
+The model proposes actions. The backend validates permissions, arguments, confirmed information and business policies before executing them.
+
+### 03 — One reusable runtime
+
+Agent behavior comes from configuration, context, knowledge, tools and policies.
+
+Building a new business agent should not require building another intelligence engine from scratch.
+
+### 04 — Built to be observable
+
+A voice agent shouldn't be a black box.
+
+Conversation transcripts, tool execution records, structured information, outcomes and performance metrics help developers understand what happened and improve future conversations.
+
+### 05 — Simple by design
+
+Baka-chan starts with a modular monolith.
+
+No unnecessary microservices. No distributed infrastructure without a real requirement. No complexity just to make an architecture diagram look impressive.
+
+---
+
+## 🏗️ Under the Hood
+
+The architecture separates communication channels, conversational intelligence, business policies and persistence.
 
 ```mermaid
 flowchart TD
-    W[Next.js Studio / Public demo] -->|REST + WebSocket| API[FastAPI on Heroku]
-    P[Telephone via Exotel] <-->|Audio + call events| T[Telephony adapter]
-    T <--> API
-    API <--> R[Baka-chan runtime]
-    R --> C[Agent configuration + version]
-    R --> S[Session state + context]
-    R --> K[Knowledge retrieval]
-    R --> V[Policy + approved tools]
-    R <--> M[EmpirioLabs realtime adapter]
-    M <--> AI[Speech-to-speech model]
-    API --> DB[(Supabase PostgreSQL)]
-    R --> DB
-    API --> ST[Private object storage]
+    B["🌐 Browser"] <-->|WebSocket| BT["Browser Transport"]
+    P["📞 Telephone"] <-.->|AgentStream| ET["Exotel Transport"]
+
+    BT <--> R["Baka-chan Voice Runtime"]
+    ET <-.-> R
+
+    R <-->|Realtime Audio| AI["EmpirioLabs · Qwen Omni"]
+
+    R --> C["Agent Configuration"]
+    R --> S["Session & Context"]
+    R --> K["Knowledge Retrieval"]
+    R --> T["Validated Tools & Policies"]
+
+    C --> DB[("PostgreSQL")]
+    S --> DB
+    K --> DB
+    T --> DB
+
+    R --> CP["Conversation Persistence"]
+    CP --> DB
+    CP --> ST[("Private Object Storage")]
+
+    DB --> D["Baka-chan Studio"]
+    ST --> D
+
+    D --> L["Conversation Logs"]
+    D --> A["Performance Analytics"]
+
+    classDef accent fill:#ED432B,stroke:#C93120,color:#FFFFFF
+    classDef dark fill:#171717,stroke:#555555,color:#FFFFFF
+    classDef upcoming fill:#888888,stroke:#555555,color:#FFFFFF,stroke-dasharray:5 5
+
+    class R accent
+    class AI,DB,ST dark
+    class P,ET upcoming
 ```
 
-A modular monolith with explicit boundaries. No separate server per agent. No dependency on a particular telephony provider inside the runtime. No arbitrary code execution from agent configuration.
+*Dashed connections represent the telephone integration currently under development.*
 
-Customer audio streams continuously to Qwen, and the API forwards Qwen's audio through a bounded sender. Qwen handles conversation, language, interruptions and tool proposals. The backend executes permitted tools, returns their results promptly, and owns validated state and business decisions.
+### How a conversation works
 
-Read the [architecture](docs/ARCHITECTURE.md) and [runtime design](docs/AGENT_RUNTIME.md) for details.
+```mermaid
+sequenceDiagram
+    participant U as Customer
+    participant R as Baka-chan Runtime
+    participant AI as Realtime AI
+    participant T as Business Tools
+    participant DB as Database
 
-## ⚙️ Technology
+    U->>R: Speak naturally
+    R->>AI: Stream audio
 
-| Area | Choice |
-| --- | --- |
-| Backend | Python 3.12, FastAPI, Pydantic, uv |
-| Admin identity | Clerk B2B Organizations, membership, invitations, roles and sessions |
-| Realtime | EmpirioLabs, native speech-to-speech, WebSockets |
-| Initial model | `qwen3-8-omni-flash-realtime` (verify model capabilities) |
-| Database | Supabase PostgreSQL, SQLAlchemy and Alembic, with local PostgreSQL for integration tests |
-| Knowledge | Small curated text initially; PostgreSQL full-text search and optional pgvector after an embedding provider is chosen |
-| Phone | Exotel adapter |
-| Frontend | Next.js, TypeScript, Tailwind, shadcn/ui, ESLint and Prettier |
-| Deployment | Heroku backend, Vercel frontend, Supabase Storage |
-| Quality | Ruff, Pyright, Pytest, pytest-asyncio, pytest-cov, Structlog, pre-commit and GitHub Actions |
+    opt Business action required
+        AI->>R: Propose tool call
+        R->>T: Validate and execute
+        T-->>R: Authoritative result
+        R-->>AI: Return tool result
+    end
 
-## 📦 Repository
+    AI-->>R: Generate spoken response
+    R-->>U: Stream audio response
+
+    Note over U,AI: Conversation continues in real time
+
+    R->>DB: Persist authorized conversation data
+    R->>DB: Save validated outcome and metrics
+```
+
+### Engineering principles
+
+- Keep the runtime independent of communication channels.
+- Use deterministic validation for critical decisions.
+- Keep agent configurations and knowledge versioned.
+- Isolate sessions and organization resources.
+- Bound audio buffers, execution time and resource usage.
+- Handle interruption, cancellation and disconnection explicitly.
+- Keep credentials and private recordings server-side.
+- Measure performance before optimizing.
+
+Read more in the [Architecture Guide](docs/ARCHITECTURE.md) and [Agent Runtime Design](docs/AGENT_RUNTIME.md).
+
+---
+
+## 📞 Beyond the Browser
+
+Telephone integration is the next major milestone for Baka-chan.
+
+The goal is simple: let someone dial a phone number and have a real conversation with an AI agent powered by the same runtime used in the browser.
+
+<div align="center">
+
+```mermaid
+flowchart LR
+    A["Browser"] --> C["Shared Voice Runtime"]
+    B["Telephone"] -.-> C
+    C <--> D["AI Intelligence"]
+    C --> E["Business Tools"]
+    C --> F["Conversation Records"]
+
+    classDef accent fill:#ED432B,stroke:#C93120,color:white
+    class C accent
+```
+
+</div>
+
+### Telephony progress
+
+- [x] Exotel Voicebot connectivity
+- [x] Secure WebSocket authentication
+- [x] Live inbound telephone connection
+- [x] Bidirectional telephone audio echo
+- [x] Playback acknowledgement verification
+- [ ] Shared voice transport integration
+- [ ] Live AI conversations over telephone
+- [ ] Telephone recording and transcript integration
+- [ ] Browser / Phone calling interface
+- [ ] Channel-specific logs and analytics
+- [ ] Authorized outbound calls
+
+A real inbound telephone audio exchange has been verified locally through Exotel.
+
+Full AI-powered telephone conversations are currently under development.
+
+---
+
+## 📊 Baka-chan Studio
+
+<table>
+<tr>
+<td width="30%" align="center">
+<img src="apps/web/public/gif/dashboard-gif/asha-performance.gif" width="180" alt="Baka-chan Studio analytics" />
+</td>
+<td>
+
+### More than a voice playground.
+
+Studio is the workspace for managing agents, reviewing conversations and understanding how voice experiences perform.
+
+<a href="https://baka-chan.chandrashekhar.me/dashboard">
+  <img src="https://img.shields.io/badge/Explore_Studio-ED432B?style=flat-square&logoColor=white" alt="Explore Studio" />
+</a>
+
+</td>
+</tr>
+</table>
+
+### Conversation intelligence
+
+| Capability | Description |
+|---|---|
+| 🕒 Conversation history | Review previous voice sessions |
+| 📝 Transcripts | Read exchanges between callers and agents |
+| 🎧 Recordings | Review available, consented call recordings |
+| 👤 Customer information | Inspect structured information collected during conversations |
+| 🎯 Outcomes | Understand completed, qualified, declined and incomplete sessions |
+| ⚡ Response latency | Measure recorded response timing |
+| 📈 Analytics | Review conversation volume, duration and outcome distribution |
+| 🔒 Workspaces | Keep authorized users and resources within their scope |
+
+### Agent creation — coming next
+
+The backend already supports agent definitions, draft revisions and immutable published versions.
+
+The complete visual agent builder will bring these capabilities into Studio:
+
+- Custom agent instructions and personality.
+- Configurable model and voice.
+- Language and conversation behavior.
+- Knowledge base management.
+- Structured information collection.
+- Tool configuration and permissions.
+- Agent testing and publishing.
+- Shareable agent links.
+- Telephone number assignment.
+
+---
+
+## 🛠️ Built With
+
+<div align="center">
+
+<img src="https://skillicons.dev/icons?i=python,fastapi,nextjs,react,ts,tailwind,postgres,supabase,vercel,githubactions&perline=10" alt="Baka-chan technology stack" />
+
+</div>
+
+<br />
+
+| Layer | Technology |
+|---|---|
+| 🎨 Frontend | Next.js 16, React, TypeScript, Tailwind CSS, shadcn/ui |
+| ⚙️ Backend | Python 3.12, FastAPI, Pydantic |
+| 🧠 Realtime AI | EmpirioLabs, Qwen Omni |
+| 🔊 Audio | WebSockets, Web Audio API, AudioWorklets, PCM |
+| 📞 Telephony | Exotel Voicebot / AgentStream |
+| 🗄️ Database | PostgreSQL, Supabase, SQLAlchemy |
+| 🔍 Retrieval | PostgreSQL Full-Text Search, pgvector, FastEmbed |
+| 📦 Storage | Supabase Storage |
+| 🔐 Authentication | Clerk, B2B Organizations |
+| 🔄 Migrations | Alembic |
+| 📋 Observability | Structlog, request correlation, conversation metrics |
+| 🧪 Testing | Pytest, Playwright |
+| ✨ Code Quality | Ruff, Pyright, ESLint, Prettier |
+| 📦 Package Management | uv, pnpm |
+| 🚀 Deployment | Heroku, Vercel |
+| 🔁 CI | GitHub Actions, pre-commit |
+
+**Current realtime model:**
+
+`qwen3-8-omni-flash-realtime`
+
+The realtime provider and agent configuration are designed to remain replaceable without rewriting the business engine.
+
+---
+
+## 🗺️ What's Next?
+
+<div align="center">
+
+### Building one milestone at a time.
+
+![Progress](https://img.shields.io/badge/Core_Milestones-5%2F8_at_MVP_Level-ED432B?style=for-the-badge)
+
+</div>
+
+| Phase | Milestone | Progress |
+|:---:|---|---|
+| 00 | 🏗️ Project Foundation | ✅ Complete |
+| 01 | ⚙️ Backend Foundation | ✅ Complete |
+| 02 | 🧠 Core Agent Engine | ✅ Complete |
+| 03 | 📚 Knowledge & Context Engine | ✅ Development baseline |
+| 04 | 🎙️ Realtime Voice Engine | ✅ MVP complete |
+| 05 | 🌐 Browser & Shareable Agents | 🚧 Partially complete |
+| 06 | 📞 Telephony Integration | 🚧 Current focus |
+| 07 | 🛡️ Reliability, Evaluation & Deployment | 🚧 Partially complete |
+| — | 🎨 Baka-chan Studio | 🚧 Active development |
+
+### Current focus
+
+**Phase 06 — Inbound telephone integration**
+
+Connect real telephone conversations to the existing voice engine while preserving the working browser experience.
+
+### Beyond the current roadmap
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+#### 🤖 Agent Platform
+
+- Custom voice agent builder
+- Industry-specific agent templates
+- Configurable tools and workflows
+- Advanced knowledge management
+- Cross-session customer memory
+- Multiple realtime model providers
+
+</td>
+<td width="50%" valign="top">
+
+#### 📞 Communication
+
+- Inbound telephone agents
+- Authorized outbound calls
+- Dedicated agent phone numbers
+- Human call transfers
+- SMS and WhatsApp
+- Callback automation
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+#### 📊 Intelligence & Analytics
+
+- Automated conversation evaluations
+- Agent quality monitoring
+- Advanced business analytics
+- Prompt regression testing
+- Usage and cost breakdowns
+- Conversation summarization
+
+</td>
+<td width="50%" valign="top">
+
+#### 🌍 Platform Infrastructure
+
+- Generic public and private share links
+- External API and CRM integrations
+- Workflow builder
+- Usage-based billing
+- Multi-agent coordination
+- Horizontal scaling when required
+
+</td>
+</tr>
+</table>
+
+[Explore the complete development roadmap →](docs/ROADMAP.md)
+
+---
+
+## 📂 Repository Structure
 
 ```text
 baka-chan/
+│
 ├── apps/
-│   ├── api/                 # Python backend
-│   │   ├── src/baka_chan/   # Runtime, adapters, API, persistence
-│   │   ├── tests/
-│   │   ├── migrations/
+│   ├── api/                    # FastAPI backend
+│   │   ├── src/baka_chan/       # Runtime, APIs, tools and adapters
+│   │   ├── migrations/         # Database migrations
+│   │   ├── tests/              # Backend regression tests
 │   │   ├── pyproject.toml
 │   │   └── uv.lock
-│   └── web/                 # Next.js foundation; UI implementation later
-├── docs/                    # Product and engineering decisions
-├── evals/                   # Scenarios and reproducible evaluation reports
-├── scripts/
-├── AGENTS.md
+│   │
+│   └── web/                    # Next.js frontend
+│       ├── src/                # Studio, demo and shared UI
+│       ├── public/             # Brand assets and illustrations
+│       ├── tests/              # Browser regression tests
+│       └── package.json
+│
+├── docs/                       # Engineering documentation
+├── evals/                      # Evaluation scenarios
+├── scripts/                    # Development utilities
+├── AGENTS.md                   # Coding assistant guidelines
 ├── README.md
 └── pnpm-workspace.yaml
 ```
 
-## 🚀 Getting started
+---
 
-Prerequisites: Git, Python 3.12 (managed by uv), uv, a compatible Node.js release and pnpm 12.22.0 (as declared by the repository at documentation creation).
+## 🚀 Getting Started
+
+You can explore the hosted platform directly or run Baka-chan locally.
+
+### Prerequisites
+
+- Git
+- Python 3.12
+- [uv](https://docs.astral.sh/uv/)
+- Node.js compatible with the frontend
+- [pnpm](https://pnpm.io/)
+- PostgreSQL / Supabase
+- Clerk development credentials
+- EmpirioLabs API key for realtime conversations
+
+### 1. Clone the repository
 
 ```bash
 git clone https://github.com/StarDust130/Baka-chan.git
+
 cd Baka-chan
+```
+
+### 2. Install frontend dependencies
+
+From the repository root:
+
+```bash
 pnpm install --frozen-lockfile
+```
+
+### 3. Configure the backend
+
+```bash
 cd apps/api
+
 uv sync --locked
+
+cp .env.example .env
 ```
 
-From `apps/api`, copy `.env.example` to `.env` and set `DATABASE_URL` to a development PostgreSQL database before running migrations:
+Configure the environment variables required for the features you want to run.
+
+```env
+APP_ENV=development
+
+DATABASE_URL=
+
+CLERK_SECRET_KEY=
+CLERK_ISSUER=
+CLERK_AUTHORIZED_PARTIES=["http://localhost:3000"]
+
+ALLOWED_ORIGINS=["http://localhost:3000"]
+
+EMPIRIOLABS_API_KEY=
+EMPIRIO_MODEL=qwen3-8-omni-flash-realtime
+```
+
+See [`apps/api/.env.example`](apps/api/.env.example) for the complete configuration, including knowledge retrieval, storage, resource limits and optional telephony settings.
+
+Use a development database with the required PostgreSQL extensions.
+
+### 4. Apply database migrations
+
+From `apps/api`:
 
 ```bash
 uv run --locked alembic upgrade head
-uv run --locked uvicorn baka_chan.main:create_app --factory --reload --no-access-log --log-level warning --ws-max-size 32768 --ws-max-queue 4
 ```
 
-The API exposes `/docs` for interactive documentation, `/api/v1/health` for process liveness, and `/api/v1/ready` for database readiness. Health can run with no credentials. Readiness returns `503` if PostgreSQL or any required agent or knowledge table or column is unavailable. Its total deadline defaults to 15 seconds and is configurable with `DB_READINESS_TIMEOUT_SECONDS`.
+### 5. Start the API
 
 ```bash
-curl -i http://127.0.0.1:8000/api/v1/health
-curl -i http://127.0.0.1:8000/api/v1/ready
-curl -i http://127.0.0.1:8000/api/v1/example-missing
+uv run --locked uvicorn \
+  baka_chan.main:create_app \
+  --factory \
+  --reload \
+  --port 8000
 ```
 
-Check the `X-Request-ID` header against the request-completion log. The missing route returns a `404` with the same identifier in its error body. Application logs are readable in development and JSON with `APP_ENV=production`, which requires a PostgreSQL connection with verified TLS. Pool size, checkout and connection timeout, and per-statement and lock timeout settings are documented in the API environment example. The `--no-access-log` flag lets the application emit one completion event per HTTP request.
+The backend will be available at:
 
-For hosted Supabase PostgreSQL, use a direct connection or the session pooler with certificate verification. Keep the `baka_chan` schema private and database credentials server-side. [Supabase database connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres)
-
-Configure development Clerk in `apps/api/.env` with `CLERK_SECRET_KEY`, the HTTPS `CLERK_ISSUER` from the same Clerk instance, and `CLERK_AUTHORIZED_PARTIES` for the browser origins that issue session tokens. Manage organizations, invitations, memberships and roles in Clerk. The API checks the verified active organization on every protected request. Members can read their organization's agents. Organization admins and members granted the Clerk custom permission `org:agents:manage` can create, edit, publish and archive agents. Production uses its own Clerk settings and Supabase `DATABASE_URL`. [Clerk Organizations](https://clerk.com/docs/guides/organizations/overview)
-
-For a manual check, sign in through the development Clerk Account Portal, create or select an organization, and obtain a fresh session token from the below command in that signed-in page's browser console. Keep the token local.
-
-```js
-await window.Clerk.session.getToken()
+```text
+http://127.0.0.1:8000
 ```
 
-Paste the token into **Authorize** at `http://127.0.0.1:8000/docs`. Call `GET /api/v1/auth/me` and confirm the organization and `can_manage_agents` flag. As an admin, create an agent, publish revision 1 and read its version. Switch to another organization and authorize using a fresh token. The original agent's ID should return `404`. A regular member in the original organization should be able to read the agent and receive `403` for writes.
+| Endpoint | Purpose |
+|---|---|
+| `/docs` | Interactive API documentation |
+| `/api/v1/health` | Application liveness |
+| `/api/v1/ready` | Database and application readiness |
 
-### Try the Phase 2 engine
+### 6. Configure the frontend
 
-From `apps/api`, run the synthetic Hindi loan conversation. Each input line represents a tool proposal from an adapter. The playground prints the validated next turn.
+Open another terminal from the repository root.
 
 ```bash
-uv run --locked python -m baka_chan.engine.playground --language hi < ../../evals/scenarios/lap-cap.jsonl
+cd apps/web
+
+cp .env.example .env.local
 ```
 
-Expect `identify → offer → ask:property_type → confirm_cap → ready → qualified`. Remove the cap acceptance line and handoff is rejected. Use `--prompt` to inspect the instructions or `--agent support` to run the same engine with a single support topic.
+Configure the frontend using the same Clerk development instance as the backend.
 
-### Try Phase 3 knowledge search
+```env
+NEXT_PUBLIC_BAKA_API_URL=http://127.0.0.1:8000
 
-From `apps/api`, apply `uv run --locked alembic upgrade head` and start the API. In `/docs`, authorize with a development Clerk token and create an agent. Under `/api/v1/agents/{agent_id}`:
-
-1. POST to `/knowledge` as an agent manager with `{"documents":[{"source":"Offer FAQ","text":"The maximum loan amount is ₹75 lakh."}]}`. Copy the returned revision. Re-uploading identical content returns the same revision.
-2. PUT the draft with its current `expected_revision`, retaining the definition and setting `knowledge_revision` to that revision and including `search_knowledge` in `allowed_tools` for runtime access. Publish the new draft revision.
-3. POST `{"query":"maximum loan amount"}` to `/versions/{version}/knowledge/search`. Expect the exact passage, source name, passage number and revision. Try `interest rate` for an explicit `not_found`.
-4. Upload revised text. The old published version still returns its original source. List available revisions with GET `/knowledge` and read one with GET `/knowledge/{revision}`.
-
-The member search endpoint previews a published version. Session tool calls additionally require the agent allowlist and session grant.
-
-#### File ingestion and hybrid retrieval
-
-Migration `0004_retrieval` needs the PostgreSQL `vector` extension on the database search path. For local tests, use the same `pgvector/pgvector:pg16` image as CI. Upload a raw UTF-8 TXT or Markdown file, or a PDF with selectable text:
-
-```bash
-curl --fail-with-body -X POST   -H "Authorization: Bearer $SESSION_TOKEN"   -H "Content-Type: application/octet-stream"   --data-binary @offer.md   "$API_URL/api/v1/agents/$AGENT_ID/knowledge/files?filename=offer.md"
+NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=
+CLERK_SECRET_KEY=
 ```
 
-Each upload creates a revision from that file. Use the JSON ingestion endpoint to publish multiple named documents in one revision. Limits are 2 MiB per upload, 64 pages per PDF and 32,000 extracted characters per document. Scanned and encrypted PDFs are rejected.
+Keep the Clerk secret key server-side.
 
-The default FastEmbed provider runs the multilingual MiniLM model locally. From `apps/api`, provision it once before running the API:
+### 7. Start the frontend
 
-```bash
-export EMBEDDING_CACHE_DIR="$HOME/.cache/baka-chan/embeddings"
-uv run --locked python -m baka_chan.knowledge.provision
-```
-
-Use the same `EMBEDDING_CACHE_DIR` at startup (it can also go in `.env`). In deployments with ephemeral filesystems, download during the build and include the cache in the runtime image, or mount a persistent model directory and set `EMBEDDING_MODEL_PATH` to it. Each process loads local weights during startup. If weights are missing or loading fails, readiness reports degraded embeddings. Published knowledge searches can fall back to the pinned lexical index, while embedding-dependent writes return `503`. After fixing the model files, restart the API.
-
-For a few hundred passages per revision, the API uses PostgreSQL full-text ranking and exact pgvector cosine search with rank fusion. Semantic candidates below the configured similarity threshold are excluded. The default threshold of 0.45 was selected for the small English and Hindi regression fixture. Similarity identifies relevant passages and is no guarantee that a passage supports the requested fact.
-
-Set `EMBEDDING_PROVIDER=lexical` for PostgreSQL text search without weights, or `EMBEDDING_PROVIDER=ollama` and `EMBEDDING_MODEL` for a local Ollama embedding model. Keep weights fixed for a given provider and model identifier. Search falls back to the original word matching if a revision lacks search material for the current provider and model. Resubmit the same JSON or file to build search material for that existing revision without republishing.
-
-### Agent API
-
-| Method | Path under `/api/v1` | Behavior |
-| --- | --- | --- |
-| POST | `/agents` | Create the first draft from a definition containing at least `name` and `instructions` |
-| GET | `/agents` or `/agents/{id}` | List or read active agents within the authorized scope |
-| PUT | `/agents/{id}` | Replace the draft with `expected_revision` and `definition` |
-| POST | `/agents/{id}/publish` | Publish the supplied `expected_revision` or return its existing snapshot |
-| GET | `/agents/{id}/versions` or `/agents/{id}/versions/{version}` | List or read immutable snapshots |
-| DELETE | `/agents/{id}` | Archive the agent and retain its snapshots in storage |
-
-Draft edits increment the revision when the definition changes. Publishing uses that revision as the version number, so unpublished drafts can leave gaps. A stale edit or a request to publish a stale, unpublished revision returns `409`. Structured fields, tool names, policy keys and model options are stored as configuration. The offline engine validates the policy, field schema and tool allowlist when opening a session.
-
-Run checks from `apps/api`. For the integration suite, use an isolated PostgreSQL test database within the development Supabase project. Set both `DATABASE_URL` and `TEST_DATABASE_URL` to that isolated database for the commands below. Tests create and preserve immutable snapshots, so use a disposable database.
+From the repository root:
 
 ```bash
-uv run --locked alembic upgrade head
-uv run --locked alembic check
-uv run --locked pytest --cov=baka_chan --cov-report=term-missing
-uv run --locked ruff check .
-uv run --locked ruff format --check .
-uv run --locked pyright
-```
-
-Run `uv run --locked ruff format .` to apply backend formatting. Run the checks above before pushing. Install and run the Git hooks from the repository root:
-
-```bash
-uv run --project apps/api --locked pre-commit install
-uv run --project apps/api --locked pre-commit run --all-files
-```
-
-The hooks lint and check formatting, validate JSON, TOML and YAML, and check whitespace, conflict markers, private keys and likely secrets. Secret detection runs locally without network verification. CI runs the same hooks, then runs Pyright, Alembic and pytest against disposable PostgreSQL.
-
-### Frontend development playground
-
-Set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` in `apps/web/.env.local` to the publishable key from the same Clerk development instance used by the API. Copy the variable names from `apps/web/.env.example`. Set `NEXT_PUBLIC_BAKA_API_URL` if the API runs somewhere other than `http://127.0.0.1:8000`. The frontend uses the publishable key only.
-
-Start the migrated API as shown above. Add the exact frontend origin, normally `http://localhost:3000`, to both `ALLOWED_ORIGINS` and `CLERK_AUTHORIZED_PARTIES` in `apps/api/.env`, then restart the API. From the repository root:
-
-```bash
-pnpm install --frozen-lockfile
 pnpm --filter @baka-chan/web dev
 ```
 
-Open `http://localhost:3000/demo/loan-agent` and select **Start call**. The public Aangan demo uses synthetic information and simulated outcomes. Calls have a 30-minute maximum. The call interface gives a one-minute warning and Asha closes near the deadline. Voice usage and turn limits can end a call earlier. Adjust the server-side `VOICE_MAX_INFERENCE_TOKENS` setting when changing the spending allowance. Its default is 300,000 provider-reported tokens per call. Set `EMPIRIO_MODEL=qwen3-8-omni-flash-realtime` and the server-side `EMPIRIOLABS_API_KEY` in `apps/api/.env`. Clerk is used for private routes.
+Open:
 
-On Linux, choose the physical microphone if the system default is a loopback. During a development call, open **Session diagnostics** and check that RMS and peak rise when you speak. During microphone acceptance, check that short answers produce a reply, interrupt Asha mid-sentence, and listen for repeated questions or an unrequested language switch. Confirm that qualification wording follows the validated result. Microphone and voice selections apply when you start the next call. See the [Phase 0–4 audit](docs/AUDIT_PHASES_0_4.md) for actual results and limitations.
+```text
+http://localhost:3000
+```
 
-## 🗺️ Roadmap
+### 8. Talk to Asha
 
-- [x] Phase 0 — Local repository and dependency foundation (author-reported)
-- [x] Phase 1 — Backend application and persistent agent definitions (verified locally)
-- [x] Phase 2 — Offline generic runtime, state, tools and LAP policy
-- ✅ Phase 3 — Versioned text knowledge and bounded conversation context
-- 🚧 Phase 4 — Realtime Aangan voice demo. See the [Phase 0–4 audit](docs/AUDIT_PHASES_0_4.md).
-- [ ] Phase 5 — Browser transport and secure shareable sessions
-- [ ] Phase 6 — Exotel outbound calling (conditional)
-- [ ] Phase 7 — Persistence, monitoring, deployment and evaluation gates
-- [ ] Frontend — Coming soon (separate roadmap)
+Visit:
 
-[Detailed phase gates and priorities →](docs/ROADMAP.md)
+```text
+http://localhost:3000/demo/loan-agent
+```
 
-## 🧪 Engineering standards
+Sign in, allow microphone access, choose a supported voice and start a conversation.
 
-We test business rules independently of model calls, simulate disconnects and duplicate events, validate tool arguments, isolate sessions, enforce budgets, and record real failures. We do not claim perfect accuracy, zero latency or production scalability without measurement.
+> [!IMPORTANT]
+> Live voice calls require a valid realtime AI provider configuration. Recordings require the appropriate database and storage configuration. Use development credentials and never commit `.env` files.
+
+---
+
+## 🧪 Testing & Engineering Quality
+
+Reliable agents need more than good prompts.
+
+Baka-chan tests deterministic business rules, tool validation, session lifecycle, knowledge retrieval, voice transport behavior and failure handling independently of live model calls wherever possible.
+
+### Backend
+
+From `apps/api`:
+
+```bash
+uv run --locked pytest
+
+uv run --locked ruff check .
+
+uv run --locked ruff format --check .
+
+uv run --locked pyright
+```
+
+For database integration tests, configure a dedicated disposable PostgreSQL test database and apply the required migrations.
+
+### Frontend
+
+From the repository root:
+
+```bash
+pnpm --filter @baka-chan/web lint
+
+pnpm --filter @baka-chan/web typecheck
+
+pnpm --filter @baka-chan/web test:browser
+
+pnpm --filter @baka-chan/web build
+```
+
+Browser tests require the appropriate Playwright browser setup.
+
+### What we care about
+
+| Area | Objective |
+|---|---|
+| Business correctness | Invalid information must not produce successful qualification |
+| Session isolation | Conversations must not share private customer state |
+| Tool safety | AI-proposed actions must pass backend validation |
+| Audio reliability | Interruptions must not replay stale responses |
+| Conversation lifecycle | Calls must terminate safely |
+| Authentication | Unauthorized users must not access private resources |
+| Persistence | Conversation data must be handled consistently |
+| Resource usage | Session duration, audio queues and model usage must remain bounded |
+
+Actual test results, skipped tests, live acceptance evidence and known limitations are recorded in the [Development Log](docs/DEVELOPMENT_LOG.md).
+
+---
+
+## 🔐 Security & Privacy
+
+Baka-chan is designed with explicit boundaries between conversational AI and authorized software operations.
+
+- Clerk-based authentication and organization authorization.
+- Server-side tool validation and permission checks.
+- Versioned agent configurations and scoped knowledge retrieval.
+- Private recording storage and authorized access.
+- Secure WebSocket communication.
+- Session duration and resource limits.
+- Sensitive credentials excluded from client applications.
+- Sanitized operational logging.
+- AI identity and recording disclosures.
+
+The platform remains in active development and has not undergone an independent production security audit.
+
+Read the [Security Guide](docs/SECURITY.md) for additional details.
+
+---
+
+## 🌍 Live Deployment
+
+<div align="center">
+
+![Vercel](https://img.shields.io/badge/Frontend-Vercel-171717?style=for-the-badge&logo=vercel&logoColor=white)
+![Heroku](https://img.shields.io/badge/Backend-Heroku-430098?style=for-the-badge&logo=heroku&logoColor=white)
+![Supabase](https://img.shields.io/badge/Data-Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white)
+
+</div>
+
+<br />
+
+| Service | Link |
+|---|---|
+| 🌐 Platform | [baka-chan.chandrashekhar.me](https://baka-chan.chandrashekhar.me) |
+| 🎙️ Live Voice Demo | [Talk to Asha](https://baka-chan.chandrashekhar.me/demo/loan-agent) |
+| 🎨 Studio | [Open Dashboard](https://baka-chan.chandrashekhar.me/dashboard) |
+| ⚙️ Backend | [API Service](https://api-baka-chan.chandrashekhar.me) |
+| ❤️ Health Check | [API Health](https://api-baka-chan.chandrashekhar.me/api/v1/health) |
+
+---
 
 ## 📖 Documentation
 
-| Document | Purpose |
-| --- | --- |
-| [PRD](docs/PRD.md) | Product scope and user journeys |
-| [Requirements](docs/REQUIREMENTS.md) | Assignment specification and assumptions |
-| [Architecture](docs/ARCHITECTURE.md) | System boundaries and reliability |
-| [Runtime](docs/AGENT_RUNTIME.md) | State, policies, context and tools |
-| [Data model](docs/DATA_MODEL.md) | PostgreSQL entities and persistence |
-| [Roadmap](docs/ROADMAP.md) | Backend-first phases and completion gates |
-| [Testing](docs/TESTING.md) | Evaluation strategy and acceptance criteria |
-| [Security](docs/SECURITY.md) | Privacy, authorization and demo limits |
-| [Decisions](docs/DECISIONS.md) | Trade-offs and open questions |
-| [Development log](docs/DEVELOPMENT_LOG.md) | Verified progress and outstanding work |
-| [AGENTS.md](AGENTS.md) | Instructions for coding assistants |
+The project includes detailed documentation for developers who want to understand how the system works and why particular engineering decisions were made.
 
-## 🤝 Built by a human, with AI
+| Document | Description |
+|---|---|
+| [🗺️ Roadmap](docs/ROADMAP.md) | Development phases and upcoming milestones |
+| [📋 Product Requirements](docs/PRD.md) | Product vision, scope and user journeys |
+| [🎯 Requirements](docs/REQUIREMENTS.md) | Business requirements and assumptions |
+| [🏗️ Architecture](docs/ARCHITECTURE.md) | System boundaries and engineering design |
+| [🧠 Agent Runtime](docs/AGENT_RUNTIME.md) | Conversation state, tools, policies and context |
+| [🗄️ Data Model](docs/DATA_MODEL.md) | Database structure and persistence |
+| [🧪 Testing](docs/TESTING.md) | Evaluation strategy and acceptance criteria |
+| [🔐 Security](docs/SECURITY.md) | Authentication, authorization and privacy |
+| [💡 Decisions](docs/DECISIONS.md) | Architectural trade-offs and design decisions |
+| [📝 Development Log](docs/DEVELOPMENT_LOG.md) | Implementation evidence and progress |
+| [🔍 Engineering Audit](docs/AUDIT_PHASES_0_4.md) | Phase 0–4 engineering review |
+| [🤖 AGENTS.md](AGENTS.md) | Guidelines for AI-assisted development |
 
-AI assists with implementation, exploration and review. Human direction determines the product goals, architecture, requirements and acceptance criteria. Record actual reviews and test evidence; never invent them.
+---
 
-**Status:** foundation stage. Not a live financial service. Use synthetic data and consenting testers only.
+## 💭 The Philosophy Behind Baka-chan
+
+Building an AI agent is easy.
+
+Building one that behaves reliably, understands context, handles failures, follows business rules and provides a genuinely useful experience is a different challenge.
+
+Baka-chan is an exploration of that challenge.
+
+The project is built incrementally, with a focus on understanding the problem before choosing the solution.
+
+```text
+Understand → Design → Build → Test → Learn → Improve
+```
+
+Start simple. Solve real problems. Introduce complexity only when it earns its place.
+
+---
+
+## 👨‍💻 About the Developer
+
+Baka-chan is independently designed and developed by **Chandrashekhar Yadav**.
+
+The project explores the intersection of software engineering, realtime AI, product design and reliable agent systems.
+
+It started with a voice agent technical assignment and evolved into a broader platform for configurable conversational AI.
+
+AI-assisted development is part of the workflow, while product direction, architectural decisions, requirements, testing and acceptance remain human-led.
+
+<div align="center">
+
+<a href="https://github.com/StarDust130">
+  <img src="https://img.shields.io/badge/GitHub-StarDust130-171717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub profile" />
+</a>
+<a href="https://chandrashekhar.me">
+  <img src="https://img.shields.io/badge/Portfolio-ED432B?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Portfolio" />
+</a>
+<a href="https://github.com/StarDust130/Baka-chan/issues">
+  <img src="https://img.shields.io/badge/Feedback-171717?style=for-the-badge&logo=github&logoColor=white" alt="Project feedback" />
+</a>
+
+</div>
+
+---
+
+<div align="center">
+
+<img src="apps/web/public/gif/dashboard-gif/aangan-loan-assistant.gif" width="130" alt="Baka-chan" />
+
+### The future of business conversations is intelligent.
+
+And we're just getting started.
+
+<br />
+
+**One engine. Any business. Every conversation.**
+
+<br />
+
+If you find Baka-chan interesting, consider leaving a ⭐.
+
+<br />
+
+<a href="https://baka-chan.chandrashekhar.me">
+  <img src="https://img.shields.io/badge/Experience_Baka--chan-ED432B?style=for-the-badge&logoColor=white" alt="Experience Baka-chan" />
+</a>
+
+<br /><br />
+
+<sub>Built with curiosity, coffee and a lot of debugging.</sub>
+
+</div>
