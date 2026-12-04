@@ -6,7 +6,7 @@ import logging
 import re
 from base64 import b64decode, b64encode
 from binascii import Error as Base64Error
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Iterator, Mapping
 from time import monotonic
 from typing import Protocol
 from urllib.parse import urlencode
@@ -15,7 +15,7 @@ import structlog
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
-from baka_chan.agents.schemas import AgentDefinition
+from baka_chan.agents.schemas import AgentDefinition, DefinitionModel
 from baka_chan.core.config import Settings
 from baka_chan.engine.session import Session
 from baka_chan.policies.prompt import (
@@ -44,6 +44,7 @@ from baka_chan.voice.voices import QWEN_VOICE_NAMES
 ENDPOINT = "wss://api.empiriolabs.ai/v1/realtime"
 DEFAULT_MODEL = "qwen3-8-omni-flash-realtime"
 TURN_DETECTION = "server_vad"
+TURN_SILENCE_MS = 600
 NETWORK_TIMEOUT = 8
 MAX_PROVIDER_MESSAGE = 131_072
 MAX_OUTPUT_FRAME = 48_000
@@ -66,6 +67,7 @@ LIFECYCLE_EVENTS = {
     "response.audio_transcript.done",
     "response.output_audio_transcript.done",
     "response.function_call_arguments.done",
+    "response.output_item.done",
     "response.done",
 }
 LOGGER = logging.getLogger("baka_chan.voice.provider")
@@ -229,6 +231,32 @@ def _usage(event: dict[str, object]) -> dict[str, int]:
     }
 
 
+def _tool_call(response_id: str, item: dict[str, object]) -> ToolCall | None:
+    call_id = _string(item.get("call_id"))
+    name = _string(item.get("name"))
+    if call_id and name:
+        return ToolCall(
+            response_id, call_id, name, _string(item.get("arguments"), 12_000)
+        )
+    return None
+
+
+def _completed_tool_calls(
+    event: dict[str, object], response_id: str
+) -> Iterator[ToolCall]:
+    output = _object(event.get("response")).get("output")
+    if not isinstance(output, list):
+        return
+    for value in output:
+        item = _object(value)
+        if item.get("type") == "function_call" and item.get("status") in (
+            None,
+            "completed",
+        ):
+            if call := _tool_call(response_id, item):
+                yield call
+
+
 def normalize_event(
     event: dict[str, object], *, received_at: float | None = None
 ) -> ProviderEvent | None:
@@ -240,7 +268,9 @@ def normalize_event(
         kind in {"input_audio_buffer.speech_stopped", "input_audio_buffer.committed"}
         and item
     ):
-        return SpeechStopped(item, received_at)
+        return SpeechStopped(
+            item, received_at, committed=kind == "input_audio_buffer.committed"
+        )
     if kind in {
         "conversation.item.input_audio_transcription.completed",
         "conversation.item.input_audio_transcription.failed",
@@ -276,15 +306,17 @@ def normalize_event(
             (index if type(index := event.get("content_index")) is int else None),
         )
     if kind == "response.function_call_arguments.done":
-        call_id = _string(event.get("call_id"))
-        name = _string(event.get("name"))
-        if response_id and call_id and name:
-            return ToolCall(
-                response_id,
-                call_id,
-                name,
-                _string(event.get("arguments"), 12_000),
-            )
+        # The realtime contract guarantees call_id/name/arguments but does not
+        # always include response_id. Keep the call and associate it with the
+        # active response in the conversation rather than dropping it.
+        return _tool_call(response_id, event)
+    if kind == "response.output_item.done" and response_id:
+        output_item = _object(event.get("item"))
+        if (
+            output_item.get("type") == "function_call"
+            and output_item.get("status") == "completed"
+        ):
+            return _tool_call(response_id, output_item)
     if kind == "response.done":
         if not response_id:
             return None
@@ -296,6 +328,63 @@ def normalize_event(
             received_at=received_at,
         )
     return None
+
+
+def tool_parameters(name: str, schema: type[DefinitionModel]) -> dict[str, object]:
+    """Return a compact function schema the realtime provider can echo."""
+    if name != "collect_information":
+        return schema.model_json_schema()
+    # Pydantic's nested $defs/patternProperties schema is valid JSON Schema but
+    # gives small realtime tool-callers little room for error. Keep the same
+    # validation contract in a flat, provider-friendly shape. The backend still
+    # validates every answer with the Pydantic model.
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["answers"],
+        "properties": {
+            "answers": {
+                "type": "object",
+                "description": (
+                    "Map each configured screening field key to one answer. Submit "
+                    "all clearly stated facts from the latest caller turn together."
+                ),
+                "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["value", "confirmed"],
+                    "properties": {
+                        "value": {
+                            "type": ["boolean", "integer", "number", "string"],
+                            "description": (
+                                "Integer rupees for amounts, whole years for tenure, "
+                                "and a supported category for category fields."
+                            ),
+                        },
+                        "confirmed": {"type": "boolean"},
+                        "correction": {"type": "boolean", "default": False},
+                    },
+                },
+            }
+        },
+    }
+
+
+def schema_summary(tools: list[dict[str, object]]) -> list[dict[str, object]]:
+    summary: list[dict[str, object]] = []
+    for tool in tools:
+        parameters = _object(tool.get("parameters"))
+        properties = parameters.get("properties")
+        summary.append(
+            {
+                "name": tool.get("name")
+                if isinstance(tool.get("name"), str)
+                else "unknown",
+                "properties": len(properties) if isinstance(properties, dict) else 0,
+                "flat": "$defs" not in parameters,
+            }
+        )
+    return summary
 
 
 def _validate_audio(session: dict[str, object], caps: Capabilities) -> None:
@@ -350,6 +439,7 @@ class EmpirioRealtime:
                     "turn_detection": {
                         "type": TURN_DETECTION,
                         "create_response": True,
+                        "silence_duration_ms": TURN_SILENCE_MS,
                     },
                     "input_audio_transcription": transcription,
                     "max_response_output_tokens": 800,
@@ -432,6 +522,21 @@ class EmpirioRealtime:
                     else None
                 ),
             )
+        returned_tools = updated.get("tools")
+        if isinstance(returned_tools, list):
+            requested_names = {
+                name for tool in tools if isinstance(name := tool.get("name"), str)
+            }
+            acknowledged_names = {
+                name
+                for tool in returned_tools
+                if isinstance(name := _object(tool).get("name"), str)
+            }
+            if not requested_names <= acknowledged_names:
+                raise VoiceError(
+                    "unsupported_capabilities",
+                    "Voice provider did not acknowledge the requested tools.",
+                )
 
     async def _send(self, payload: Mapping[str, object]) -> None:
         async with self._write_lock:
@@ -503,6 +608,12 @@ class EmpirioRealtime:
                 ):
                     diagnostics.put_nowait(raw)
                 if event is not None:
+                    if isinstance(event, ResponseDone) and event.success:
+                        # Qwen repeats completed function items in response.done.
+                        # Dispatch before completion so a missing arguments event
+                        # cannot make the runtime skip a tool or its continuation.
+                        for call in _completed_tool_calls(raw, event.id):
+                            yield call
                     yield event
         except (OSError, WebSocketException, TimeoutError):
             raise VoiceError(
@@ -601,7 +712,7 @@ async def run_voice(
             "type": "function",
             "name": name,
             "description": description,
-            "parameters": schema.model_json_schema(),
+            "parameters": tool_parameters(name, schema),
         }
         for name, schema in engine.permitted_tools.items()
         if (description := TOOL_DESCRIPTIONS.get(name))
@@ -612,6 +723,8 @@ async def run_voice(
         if settings.app_env == "development"
         else None
     )
+    if log is not None:
+        log.info("voice.tool_schemas", tools=schema_summary(tools))
     try:
         async with deadline:
             async with _connect(model, key) as socket:
