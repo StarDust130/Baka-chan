@@ -17,9 +17,25 @@ def test_voice_prompt_requires_end_tool_before_farewell(inbound: bool) -> None:
         "At any stage, a clear loan refusal, opt-out, request to stop or intentional "
         'goodbye requires end_session(reason="declined") immediately, before the farewell.'
     ) in instructions
-    assert "Once a terminal tool is accepted, close without follow-up questions." in (
-        instructions
+    assert (
+        "Once a terminal tool is accepted, say the goodbye once and stop without "
+        "follow-up questions or another tool call."
+    ) in instructions
+
+
+def test_active_lap_voice_prompt_matches_repair_and_termination_contracts() -> None:
+    definition = lap_definition("hi-Latn")
+    instructions = " ".join(
+        voice_instructions(definition, definition.allowed_tools).split()
     )
+
+    assert "submit integer rupees" in instructions
+    assert "correct only that operation once" in instructions
+    assert "never ask the caller to repeat it" in instructions
+    assert 'end_session(reason="customer_hangup")' in instructions
+    assert "a plain yes, no or okay" in instructions
+    assert "say the goodbye once and stop" in instructions
+    assert "without follow-up questions or another tool call" in instructions
 
 
 def test_default_lap_voice_prompt_uses_neutral_contextual_hinglish() -> None:
