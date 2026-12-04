@@ -1,42 +1,58 @@
+
 # 🗺️ Baka-chan — Development Roadmap
 
 > One engine. Many agents. Endless conversations.
 
-Baka-chan is being built incrementally, starting with a reliable, extensible conversational AI engine before introducing the complete agent management experience.
+Baka-chan is an AI-native conversational platform for building, deploying and monitoring intelligent voice agents across browsers and telephone networks.
+
+The platform is developed incrementally, prioritizing reliable engineering, natural conversations, controlled resource usage and excellent user experience.
 
 ---
 
 ## 📊 Development Progress
 
-**Backend — 4/8 phases**
+**Core milestones — 5/8 completed at MVP level**
 
-`████████░░░░░░░░` 50%
+`██████████░░░░░░` 62.5%
 
 | Phase | Milestone | Status |
 |---|---|---|
 | 00 | 🏗️ Project Foundation | ✅ Completed |
 | 01 | ⚙️ Backend Foundation | ✅ Completed |
-| 02 | 🧠 Core Agent Engine | ✅ Completed (offline) |
-| 03 | 📚 Knowledge & Context Engine | ✅ Completed (hybrid retrieval) |
-| 04 | 🎙️ Realtime Voice Engine | 🚧 In Progress |
-| 05 | 🌐 Browser & Shareable Agents | ⏳ Upcoming |
-| 06 | 📞 Telephony Integration | ⏳ Upcoming |
-| 07 | 🛡️ Reliability & Deployment | ⏳ Upcoming |
-| — | 🎨 Baka-chan Studio | 🚧 In Progress|
+| 02 | 🧠 Core Agent Engine | ✅ Completed |
+| 03 | 📚 Knowledge & Context Engine | ✅ Completed (development baseline) |
+| 04 | 🎙️ Realtime Voice Engine | ✅ MVP Completed |
+| 05 | 🌐 Browser & Shareable Agents | 🚧 Partially Completed |
+| 06 | 📞 Telephony Integration | 🚧 Current Focus |
+| 07 | 🛡️ Reliability, Evaluation & Deployment | 🚧 Partially Completed |
+| — | 🎨 Baka-chan Studio | 🚧 Active Development |
 
-**Current focus** — Phase 4 public Aangan voice acceptance in Brave.
+**Current focus:** Phase 06 — Inbound telephone conversations through Exotel using the existing Baka-chan voice engine.
+
+### Live Deployment
+
+- **Platform:** https://baka-chan.chandrashekhar.me
+- **Live agent:** https://baka-chan.chandrashekhar.me/demo/loan-agent
+- **Backend:** https://api-baka-chan.chandrashekhar.me
+- **Frontend hosting:** Vercel
+- **Backend hosting:** Heroku
+- **Database and storage:** Supabase
+- **Authentication:** Clerk
 
 ---
 
 ## 🎯 Engineering Philosophy
 
 - Build for real problems, not hypothetical complexity.
-- Keep the core engine independent of providers and communication channels.
+- Start simple and introduce complexity only when necessary.
+- Maintain one reusable agent engine across communication channels.
+- Keep business logic independent of providers and transports.
 - Let AI understand and communicate; let software enforce critical decisions.
-- Design for concurrent sessions, predictable failures and controlled resource usage.
+- Design for predictable failures and controlled resource usage.
 - Prioritize correctness, maintainability, security and user experience.
 - Measure performance before optimizing.
-- Complete, test and review each phase before moving forward.
+- Preserve working functionality while introducing new capabilities.
+- Complete, test, review and document every milestone.
 
 ---
 
@@ -48,13 +64,15 @@ Baka-chan is being built incrementally, starting with a reliable, extensible con
 
 - ✅ Monorepo structure
 - ✅ Python and uv setup
-- ✅ Backend dependency installation
-- ✅ Next.js and pnpm workspace setup
+- ✅ Backend dependencies
+- ✅ Next.js frontend workspace
 - ✅ Dependency lockfiles
 - ✅ Git repository
-- ✅ Module directory structure
+- ✅ Modular directory structure
 
-**Outcome:** A structured foundation for backend and frontend development.
+### Outcome
+
+A structured foundation for independent backend and frontend development.
 
 ---
 
@@ -62,58 +80,48 @@ Baka-chan is being built incrementally, starting with a reliable, extensible con
 
 **Goal:** Establish the infrastructure required to create, configure and manage AI agents.
 
-### Must have
+### Core Infrastructure
 
 - ✅ FastAPI application and lifecycle management
 - ✅ Typed environment configuration
 - ✅ Structured logging and request identifiers
 - ✅ Centralized exception handling
 - ✅ Versioned REST APIs
+- ✅ WebSocket error contracts
 - ✅ Health and readiness endpoints
-- ✅ Supabase PostgreSQL connection support, exercised against local PostgreSQL
-- ✅ SQLAlchemy async database sessions
+- ✅ Supabase PostgreSQL integration
+- ✅ SQLAlchemy asynchronous database sessions
 - ✅ Alembic migrations
-- ✅ Clerk session authentication and organization authorization
+- ✅ Database connection pooling and timeouts
+- ✅ Clerk authentication
+- ✅ Organization-based authorization
 - ✅ Agent configuration schema
 - ✅ Agent CRUD operations
 - ✅ Draft and published agent versions
 - ✅ Organization and resource isolation
 - ✅ Unit and integration tests
+- ✅ Backend CI and pre-commit checks
 
-### Required follow-up to the completed baseline
+### Future Improvements
 
-- ✅ Use Clerk B2B for administrative identity, workspaces, membership, invitations, roles and permissions.
-- ✅ Scope agent and version data to the verified active organization, with database constraints and regression tests.
-- ✅ Validate enabled foundation settings at startup, document placeholders, and verify graceful cleanup and database readiness.
-- ✅ Add readable local Structlog output, production JSON and async request correlation. Feature-specific lifecycle events land with their features.
-- ✅ Add typed foundation errors and safe HTTP responses.
-- [ ] Define and apply the WebSocket error contract when the transport lands.
-- ✅ Verify pooled database timeouts, rollback and cleanup under failures and cancellation.
-- ✅ Add and document reproducible pre-commit hooks and backend CI checks.
-- [ ] Add frontend lint and build checks when the app is runnable.
-
-### Good to have
-
-- ✅ OpenAPI documentation improvements
 - [ ] Database connection monitoring
-- ✅ Automated CI workflow
+- [ ] Comprehensive frontend CI checks
+- [ ] Automated dependency security reviews
 
-### Completion criteria
+### Completion Criteria
 
-The backend starts reliably, authenticated users can create and manage independent agents, invalid requests are handled correctly, database migrations work, and published agent configurations remain immutable.
-
-The backend was verified against hosted development PostgreSQL and signed Clerk-style sessions. A live Clerk browser sign-in and a hosted CI run remain release checks. See the [development log](DEVELOPMENT_LOG.md) for test evidence.
+Authenticated users can create and manage independent agents. Published configurations remain immutable, database migrations work, and invalid operations are rejected correctly.
 
 ---
 
-## 🧠 Phase 02 — Core Agent Engine
+## ✅ Phase 02 — Core Agent Engine
 
-**Goal:** Build Baka-chan's reusable intelligence layer, independent of AI providers, business domains and communication channels.
+**Goal:** Build a reusable intelligence layer independent of AI providers, business domains and communication channels.
 
-### Must have
+### Core Capabilities
 
 - ✅ Generic agent configuration
-- ✅ Session orchestrator
+- ✅ Session orchestration
 - ✅ Conversation lifecycle management
 - ✅ Typed conversation state
 - ✅ Structured information extraction
@@ -123,43 +131,50 @@ The backend was verified against hosted development PostgreSQL and signed Clerk-
 - ✅ Tool permissions and allowlists
 - ✅ Idempotent tool execution
 - ✅ Business policy interface
+- ✅ Deterministic state transitions
 - ✅ Conversation completion conditions
 - ✅ Session isolation
 - ✅ Timeout and cancellation handling
-- ✅ Deterministic state transitions
 
-### First business use case — Aangan Capital LAP
+### First Business Use Case — Aangan Capital LAP
 
-- ✅ Customer identity verification
+**Agent:** Asha
+
+- ✅ Customer identity confirmation
 - ✅ Loan offer presentation
 - ✅ Seven eligibility question groups
 - ✅ Out-of-order information collection
 - ✅ Correction and ambiguity handling
 - ✅ Deterministic eligibility validation
-- ✅ Loan amount limit handling
-- ✅ Loan transfer routing
-- ✅ Callback scheduling
-- ✅ Validated human handoff
-- ✅ Natural Hindi and English system prompt
-- ✅ All required dynamic prompt variables
+- ✅ Loan amount limit enforcement
+- ✅ Loan transfer request handling
+- ✅ Callback request collection
+- ✅ Validated human handoff decisions
+- ✅ Hindi, Hinglish and English instructions
+- ✅ Dynamic customer context
+- ✅ Structured conversation outcomes
 
-### Good to have
+> Callback and handoff decisions are simulated in the demonstration. The platform does not issue actual loan approvals or automatically initiate real financial operations.
+
+### Runtime Reusability
 
 - ✅ Second agent definition demonstrating runtime reuse
 - ✅ Configurable structured data collection
 - ✅ Text-based development playground
 
-### Completion criteria
+### Completion Criteria
 
-The core engine can execute complete conversations independently of voice infrastructure. Business rules pass deterministic tests, incomplete information cannot trigger successful qualification, and new agent definitions can reuse the existing runtime.
+Business decisions are enforced by validated software policies rather than relying exclusively on model-generated responses.
+
+New agent definitions can reuse the existing runtime without duplicating core intelligence.
 
 ---
 
-## 📚 Phase 03 — Knowledge & Context Engine
+## ✅ Phase 03 — Knowledge & Context Engine
 
 **Goal:** Give agents accurate, relevant business knowledge without unnecessary context or latency.
 
-### Must have
+### Core Capabilities
 
 - ✅ Dynamic system prompt builder
 - ✅ Agent identity and personality context
@@ -169,285 +184,611 @@ The core engine can execute complete conversations independently of voice infras
 - ✅ Context size management
 - ✅ Knowledge base creation and management
 - ✅ Text-based knowledge ingestion
+- ✅ PDF, Markdown and TXT ingestion
+- ✅ Document chunking
+- ✅ Embedding generation
+- ✅ PostgreSQL full-text search
+- ✅ pgvector semantic retrieval
+- ✅ Hybrid retrieval
 - ✅ Agent-scoped knowledge retrieval
 - ✅ Knowledge search tool
 - ✅ Source metadata tracking
 - ✅ Version-pinned knowledge
 - ✅ Unknown-answer handling
 - ✅ Protection against untrusted document instructions
+- ✅ Knowledge retrieval evaluations
 
-### Good to have
+### Production Follow-up
 
-- ✅ PDF, Markdown and TXT ingestion
-- ✅ Document chunking
-- ✅ Embedding generation
-- ✅ PostgreSQL full-text search
-- ✅ pgvector semantic search
-- ✅ Hybrid retrieval
+- [ ] Reliable production embedding model provisioning
+- [ ] Verify retrieval quality in the deployed environment
+- [ ] Measure embedding memory and CPU consumption
+
+### Future Improvements
+
 - [ ] Retrieval caching
 - [ ] Conversation summarization
-
-### Advanced
-
 - [ ] Website knowledge ingestion
 - [ ] Retrieval reranking
 - [ ] Cross-session customer memory
-- ✅ Knowledge retrieval evaluations
 - [ ] Automated knowledge synchronization
 
-### Completion criteria
+### Completion Criteria
 
-Agents retrieve accurate, relevant information from their own knowledge bases, maintain compact conversation context, avoid fabricated answers and never access another agent's private knowledge.
+Agents retrieve relevant information from their own knowledge bases, maintain compact context and never access another agent's private knowledge.
+
+The development baseline is complete. Production semantic retrieval remains subject to embedding availability.
 
 ---
 
-## 🎙️ Phase 04 — Realtime Voice Engine
+## ✅ Phase 04 — Realtime Voice Engine
 
-**Goal:** Enable fast, natural speech-to-speech conversations using replaceable realtime AI providers.
+**Goal:** Enable natural, low-latency speech-to-speech conversations using replaceable realtime AI providers.
 
-**Status — in progress.** Implementation, fixture checks and live acceptance have different evidence. See the [Phase 0–4 engineering audit](AUDIT_PHASES_0_4.md).
+**Status:** MVP implementation completed and exercised in local and deployed browser environments.
 
-### Must have
+### Realtime Infrastructure
 
-| Item | Evidence and outstanding work |
-| --- | --- |
-| Realtime provider interface | Exercised by the real adapter and simulated provider. |
-| EmpirioLabs WebSocket adapter | Live Qwen session initialized and exchanged audio over one connection. |
-| Configurable model and voice selection | One supported model profile. The public demo offers its documented voices per call. |
-| Provider capability detection | Known model aliases and negotiated settings checked at startup. No general discovery across models. |
-| Bidirectional audio streaming | Confirmed on the public page in Brave with synthetic microphone speech. Physical human conversation remains an acceptance check. |
-| Audio format normalization | Capture worklet emits mono 16 kHz PCM16 LE. Playback worklet consumes 24 kHz PCM16. Live provider recognized English. |
-| Session initialization | Public greeting and ready event observed. Private authentication covered separately by fixtures. |
-| Realtime transcription | English utterances handled. Automatic Hindi recognition produced an unsupported transcript in the baseline. |
-| Function calling integration | Native Qwen function calls are correlated to the caller turn, validated by the backend and reducer, returned as function outputs and followed by one continuation in offline tests. |
-| Validated tool-result delivery | Reducer, permission checks and provider tool-result path exercised by fixtures. See the audit for live outcomes. |
-| Voice activity and turn detection | Three fixture utterances produced VAD events in the initial Brave call. |
-| Barge-in and interruptions | Browser queue flush exercised. Physical overlap and acoustic stop time require listening. |
-| Response cancellation | Local generation retirement is tested. Upstream Qwen cancellation depends on speech VAD. |
-| Playback buffer management | Worklet acknowledges render consumption and clears stale generations. |
-| Bounded audio queues | Browser upload/playback and provider limits have fixture coverage. Sustained live load remains open. |
-| Silence handling | Qwen handles caller turn detection. A browser playback drain receipt starts the six-second silence interval. Provider progress and tool execution have separate deadlines. Real-device turn timing remains open. |
-| Connection heartbeat | WebSocket ping interval and timeout configured upstream. Live heartbeat-loss recovery not measured. |
-| Session timeout and cleanup | Per-session deadlines and resource disposal exercised by fixtures. |
-| Usage and cost tracking | Token usage comes from the provider. Monetary cost is available only with explicit provider reporting. |
-| Hindi, Hinglish and English voice testing | Partial live evidence. A fluent multilingual listening pass is outstanding. |
+- ✅ Realtime provider interface
+- ✅ EmpirioLabs WebSocket adapter
+- ✅ Configurable model and voice selection
+- ✅ Bidirectional audio streaming
+- ✅ Browser microphone capture
+- ✅ Realtime audio playback
+- ✅ Audio format normalization
+- ✅ Voice activity detection
+- ✅ Session initialization
+- ✅ Session authentication
+- ✅ Automatic authentication renewal
+- ✅ Realtime transcription
+- ✅ Native function calling
+- ✅ Validated tool-result delivery
+- ✅ Bounded audio queues
+- ✅ Connection heartbeat and timeouts
+- ✅ Session cancellation and cleanup
 
-### Good to have
+### Conversation Experience
 
-| Item | Status |
-| --- | --- |
-| Multiple model support | Deferred. This phase uses the selected Qwen model. |
-| Voice customization | Per-call selection from the supported presets. |
-| Latency breakdown | Backend provider timing and browser render/clear timing. Physical end-to-end measurements remain open. |
-| Configurable speaking behaviour | Agent configuration supplies instructions. Wider tuning and natural delivery remain unverified. |
-| Provider-specific recovery strategies | Late or missing response events, stale audio, empty replies and a missing terminal continuation have bounded handling. Extended outage and reconnect acceptance remains open. |
+- ✅ Natural speech-to-speech interaction
+- ✅ Hindi, Hinglish and English conversations
+- ✅ Barge-in support
+- ✅ Stale playback cancellation
+- ✅ Silence handling
+- ✅ Context-aware responses
+- ✅ Business policy enforcement
+- ✅ Conversation outcome generation
+- ✅ Automatic call termination
+- ✅ Playback acknowledgement before termination
 
-### Development model
+### Persistence and Observability
+
+- ✅ Conversation history
+- ✅ Structured customer information
+- ✅ Transcript persistence
+- ✅ Conversation outcome persistence
+- ✅ Browser call recording pipeline
+- ✅ Response latency measurements
+- ✅ Audio forwarding measurements
+- ✅ Provider usage tracking
+- ✅ Structured voice lifecycle logs
+
+### Remaining Quality Improvements
+
+- [ ] Improve multilingual transcription reliability
+- [ ] Reduce repetitive responses and closing statements
+- [ ] Expand physical-device interruption testing
+- [ ] Measure end-to-end audible latency
+- [ ] Expand provider failure and recovery evaluations
+- [ ] Sustained concurrent-session testing
+- [ ] Complete production recording acceptance tests
+
+### Development Model
 
 `qwen3-8-omni-flash-realtime`
 
-Models and voices remain configurable without modifying the core agent engine.
+### Completion Criteria
 
-### Completion criteria
+The agent conducts complete voice conversations, executes validated tools, handles interruptions, produces structured business outcomes and terminates safely.
 
-The agent can conduct natural voice conversations, execute validated tools, handle interruptions without stale audio playback, recover or terminate safely when connections fail, and produce measurable usage and latency data.
-
-Critical spoken decisions must remain consistent with validated business policies.
+The MVP is operational. Remaining quality and reliability improvements continue in Phase 07.
 
 ---
 
-## 🌐 Phase 05 — Browser & Shareable Agents
+## 🚧 Phase 05 — Browser & Shareable Agents
 
-**Goal:** Allow anyone with authorized access to interact with a published agent through their browser.
+**Goal:** Allow users to interact with published agents through controlled, shareable browser experiences.
 
-### Must have
+### Current Browser MVP
 
-- [ ] Browser transport adapter
-- [ ] WebSocket session endpoint
-- [ ] Session authentication
-- [ ] Ephemeral session credentials for public demos without Clerk sign-in
-- [ ] Browser audio protocol
-- [ ] Shareable agent links
-- [ ] Published agent version resolution
+- ✅ Browser voice transport
+- ✅ Secure WebSocket session endpoint
+- ✅ Clerk session authentication
+- ✅ Browser audio protocol
+- ✅ Published agent version resolution
+- ✅ Dedicated shareable Asha demo page
+- ✅ Model-supported voice selection
+- ✅ Microphone permission handling
+- ✅ Live voice conversation controls
+- ✅ Session duration and resource limits
+- ✅ Concurrent connection limits
+- ✅ Restricted demonstration tools
+- ✅ Customer consent and AI disclosure
+- ✅ Conversation recording pipeline
+- ✅ Structured session outcomes
+- ✅ Production browser deployment
+
+### Multi-Channel Demo Experience
+
+- [ ] Browser Call and Phone Call selector
+- [ ] Inbound phone calling instructions
+- [ ] Configured telephone number display
+- [ ] Click-to-call support on mobile
+- [ ] Copy phone number action
+- [ ] Restricted trial access instructions
+- [ ] Telephony availability indicators
+- [ ] Preserve existing browser call behavior
+
+### Future Share-Link Management
+
+- [ ] Generic shareable links for published agents
 - [ ] Public and private access modes
+- [ ] Anonymous sessions with scoped ephemeral credentials
 - [ ] Link expiration
 - [ ] Link revocation
-- [ ] Session duration limits
-- [ ] Rate limiting
-- [ ] Concurrent session limits
-- [ ] Spending limits
-- [ ] Restricted public-session tools
-- [ ] Live transcript events
-- [ ] Structured session outcomes
-- [ ] Customer consent and AI disclosure
-- [ ] Minimal browser development harness
-
-### Good to have
-
 - [ ] PIN-protected links
-- [ ] Configurable demo usage limits
+- [ ] Per-link usage limits
+- [ ] Per-link spending limits
 - [ ] Share-link analytics
-- [ ] Custom welcome messages
 
-### Completion criteria
+### Completion Criteria
 
-Multiple users can independently interact with the same published agent. Shared links provide controlled access without exposing credentials, private information or unrestricted tools.
+Authorized users can access published agents through browser or telephone channels without exposing private credentials, organization data or unrestricted tools.
 
-Expired, revoked and exhausted links must be rejected correctly.
+Generic share-link management remains a separate future milestone.
 
 ---
 
-## 📞 Phase 06 — Telephony Integration
+## 🚧 Phase 06 — Telephony Integration
 
-**Goal:** Connect Baka-chan agents to real telephone conversations.
+**Goal:** Connect existing Baka-chan agents to real telephone conversations without duplicating the intelligence layer.
 
-### Must have
+**Implementation strategy:** Inbound first.
 
-- [ ] Generic telephony provider interface
-- [ ] Exotel integration
-- [ ] Agent-to-phone-number assignment
-- [ ] Authorized outbound calling
-- [ ] Call lifecycle management
+**Provider:** Exotel Voicebot / AgentStream.
+
+### Architecture
+
+Browser and telephone conversations use the same agent engine, tools, policies, knowledge and persistence layer.
+
+    Browser WebSocket ──────┐
+                            │
+                            ▼
+                     Voice Transport
+                            ▲
+                            │
+    Exotel AgentStream ─────┘
+                            │
+                            ▼
+                  Baka-chan Voice Engine
+                            │
+                ┌───────────┼───────────┐
+                ▼           ▼           ▼
+              Tools      Policies    Knowledge
+                └───────────┼───────────┘
+                            ▼
+                  Conversation Persistence
+                            │
+                            ▼
+                    Logs and Analytics
+
+No new microservices, AI providers or databases are required for the initial implementation.
+
+### Phase 6.0 — Exotel Connectivity Proof
+
+**Goal:** Confirm that the current Exotel account supports external bidirectional voice streaming.
+
+- ✅ Exotel trial account available
+- ✅ Trial phone number available
+- ✅ Voicebot applet available
+- ✅ Custom WebSocket URL configuration available
+- [ ] Confirm AgentStream account entitlement
+- [ ] Confirm KYC requirements
+- [ ] Implement secured temporary WebSocket test endpoint
+- [ ] Deploy connectivity test to Heroku
+- [ ] Configure Voicebot test flow
+- [ ] Connect authorized inbound test call
+- [ ] Receive Exotel audio events
+- [ ] Send audio back to the caller
+- [ ] Verify negotiated audio format
+- [ ] Verify playback acknowledgement behavior
+- [ ] Verify stream termination and hangup
+
+**Acceptance gate:** A real telephone call must successfully exchange audio in both directions before full integration proceeds.
+
+If Exotel rejects streaming because of account restrictions, resolve provider permissions first.
+
+### Phase 6.1 — Shared Voice Transport
+
+**Goal:** Reuse the existing voice engine across browser and telephone channels.
+
+- [ ] Review existing browser transport boundaries
+- [ ] Extract minimal shared transport interface
+- [ ] Standardize incoming audio events
+- [ ] Standardize outgoing audio delivery
+- [ ] Standardize playback cancellation
+- [ ] Standardize playback completion
+- [ ] Standardize transport disconnect events
+- [ ] Separate transport identity from agent intelligence
+- [ ] Preserve existing browser protocol
+- [ ] Run browser regression tests
+
+Avoid speculative abstractions. Extract only the functionality needed by both transports.
+
+### Phase 6.2 — Exotel Audio Adapter
+
+**Goal:** Translate telephone audio into the existing realtime provider's audio protocol.
+
+- [ ] Exotel WebSocket stream endpoint
+- [ ] Provider connection authentication
+- [ ] Stream initialization and metadata validation
+- [ ] Exotel call and stream identifiers
+- [ ] Incoming audio decoding
+- [ ] Outgoing audio encoding
+- [ ] Streaming PCM resampling where required
+- [ ] Audio frame validation
+- [ ] Bounded audio queues
+- [ ] Backpressure handling
+- [ ] Shared voice engine integration
+- [ ] End-to-end bidirectional voice streaming
+
+Use the provider-negotiated audio format rather than assuming all telephone streams use the same sample rate.
+
+### Phase 6.3 — Telephone Conversation Lifecycle
+
+**Goal:** Make telephone conversations natural and reliable.
+
+- [ ] Inbound-specific agent greeting
+- [ ] AI identity disclosure
+- [ ] Recording consent handling
+- [ ] Caller context initialization
+- [ ] Realtime speech detection
+- [ ] Barge-in and interruption handling
+- [ ] Provider playback cancellation
+- [ ] Playback acknowledgement correlation
+- [ ] Silence handling
+- [ ] Customer hangup detection
+- [ ] Automatic agent hangup
+- [ ] Maximum call duration
+- [ ] Connection timeout handling
+- [ ] Provider failure handling
+- [ ] Graceful terminal response playback
+- [ ] Session resource cleanup
+
+Inbound callers must not be treated as previously verified customers merely because they dialed the agent's number.
+
+### Phase 6.4 — Telephone Persistence & Recordings
+
+**Goal:** Store telephone conversations alongside existing browser conversations.
+
+- [ ] Conversation channel field
+- [ ] Browser and phone channel values
+- [ ] Provider call identifier
+- [ ] Provider stream identifier
+- [ ] Masked caller phone number
+- [ ] Call direction
+- [ ] Call lifecycle status
+- [ ] Call start, connection and end timestamps
+- [ ] Structured conversation outcomes
+- [ ] Caller and agent transcripts
+- [ ] Customer information
+- [ ] Tool execution events
+- [ ] Response latency metrics
+- [ ] Consent-aware recording collection
+- [ ] Authorized provider recording retrieval
+- [ ] Private Supabase recording storage
+- [ ] Recording availability status
+- [ ] Idempotent callback processing
+- [ ] Duplicate conversation prevention
+- [ ] Organization and agent ownership enforcement
+- [ ] Backward-compatible database migrations
+
+Phone recordings are collected through the telephone integration rather than browser MediaRecorder.
+
+Raw caller identifiers and recording URLs must never be exposed publicly.
+
+### Phase 6.5 — Multi-Channel Demo UI
+
+**Goal:** Extend the existing Asha demonstration without creating unnecessary new pages.
+
+Existing route:
+
+`/demo/loan-agent`
+
+#### Browser Call
+
+- ✅ Existing microphone-based voice experience
+- ✅ Voice selection
+- ✅ Start and end call controls
+- ✅ Browser recording pipeline
+
+#### Phone Call
+
+- [ ] Browser / Phone channel selector
+- [ ] Display configured Exotel number
+- [ ] Click-to-call action
+- [ ] Copy number action
+- [ ] Explain trial PIN requirements
+- [ ] Clear inbound calling instructions
+- [ ] Mobile-friendly layout
+- [ ] Feature availability and error states
+- [ ] Recording disclosure
+- [ ] Controlled tester access
+
+The initial telephone experience will use inbound calls to minimize friction.
+
+Trial PINs and personal verification details must not be published in the public demo.
+
+### Phase 6.6 — Logs & Analytics Integration
+
+**Goal:** Present both communication channels through the same monitoring experience.
+
+#### Conversation Logs
+
+- [ ] Browser / Phone channel indicator
+- [ ] Channel filters
+- [ ] Masked caller number
+- [ ] Inbound call direction
+- [ ] Telephone call status
+- [ ] Phone conversation transcripts
+- [ ] Phone recording playback
+- [ ] Customer information and outcomes
+- [ ] Technical provider metadata
+
+#### Analytics
+
+- [ ] Total conversations by channel
+- [ ] Browser call count
+- [ ] Telephone call count
+- [ ] Completion rates by channel
+- [ ] Average conversation duration
+- [ ] Response latency by channel
+- [ ] Business outcome distribution
+- [ ] Recording availability
+- [ ] Telephone connection failures
+- [ ] Provider usage metrics when available
+
+Reuse existing analytics components and metric definitions.
+
+Do not invent unavailable measurements or treat server-side audio latency as actual audible telephone latency.
+
+### Phase 6.7 — Security, Testing & Deployment
+
+**Goal:** Release a controlled, reliable telephone demonstration.
+
 - [ ] Provider webhook validation
-- [ ] Bidirectional audio streaming
-- [ ] Telephony audio codec conversion
-- [ ] Audio playback cancellation
-- [ ] Call status tracking
-- [ ] Duplicate request prevention
-- [ ] Failed-call handling
-- [ ] Customer hangup handling
-- [ ] Consent-aware call recording
-- [ ] Shared agent runtime integration
+- [ ] Authenticated stream initialization
+- [ ] Short-lived stream authorization
+- [ ] Replay protection
+- [ ] Duplicate event handling
+- [ ] Agent and organization routing validation
+- [ ] Caller access controls
+- [ ] Concurrent telephone call limits
+- [ ] Maximum call duration enforcement
+- [ ] Resource and spending limits
+- [ ] Telephone feature flag
+- [ ] Secure credential storage
+- [ ] Sensitive information redaction
+- [ ] Recording consent and privacy review
+- [ ] Exotel adapter unit tests
+- [ ] Simulated telephone integration tests
+- [ ] Browser regression tests
+- [ ] Real telephone acceptance tests
+- [ ] Production database migrations
+- [ ] Heroku deployment
+- [ ] Vercel deployment
+- [ ] Production smoke tests
+- [ ] Documentation and known limitations
 
-### Good to have
+### Initial Release Constraints
 
-- [ ] Inbound calling
-- [ ] Configurable number routing
-- [ ] Callback execution
-- [ ] Call disposition tracking
+- One telephone agent: Asha
+- Inbound calls only
+- One concurrent telephone session initially
+- Configurable five-minute call duration limit initially
+- Controlled tester access
+- No unrestricted outbound calling
+- No real financial approvals
+- No automatic SMS campaigns
+- No actual human call transfers
 
-### Advanced
+### Deferred Telephony Features
 
+- [ ] Verified outbound calling
+- [ ] Customer-requested callbacks
+- [ ] Dedicated phone numbers
+- [ ] Configurable agent-to-number assignment
+- [ ] Dynamic number routing
+- [ ] Human call transfers
+- [ ] SMS integration
+- [ ] Automated campaigns
 - [ ] Multiple telephony providers
-- [ ] Dedicated phone numbers per agent
 - [ ] Call queues
-- [ ] Campaign scheduling
-- [ ] Human call transfer
 
-### Completion criteria
+### Completion Criteria
 
-Telephone conversations use the same intelligence, tools and policies as browser conversations. Calls are initiated only through authorized operations, provider callbacks are validated, and failed or interrupted calls terminate safely.
+An authorized caller can dial the configured telephone number, connect to Asha, conduct a natural conversation, receive a complete closing response and end the call safely.
 
-Telephony availability depends on provider capabilities and account permissions. Browser conversations remain independent.
+The conversation, transcript, customer information, outcome and consented recording are stored and accessible through the authorized dashboard.
+
+The existing browser experience must continue working without regression.
 
 ---
 
-## 🛡️ Phase 07 — Reliability, Evaluation & Deployment
+## 🚧 Phase 07 — Reliability, Evaluation & Deployment
 
-**Goal:** Make the platform reliable, observable, secure and ready for real-world demonstrations.
+**Goal:** Make the platform reliable, observable, secure and ready for increasingly realistic workloads.
+
+This phase has already been partially implemented alongside Phase 04.
 
 ### Persistence
 
-- [ ] Durable conversation sessions
-- [ ] Conversation transcripts
-- [ ] Structured customer information
-- [ ] Tool execution records
-- [ ] Conversation outcomes
-- [ ] Callback records
-- [ ] Supabase Storage integration
-- [ ] Private call recordings
-- [ ] Authorized recording export links
+- ✅ Durable conversation sessions
+- ✅ Conversation transcripts
+- ✅ Structured customer information
+- ✅ Tool execution records
+- ✅ Conversation outcomes
+- ✅ Callback request records
+- ✅ Supabase Storage integration
+- ✅ Private recording storage pipeline
+- ✅ Authorized recording access
+- ✅ Recording availability tracking
+- [ ] Telephone recording persistence
+- [ ] Complete production recording acceptance
+- [ ] Recovery strategy for failed persistence
+- [ ] Automated data retention and cleanup
 
 ### Evaluation
 
-- [ ] Business rule unit tests
-- [ ] Conversation evaluation dataset
+- ✅ Business rule unit tests
+- ✅ Agent engine integration tests
+- ✅ Provider fixture tests
+- ✅ Browser regression tests
+- ✅ Knowledge retrieval evaluations
+- [ ] Comprehensive conversation evaluation dataset
 - [ ] Automated evaluation runner
-- [ ] Prompt regression tests
-- [ ] Provider integration tests
-- [ ] Hindi and English voice evaluations
+- [ ] Expanded prompt regression coverage
+- [ ] Hindi, Hinglish and English listening evaluations
 - [ ] Adversarial conversation tests
 - [ ] Speech recognition error scenarios
-- [ ] Tool failure scenarios
-- [ ] Evaluation reports
+- [ ] Telephone transport evaluations
+- [ ] Automated evaluation reports
 
 ### Reliability
 
-- [ ] Concurrent session testing
+- ✅ Database failure handling
+- ✅ WebSocket disconnection handling
+- ✅ Bounded retry policies
+- ✅ Graceful application shutdown
+- ✅ Authentication renewal
+- ✅ Session cleanup
+- ✅ Bounded audio queues
+- [ ] Sustained concurrent-session testing
 - [ ] Load testing with simulated providers
 - [ ] Resource usage monitoring
-- [ ] Database failure handling
-- [ ] WebSocket disconnection handling
-- [ ] Bounded retry policies
-- [ ] Graceful shutdown
-- [ ] Session cleanup verification
-- [ ] Budget exhaustion handling
+- [ ] Extended provider outage recovery
+- [ ] Budget exhaustion testing
+- [ ] Restart and persistence verification
 
 ### Security
 
-- [ ] Authentication and authorization review
-- [ ] Cross-session isolation tests
-- [ ] Prompt injection testing
-- [ ] Secret management
-- [ ] Sensitive information redaction
-- [ ] Public endpoint abuse prevention
-- [ ] Recording privacy and consent
-- [ ] Resource-level access control
+- ✅ Clerk authentication
+- ✅ Organization authorization
+- ✅ Resource-level access control
+- ✅ Secret management
+- ✅ Private recording access
+- ✅ Verified database TLS connections
+- ✅ Secure WebSocket connections
+- ✅ Tool permissions and validation
+- [ ] Comprehensive security review
+- [ ] Expanded cross-session isolation tests
+- [ ] Expanded prompt injection testing
+- [ ] Telephone endpoint abuse prevention
+- [ ] Credential rotation verification
+- [ ] Recording retention policies
 
 ### Observability
 
-- [ ] Structured application events
-- [ ] Session correlation identifiers
-- [ ] Error tracking
-- [ ] Response latency metrics
-- [ ] Tool execution metrics
-- [ ] Model usage and costs
-- [ ] Conversation outcome metrics
+- ✅ Structured application events
+- ✅ Request and session identifiers
+- ✅ Error tracking
+- ✅ Response latency metrics
+- ✅ Audio forwarding metrics
+- ✅ Tool execution records
+- ✅ Provider token usage tracking
+- ✅ Conversation outcome metrics
+- ✅ Conversation analytics dashboard
+- [ ] Telephone-specific metrics
+- [ ] Resource utilization dashboards
+- [ ] Monetary cost tracking where available
+- [ ] Operational alerting
 
 ### Deployment
 
-- [ ] Production environment configuration
+- ✅ Production environment configuration
+- ✅ Heroku backend deployment
+- ✅ Vercel frontend deployment
+- ✅ Supabase production database
+- ✅ Production database migrations
+- ✅ Custom domains
+- ✅ HTTPS and secure WebSockets
+- ✅ Production Clerk authentication
+- ✅ Database readiness checks
+- ✅ GitHub Actions backend CI
+- [ ] Production embedding model provisioning
+- [ ] Automated deployment migration workflow
+- [ ] Complete deployment smoke-test suite
 - [ ] Docker configuration
-- [ ] GitHub Actions CI
-- [ ] Heroku backend deployment
-- [ ] Supabase production database
-- [ ] Production database migrations
-- [ ] HTTPS and secure WebSockets
-- [ ] Deployment smoke tests
-- [ ] Restart and persistence verification
-- [ ] Developer documentation
-- [ ] Known limitations and measured performance
+- [ ] Backup and recovery verification
+- [ ] Production performance benchmarks
+- [ ] Final developer documentation
 
-### Completion criteria
+### Completion Criteria
 
-The system passes its critical business, security and reliability tests. Concurrent sessions remain isolated, resource consumption is bounded, important data survives service restarts, and failures are observable and recoverable where possible.
+The system passes critical business, security and reliability tests.
 
-Performance and scalability claims must be supported by actual test results.
+Concurrent sessions remain isolated, resource consumption is bounded, important data survives failures where supported, and operational problems are observable.
+
+Performance, scalability and reliability claims must be supported by actual measurements.
 
 ---
 
 # 🎨 Frontend — Baka-chan Studio
 
-> 🔜 Coming Soon
+**Status:** Active development.
 
-A dedicated frontend roadmap will be introduced once the backend contracts and core runtime are stable.
+Baka-chan Studio provides a unified interface for configuring agents, interacting with them and reviewing conversation performance.
 
-### Planned capabilities
+### Current Capabilities
 
-- Agent management dashboard
-- Agent creation and configuration
-- Prompt editor
-- Model and voice selection
-- Knowledge base management
-- Tool configuration
-- Browser voice playground
-- Shareable agent pages
-- Telephone integration management
-- Live conversation monitoring
-- Call recordings and transcripts
-- Customer information and outcomes
-- Evaluation dashboard
-- Usage and performance analytics
+- ✅ Landing page
+- ✅ Authentication
+- ✅ Workspace-based dashboard
+- ✅ Agent management foundation
+- ✅ Knowledge base management foundation
+- ✅ Browser voice demonstration
+- ✅ Shareable Asha demo page
+- ✅ Conversation history
+- ✅ Conversation details
+- ✅ Transcript review
+- ✅ Recording playback interface
+- ✅ Customer information and outcomes
+- ✅ Conversation analytics
+- ✅ Response time visualization
+- ✅ Operational measurements
+- ✅ Light and dark themes
+- ✅ Production deployment
+
+### Current Frontend Focus
+
+- [ ] Multi-channel demo experience
+- [ ] Inbound phone calling UI
+- [ ] Browser / Phone conversation filters
+- [ ] Channel-specific analytics
+- [ ] Telephone recording review
+- [ ] Responsive telephone experience
+- [ ] End-to-end frontend regression testing
+
+### Future Capabilities
+
+- [ ] Complete agent configuration experience
+- [ ] Advanced prompt editor
+- [ ] Tool configuration
+- [ ] Generic share-link management
+- [ ] Phone number management
+- [ ] Messaging integration
+- [ ] Live conversation monitoring
+- [ ] Evaluation dashboard
+- [ ] Usage and billing dashboard
 
 **Deployment:** Next.js on Vercel.
 
@@ -455,19 +796,21 @@ A dedicated frontend roadmap will be introduced once the backend contracts and c
 
 # 🔬 Future Development
 
-Features that extend Baka-chan beyond its initial release.
+Features extending the platform beyond its initial voice-agent release.
 
 | Feature | Description |
 |---|---|
-| 💬 WhatsApp | Text-based conversations using the shared runtime |
+| 📞 Outbound Calling | Authorized AI-initiated telephone calls |
+| 💬 SMS | Transactional messages and follow-ups |
+| 💬 WhatsApp | Text conversations using the shared runtime |
 | 🔀 Workflow Builder | Configurable business workflows |
-| 🔌 Custom Integrations | External APIs, webhooks and CRM tools |
-| 🧠 Advanced Memory | Persistent customer context across conversations |
-| 📢 Campaigns | Automated and scheduled outbound communication |
-| 📞 Number Management | Dedicated phone numbers and inbound routing |
-| 👥 Multi-agent Systems | Specialized agents collaborating on complex tasks |
+| 🔌 Custom Integrations | External APIs, webhooks and CRM systems |
+| 🧠 Advanced Memory | Persistent customer context |
+| 📢 Campaigns | Scheduled and authorized communications |
+| 📞 Number Management | Dedicated numbers and configurable routing |
+| 👥 Multi-agent Systems | Specialized agents collaborating on tasks |
 | 📊 Advanced Analytics | Conversation quality and business performance |
-| ⚡ Horizontal Scaling | Distributed sessions and background workers when required |
+| ⚡ Horizontal Scaling | Distributed sessions and workers when required |
 | 💳 Billing | Usage-based plans and resource quotas |
 
 ---
@@ -487,12 +830,16 @@ A feature is considered complete only when:
 - Its limitations are documented.
 - Its integration does not break existing functionality.
 
+A successful demonstration does not automatically establish production-scale reliability.
+
 ---
 
 # 🏁 Product Vision
 
-Baka-chan aims to provide a reliable foundation for creating conversational AI agents that can understand, communicate, remember and perform meaningful business actions.
+Baka-chan aims to provide a reliable foundation for creating conversational AI agents that understand, communicate, remember and perform meaningful business actions.
+
+Agents should operate across communication channels without requiring separate intelligence engines.
 
 The architecture evolves with real requirements while preserving simplicity, modularity and engineering discipline.
 
-**One platform. Any business. Every conversation.**
+**One engine. Any business. Every conversation.**
