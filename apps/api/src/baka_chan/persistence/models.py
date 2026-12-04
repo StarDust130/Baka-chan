@@ -12,6 +12,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -113,6 +114,43 @@ class ConversationRecord(Base):
     __tablename__ = "conversations"
     __table_args__ = (
         Index("ix_conversations_owner_started", "user_id", "started_at", "id"),
+        Index(
+            "ix_conversations_owner_channel",
+            "user_id",
+            "organization_id",
+            "channel",
+            "started_at",
+            "id",
+        ),
+        Index(
+            "ix_conversations_phone_import",
+            "recording_next_attempt_at",
+            postgresql_where=text("channel = 'phone' AND recording_status = 'pending'"),
+        ),
+        UniqueConstraint(
+            "provider_account_sid",
+            "provider_call_sid",
+            name="uq_conversations_provider_call",
+        ),
+        CheckConstraint(
+            "(channel = 'browser' AND direction IS NULL AND provider_account_sid IS NULL "
+            "AND provider_call_sid IS NULL AND provider_stream_sid IS NULL "
+            "AND masked_caller IS NULL) OR "
+            "(channel = 'phone' AND direction IS NOT DISTINCT FROM 'inbound' "
+            "AND provider_account_sid IS NOT NULL AND provider_call_sid IS NOT NULL "
+            "AND provider_stream_sid IS NOT NULL)",
+            name="ck_conversations_channel",
+        ),
+        CheckConstraint(
+            "channel = 'browser' OR "
+            "(recording_consented AND consent_at IS NOT NULL "
+            "AND consent_source IS NOT DISTINCT FROM 'exotel_ivr_branch' "
+            "AND consent_disclosure_version IS NOT NULL) OR "
+            "(NOT recording_consented AND consent_at IS NULL AND consent_source IS NULL "
+            "AND consent_disclosure_version IS NULL AND recording_status = 'unavailable' "
+            "AND recording_path IS NULL)",
+            name="ck_conversations_phone_consent",
+        ),
         Index("ix_conversations_stale", "status", "started_at"),
         CheckConstraint("agent_version > 0", name="ck_conversations_agent_version"),
         CheckConstraint(
@@ -165,6 +203,19 @@ class ConversationRecord(Base):
     metrics: Mapped[dict[str, object]] = mapped_column(JSONB)
     transcript_complete: Mapped[bool]
     content_truncated: Mapped[bool]
+    channel: Mapped[str] = mapped_column(String(8), server_default="browser")
+    direction: Mapped[str | None] = mapped_column(String(8))
+    provider_account_sid: Mapped[str | None] = mapped_column(String(128))
+    provider_call_sid: Mapped[str | None] = mapped_column(String(128))
+    provider_stream_sid: Mapped[str | None] = mapped_column(String(128))
+    masked_caller: Mapped[str | None] = mapped_column(String(8))
+    consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    consent_source: Mapped[str | None] = mapped_column(String(32))
+    consent_disclosure_version: Mapped[str | None] = mapped_column(String(64))
+    recording_attempts: Mapped[int] = mapped_column(server_default="0")
+    recording_next_attempt_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
     recording_consented: Mapped[bool]
     recording_status: Mapped[str] = mapped_column(String(16))
     recording_path: Mapped[str | None] = mapped_column(String(256), unique=True)
