@@ -77,6 +77,9 @@ class Settings(DatabaseSettings):
     supabase_url: AnyHttpUrl | None = None
     supabase_storage_key: SecretStr | None = None
     allowed_origins: list[AnyHttpUrl] = Field(default_factory=list)
+    exotel_enabled: bool = False
+    exotel_max_concurrent_calls: int = Field(default=1, ge=1, le=1)
+    exotel_max_call_duration_seconds: int = Field(default=300, ge=1, le=300)
     exotel_test_enabled: bool = False
     exotel_account_sid: SecretStr | None = None
     exotel_stream_username: SecretStr | None = None
