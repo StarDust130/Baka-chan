@@ -26,7 +26,6 @@ from baka_chan.engine.session import (
 )
 from baka_chan.policies.prompt import (
     DEMO_CUSTOMER,
-    HINGLISH_CONTINUATION,
     LAP_FINAL_QUESTIONS,
     next_voice_step,
     opening_instructions,
@@ -98,8 +97,9 @@ INACTIVITY_AFTER_FOLLOW_UP_SECONDS = 20
 SILENCE_FOLLOW_UP = (
     "The caller paused after your last reply. Offer one short, natural follow-up "
     "that is relevant to the conversation so far. For example, give them room to "
-    "think, briefly clarify the open question, or invite a concern. Keep the established "
-    "language. Avoid a connection check, a verbatim repeat, or any tool call."
+    "think, briefly clarify the open question, or invite a concern. If they asked for "
+    "time, give them room without repeating the question or treating the pause as an "
+    "answer. Keep the established language. Avoid a connection check or any tool call."
 )
 DEMO_WARNING_SECONDS = 60
 DEMO_FAREWELL_SECONDS = 12
@@ -195,6 +195,7 @@ class Turn:
     terminal_attempts: int = 0
     recovered_empty_reply: bool = False
     tool_repair_attempted: bool = False
+    callback_failed: bool = False
     repairable_tools: set[str] = field(default_factory=set)
 
 
@@ -746,9 +747,7 @@ class Conversation:
             turn.vad_recovery_requested = True
             self.expected_manual.append(ManualResponse("auto", "vad_recovery"))
             self.expect_reply_progress()
-            await self.realtime.create_response(
-                instructions=HINGLISH_CONTINUATION if self.starts_in_hinglish else None
-            )
+            await self.realtime.create_response()
             return
         raise VoiceError(
             "provider_timeout", "The voice provider did not complete its reply in time."
@@ -817,8 +816,8 @@ class Conversation:
         if self.definition.policy_key == "aangan-lap-v1" and not self.inbound:
             guidance += (
                 " Stay in your role as the outbound loan advisor. If an answer is "
-                "pending, give the caller room with at most one short sentence, or clarify "
-                "only the specific question if needed. Do not repeat the loan amount, "
+                "pending and the caller did not ask to wait, clarify only that question "
+                "if needed. Do not repeat the loan amount, "
                 "the pitch, or ask for interest again. Do not infer an answer."
             )
         await self.realtime.create_response(
@@ -846,11 +845,7 @@ class Conversation:
         self.farewell_requested = True
         self.expected_manual.append(ManualResponse("none", "farewell"))
         await self.realtime.create_response(
-            instructions=(
-                f"{DEMO_FAREWELL} {HINGLISH_CONTINUATION}"
-                if self.starts_in_hinglish
-                else DEMO_FAREWELL
-            ),
+            instructions=DEMO_FAREWELL,
             tool_choice="none",
         )
 
@@ -1497,7 +1492,15 @@ class Conversation:
             self.empty_retries += 1
             await self.create_follow_up(
                 response,
-                tool_choice="none",
+                tool_choice=(
+                    "auto"
+                    if response.turn is not None
+                    and response.allow_tools
+                    and response.turn.tool_rounds < MAX_TOOL_ROUNDS
+                    and not self.silence_followed_up
+                    and not response.tools
+                    else "none"
+                ),
                 instructions=(
                     self.state_continuation(SILENCE_FOLLOW_UP)
                     if self.silence_followed_up
@@ -1545,7 +1548,13 @@ class Conversation:
         turn.recovered_empty_reply = True
         await self.create_follow_up(
             response,
-            tool_choice="none" if response.tools or turn.tool_rounds else "auto",
+            tool_choice=(
+                "auto"
+                if response.allow_tools
+                and not response.tools
+                and turn.tool_rounds < MAX_TOOL_ROUNDS
+                else "none"
+            ),
             instructions=self.state_continuation(
                 LAP_FINAL_QUESTIONS
                 if self.demo_final_questions_due(turn)
@@ -1603,6 +1612,11 @@ class Conversation:
                 "Speak the validated outcome and one warm goodbye in at most two short "
                 "sentences (about 20–30 words). Do not recap the application, repeat "
                 "the offer, call a tool, ask a question, or make a new commitment."
+                + (
+                    " Say that the callback preference could not be recorded."
+                    if turn.callback_failed
+                    else ""
+                )
             ),
             origin="terminal_continuation",
         )
@@ -1810,6 +1824,20 @@ class Conversation:
                 "Do not call the failed tool again or claim it succeeded. Continue "
                 "with what is validated, or ask one focused clarification if needed."
             )
+        elif (
+            self.is_lap
+            and len(infrastructure) == 1
+            and infrastructure[0].name == "schedule_callback"
+            and "end_session" in self.allowed
+            and turn.tool_rounds < MAX_TOOL_ROUNDS
+        ):
+            force_speech = False
+            guidance = (
+                "The callback preference could not be recorded. Do not retry the "
+                "callback or claim it was saved. If the caller cannot continue, "
+                "use end_session with reason incomplete, then explain the failure "
+                "briefly in the goodbye."
+            )
         elif infrastructure:
             guidance = (
                 "The backend could not complete a tool operation. Do not retry it now "
@@ -1878,11 +1906,10 @@ class Conversation:
             next_step = (
                 "The demo handoff is complete. Thank the caller warmly and say goodbye."
             )
-        language = HINGLISH_CONTINUATION if self.starts_in_hinglish else ""
         return (
             f"{guidance} Validated stage: {state.stage}. Revision: {state.revision}. "
             f"Confirmed fields: {confirmed}. Validated outcome: {state.outcome or 'pending'}. "
-            f"{next_step} Address the latest caller intent and keep the established language. {language}"
+            f"{next_step} Address the latest caller intent and keep the established language."
         ).strip()
 
     def can_follow_up(self, response: Response) -> bool:
@@ -1935,14 +1962,6 @@ class Conversation:
                 origin=origin,
                 response_id=_identifier("response-", response.id),
                 generation=self.reply_generation,
-            )
-        if self.starts_in_hinglish and HINGLISH_CONTINUATION not in (
-            instructions or ""
-        ):
-            instructions = (
-                f"{instructions} {HINGLISH_CONTINUATION}"
-                if instructions
-                else self.state_continuation(HINGLISH_CONTINUATION)
             )
         try:
             await self.realtime.create_response(
@@ -2090,6 +2109,18 @@ class Conversation:
                 run, self.tool_payload(name, None, "tool_unavailable"), started
             )
             return
+        if name == "schedule_callback" and turn.callback_failed:
+            await self.send_tool_result(
+                run,
+                self.tool_payload(
+                    name,
+                    None,
+                    "tool_unavailable",
+                    "The callback could not be recorded. Do not retry on this turn.",
+                ),
+                started,
+            )
+            return
         if name == "handoff" and self.demo_final_questions_due(turn):
             await self.send_tool_result(
                 run,
@@ -2158,6 +2189,13 @@ class Conversation:
                 failure = "tool_failed"
 
         accepted = resulting_state is not None
+        if (
+            self.is_lap
+            and name == "schedule_callback"
+            and not accepted
+            and failure in {"tool_timeout", "tool_failed"}
+        ):
+            turn.callback_failed = True
         if accepted and resulting_state.issues:
             issues = resulting_state.issues
         technical = (not accepted and failure == "invalid_proposal") or (
@@ -2191,7 +2229,6 @@ class Conversation:
                     for key in submitted
                     if key not in resulting_state.facts
                     or not resulting_state.facts[key].confirmed
-                    or resulting_state.stage == f"ask:{key}"
                 )
                 if unconfirmed:
                     payload["unconfirmed"] = unconfirmed
@@ -2341,7 +2378,15 @@ class Conversation:
                 )
             return payload
         payload["category"] = self.state_category(issues)
-        if current.outcome is not None:
+        income = current.facts.get("income_mode")
+        if current.outcome is not None or (
+            self.is_lap
+            and current.stage == "ask:income_mode"
+            and income is not None
+            and income.confirmed
+            and income.value == "mixed"
+            and not issues
+        ):
             payload["message"] = next_voice_step(
                 self.definition, current, inbound=self.inbound
             )
