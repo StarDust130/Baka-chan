@@ -6,7 +6,14 @@ import pytest
 from pydantic import ValidationError
 
 from baka_chan.agents.schemas import AgentDefinition, StructuredField, VersionRead
-from baka_chan.engine.session import CollectionPolicy, Event, Rejected, Session, State
+from baka_chan.engine.session import (
+    CollectionPolicy,
+    Event,
+    FieldRejected,
+    Rejected,
+    Session,
+    State,
+)
 from baka_chan.policies.lap import CAP, LapPolicy, lap_definition
 from baka_chan.policies.prompt import lap_turn, prompt_context
 
@@ -121,10 +128,21 @@ def test_conflicting_ineligibility_fact_requires_clarification(key, value):
     assert collect(s, **{key: value}).outcome == "ineligible"
 
 
-@pytest.mark.parametrize("reason", ["declined", "incomplete"])
-def test_screening_exit_reports_the_callers_reason(reason):
+@pytest.mark.parametrize(
+    "reason,outcome",
+    [
+        ("declined", "declined"),
+        ("incomplete", "incomplete"),
+        ("wrong_person", "wrong_person"),
+        ("customer_hangup", "completed"),
+        ("completed", "completed"),
+        ("hangup", "completed"),
+        ("not_interested", "declined"),
+    ],
+)
+def test_screening_exit_reports_the_callers_reason(reason, outcome):
     s = interested()
-    assert act(s, "end_session", reason=reason).outcome == reason
+    assert act(s, "end_session", reason=reason).outcome == outcome
 
 
 def test_cap_and_correction():
@@ -153,14 +171,90 @@ def test_cap_and_correction():
     assert act(s, "handoff").outcome == "qualified"
 
 
-def test_atomic_failure_and_confirmation():
+def test_partial_apply_and_full_rejection_keep_state_safe():
     s = interested()
-    for v in ("100", False, 0):
-        with pytest.raises(Rejected):
-            collect(s, ownership="sole", market_value=v)
-        assert not s.state.facts
+    partial = collect(s, ownership="sole", market_value="about fifty lakh")
+    assert partial.facts["ownership"].confirmed
+    assert "market_value" not in partial.facts
+    assert [(issue.field, issue.code) for issue in partial.issues] == [
+        ("market_value", "invalid_type")
+    ]
+    revision = s.state.revision
+    with pytest.raises(FieldRejected) as rejected:
+        collect(s, market_value=False)
+    assert rejected.value.issues[0].field == "market_value"
+    assert s.state.revision == revision
+    assert "market_value" not in s.state.facts
     collect(s, **(VALID | dict(loan_amount=CAP + 10)))
     assert act(s, "accept_cap", answer=False).outcome == "declined"
+
+
+def test_lap_normalizes_unambiguous_answers():
+    s = interested()
+    partial = collect(
+        s,
+        property_type="Flat",
+        ownership="joint",
+        original_documents=True,
+        occupation="self employed",
+        income_mode="bank transfer",
+        market_value="1.5 crore",
+        tenure="10 years",
+        loan_amount="80 lakh",
+    )
+    assert partial.stage == "confirm_cap"
+    assert partial.facts["property_type"].value == "residential"
+    assert partial.facts["occupation"].value == "self-employed"
+    assert partial.facts["income_mode"].value == "bank"
+    assert partial.facts["market_value"].value == 15_000_000
+    assert partial.facts["tenure"].value == 10
+    assert partial.facts["loan_amount"].value == 8_000_000
+    with pytest.raises(FieldRejected) as rejected:
+        collect(s, ownership="tenant")
+    assert rejected.value.issues[0].supported == ("joint", "sole")
+
+
+def test_lap_does_not_guess_ambiguous_amounts_or_change_a_tenure_sign():
+    s = interested()
+    state = collect(s, loan_amount="₹5,00,000", market_value="१.५ करोड़ रुपये")
+    assert state.facts["loan_amount"].value == 500_000
+    assert state.facts["market_value"].value == 15_000_000
+
+    for field, value in [
+        ("loan_amount", "5,5 lakh"),
+        ("loan_amount", "1.000001 lakh"),
+        ("tenure", "-5 years"),
+    ]:
+        with pytest.raises(FieldRejected):
+            collect(s, **{field: value})
+        assert s.state is state
+
+
+def test_same_evidence_never_confirms_but_independent_evidence_can():
+    s = interested()
+    tentative = Event(
+        call_id="call-tentative",
+        revision=s.state.revision,
+        evidence_id="speech-one",
+        tool="collect_information",
+        arguments={"answers": {"ownership": {"value": "sole", "confirmed": False}}},
+    )
+    first = s.apply(tentative)
+    repeated = s.apply(
+        tentative.model_copy(
+            update={"call_id": "call-repeat", "revision": s.state.revision}
+        )
+    )
+    assert not first.facts["ownership"].confirmed
+    assert not repeated.facts["ownership"].confirmed
+    independent = Event(
+        call_id="call-independent",
+        revision=s.state.revision,
+        evidence_id="speech-two",
+        tool="collect_information",
+        arguments={"answers": {"ownership": {"value": "sole", "confirmed": True}}},
+    )
+    assert s.apply(independent).facts["ownership"].confirmed
 
 
 def test_identity_gates_and_hindi():
