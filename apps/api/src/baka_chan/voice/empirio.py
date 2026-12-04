@@ -631,6 +631,7 @@ async def run_voice(
                         definition,
                         engine.permitted_tools,
                         customer_name=engine.customer_name or DEMO_CUSTOMER,
+                        inbound=engine.channel == "phone",
                     ),
                     tools,
                     language,
