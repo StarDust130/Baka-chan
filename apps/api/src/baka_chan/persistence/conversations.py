@@ -34,6 +34,15 @@ class ConversationStart:
     recording_enabled: bool = True
     model: str | None = None
     voice: str | None = None
+    channel: str = "browser"
+    direction: str | None = None
+    provider_account_sid: str | None = None
+    provider_call_sid: str | None = None
+    provider_stream_sid: str | None = None
+    masked_caller: str | None = None
+    consent_at: datetime | None = None
+    consent_source: str | None = None
+    consent_disclosure_version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -46,10 +55,10 @@ class ConversationEnd:
     metrics: dict[str, object]
 
 
-async def create_conversation(db: AsyncSession, admission: ConversationStart) -> None:
+async def create_conversation(db: AsyncSession, admission: ConversationStart) -> bool:
     values = asdict(admission)
     values.pop("recording_enabled")
-    await db.execute(
+    result = await db.execute(
         insert(ConversationRecord)
         .values(
             **values,
@@ -65,8 +74,11 @@ async def create_conversation(db: AsyncSession, admission: ConversationStart) ->
             transcript_complete=False,
             content_truncated=False,
         )
-        .on_conflict_do_nothing(index_elements=[ConversationRecord.id])
+        .on_conflict_do_nothing()
+        .returning(ConversationRecord.id)
     )
+
+    return result.scalar_one_or_none() is not None
 
 
 def json_size(value: object) -> int:
@@ -179,7 +191,11 @@ async def mark_stale(db: AsyncSession, scope: ColumnElement[bool]) -> bool:
             termination_reason="unfinished_session",
             transcript_complete=False,
             recording_status=case(
-                (ConversationRecord.recording_status == "pending", "failed"),
+                (
+                    (ConversationRecord.recording_status == "pending")
+                    & (ConversationRecord.channel == "browser"),
+                    "failed",
+                ),
                 else_=ConversationRecord.recording_status,
             ),
         )
@@ -188,6 +204,7 @@ async def mark_stale(db: AsyncSession, scope: ColumnElement[bool]) -> bool:
         update(ConversationRecord)
         .where(
             scope,
+            ConversationRecord.channel == "browser",
             ConversationRecord.recording_status == "pending",
             ConversationRecord.ended_at < now - timedelta(minutes=15),
         )
