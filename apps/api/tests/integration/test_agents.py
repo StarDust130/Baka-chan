@@ -210,3 +210,28 @@ async def test_publish_rejects_unrunnable_drafts(client: httpx.AsyncClient, defi
     assert rejected.status_code == 422, rejected.text
     versions = await client.get(url + "/versions", headers=ALICE)
     assert versions.json() == []
+
+
+async def test_active_agent_limit_serializes_concurrent_creates(
+    client: httpx.AsyncClient,
+    app: FastAPI,
+) -> None:
+    app.state.settings.max_agents_per_organization = 1
+    responses = await asyncio.gather(
+        *(client.post(AGENTS, json=DEFINITION, headers=ALICE) for _ in range(5))
+    )
+    assert sorted(response.status_code for response in responses) == [
+        201,
+        409,
+        409,
+        409,
+        409,
+    ]
+    usage = await client.get(f"{AGENTS}/usage", headers=ALICE)
+    assert usage.json() == {"used": 1, "limit": 1}
+    first = next(
+        response.json()["id"] for response in responses if response.status_code == 201
+    )
+    assert (await client.delete(f"{AGENTS}/{first}", headers=ALICE)).status_code == 204
+    await create_agent(client)
+    assert (await client.get(f"{AGENTS}/usage", headers=BOB)).json()["used"] == 0
