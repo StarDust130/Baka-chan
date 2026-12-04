@@ -9,6 +9,7 @@ from baka_chan.engine.session import State
 PRIVATE_TEXT = re.compile(
     r"(?i)\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|"
     r"(?<!\w)(?:\+?\d[ .-]?){10,}(?!\w)|"
+    r"\b(?:OTP|PIN)\s*(?:(?:is|code)\s*|[:=-]\s*){0,2}\d{4,8}(?!\w)|"
     r"\b[A-Z]{5}\d{4}[A-Z]\b|\b(?:sk|ek)[_-][A-Za-z0-9_-]{12,}\b"
 )
 
