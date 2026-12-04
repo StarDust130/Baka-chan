@@ -1,10 +1,10 @@
-import { DashboardPlaceholder } from "../../../features/dashboard/dashboard-placeholder";
+import { Studio } from "../../../features/dashboard/studio/studio";
 
-export default function KnowledgePage() {
-  return (
-    <DashboardPlaceholder
-      title="Knowledge"
-      description="Knowledge sources and documents will be managed here."
-    />
-  );
+export default async function Page({
+  searchParams,
+}: {
+  searchParams: Promise<{ agent?: string; setup?: string }>;
+}) {
+  const { agent, setup } = await searchParams;
+  return <Studio mode="knowledge" agentId={agent} setup={setup === "1"} />;
 }
