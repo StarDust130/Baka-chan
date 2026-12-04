@@ -28,7 +28,6 @@ from baka_chan.voice.conversation import run_conversation
 from baka_chan.voice.protocol import (
     AssistantTranscript,
     AudioFrame,
-    Browser,
     CaptureEvent,
     ProviderEvent,
     ResponseDone,
@@ -38,6 +37,7 @@ from baka_chan.voice.protocol import (
     ToolCall,
     Transcript,
     VoiceError,
+    VoiceTransport,
 )
 from baka_chan.voice.voices import QWEN_VOICE_NAMES
 
@@ -573,7 +573,7 @@ def _decode_pcm(event: dict[str, object]) -> bytes:
 
 
 async def run_voice(
-    ws: Browser,
+    transport: VoiceTransport,
     engine: Session,
     definition: AgentDefinition,
     settings: Settings,
@@ -637,7 +637,7 @@ async def run_voice(
                     voice,
                 )
                 await run_conversation(
-                    ws,
+                    transport,
                     engine,
                     definition,
                     realtime,
@@ -657,8 +657,8 @@ async def run_voice(
             ) from None
         engine.close("timeout")
         async with asyncio.timeout(1):
-            await ws.send_json(
-                {"type": "ended", "reason": "timeout", "outcome": engine.state.outcome}
+            await transport.notify(
+                "ended", reason="timeout", outcome=engine.state.outcome
             )
     except (OSError, WebSocketException):
         raise VoiceError(
