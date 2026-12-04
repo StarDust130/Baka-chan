@@ -14,11 +14,8 @@ import {
   type RefObject,
 } from "react";
 import {
-  Check,
-  Copy,
   Mic,
   MicOff,
-  Phone,
   PhoneOff,
 } from "lucide-react";
 import { AnimateIcon } from "@animate-ui/react/icons";
@@ -42,11 +39,6 @@ export type LoanCallState =
   | "ending"
   | "disconnected"
   | "ended";
-
-export type LoanDemoPhone = {
-  display: string;
-  href: string;
-};
 
 const callStateLabels: Record<LoanCallState, string> = {
   idle: "Not connected",
@@ -521,57 +513,7 @@ export function CallControls({
   );
 }
 
-function PhoneCallOption({ phone, visible }: { phone: LoanDemoPhone | null; visible: boolean }) {
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
-
-  useEffect(() => {
-    if (copyState === "idle") return;
-    const timeout = window.setTimeout(() => setCopyState("idle"), 2400);
-    return () => window.clearTimeout(timeout);
-  }, [copyState]);
-
-  async function copyNumber() {
-    if (!phone) return;
-    try {
-      await navigator.clipboard.writeText(phone.href.slice(4));
-      setCopyState("copied");
-    } catch {
-      setCopyState("failed");
-    }
-  }
-
-  return (
-    <div className="loan-phone-disclosure" data-visible={visible} inert={!visible} aria-hidden={!visible}>
-      <div className="loan-phone-disclosure__clip">
-        <section className="loan-phone-option" aria-labelledby="loan-phone-title">
-          <div className="loan-phone-option__number">
-            <h2 id="loan-phone-title">Prefer a real phone call?</h2>
-            <span>{phone?.display ?? "Phone calling is currently unavailable."}</span>
-          </div>
-          {phone && <div className="loan-phone-option__actions">
-            <a href={phone.href} className="loan-phone-option__dial">
-              <Phone size={15} aria-hidden="true" /> Call
-            </a>
-            <button
-              type="button"
-              onClick={() => void copyNumber()}
-              aria-label="Copy phone number"
-              title="Copy phone number"
-            >
-              {copyState === "copied" ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
-            </button>
-            <span className="sr-only" role="status">
-              {copyState === "copied" ? "Phone number copied." : copyState === "failed" ? "Could not copy the phone number. You can select the number to copy it." : ""}
-            </span>
-          </div>}
-        </section>
-      </div>
-    </div>
-  );
-}
-
 type LoanAgentDemoProps = {
-  phone: LoanDemoPhone | null;
   apiBase: string;
   authEnabled: boolean;
   showDiagnostics?: boolean;
@@ -679,7 +621,6 @@ function ClerkLoanAgentDemo(props: LoanAgentDemoProps) {
 }
 
 function LoanAgentDemoContent({
-  phone,
   apiBase,
   showDiagnostics: diagnosticsRequested = false,
   isSignedIn,
@@ -1211,7 +1152,6 @@ function LoanAgentDemoContent({
               </p>
             )}
           </div>
-          <PhoneCallOption phone={phone} visible={!inCall} />
 
           {finishedConversation && (
             <aside className="loan-saved-note" aria-label="Call history">
