@@ -78,3 +78,17 @@ Restart the API with migration `0005_conversations` applied, the configured priv
 3. Compare `voice.first_audio`, `voice.response_done`, and `voice.event_loop_lag` for the same session with the browser's playback diagnostics. Inspect response origin, first audio for each turn, chunk arrival gaps, and queue underruns before changing VAD or buffering. Provider-to-server and browser receive-to-render clocks are separate.
 4. End the call and keep the tab open until recording status resolves. Confirm an actual successful PUT in the Network panel. Fetch the conversation and recording endpoints as the owner, then play the signed URL and verify both speakers and the interruption. Compare recording MIME, size and duration against the stored row and object. Check that a second account cannot access either endpoint.
 5. Repeat signed out and confirm the demo still plays without a saved conversation or recording. Treat simulated audio continuity, private bucket reachability and live acoustic quality as separate checks.
+
+### Phase 6.1 manual browser acceptance
+
+Use the live regression setup above after authorizing provider usage. In a
+signed-in synthetic Asha call, complete a turn, interrupt the next response,
+and let the reply resume. Keep the call open through Clerk renewal and confirm
+audio continues on the same socket. Then decline the offer and let Asha finish
+speaking without pressing End. In the WebSocket trace, check that the closing
+`output_finished.playback_id` matches the browser's `playback_drained.id` and
+that `ended` arrives afterward. Check the saved outcome, transcript, recording
+playback, and analytics entry. In a second call, close the tab during playback
+and verify the API finalizes the disconnected session. A tab closed before
+upload can leave a partial or unavailable recording. Use synthetic details and
+avoid exporting authorization frames from the socket trace.
