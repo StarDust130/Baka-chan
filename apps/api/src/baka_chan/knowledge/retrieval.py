@@ -198,6 +198,34 @@ async def hybrid(
         for pos, (_, tokens) in enumerate(index.chunks)
         if pos not in lexical_seen and words <= tokens
     )
+    if vector is None and not lexical:
+        # Questions often include timing or wording absent from the document.
+        # Require multiple matching terms before giving the agent a passage.
+        query_stems = set(
+            await session.scalar(
+                select(func.tsvector_to_array(func.to_tsvector("english", query)))
+            )
+            or ()
+        )
+        stem_rows = await session.execute(
+            select(
+                KnowledgeChunk.position,
+                func.tsvector_to_array(
+                    func.to_tsvector("english", KnowledgeChunk.body)
+                ),
+            ).where(*scoped)
+        )
+        overlap = [
+            (len(query_stems.intersection(stems)), position)
+            for position, stems in stem_rows
+        ]
+        lexical = [
+            position
+            for matches, position in sorted(
+                overlap, key=lambda item: (-item[0], item[1])
+            )
+            if matches >= 2 and matches * 2 >= len(query_stems)
+        ][:3]
     scores: dict[int, float] = {}
     for ranking in [lexical, semantic]:
         for rank, pos in enumerate(ranking, 1):
