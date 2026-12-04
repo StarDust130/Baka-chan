@@ -416,6 +416,7 @@ def aangan_session(
     demo: bool = False,
     user_id: str | None = None,
     customer_name: str | None = None,
+    channel: Literal["browser", "phone"] = "browser",
 ) -> tuple[Session, VersionRead]:
     definition = lap_definition("hi-Latn" if language == "hinglish" else language)
     if public or demo:
@@ -434,6 +435,7 @@ def aangan_session(
             POLICIES,
             user_id=user_id,
             customer_name=customer_name,
+            channel=channel,
         ),
         snapshot,
     )
