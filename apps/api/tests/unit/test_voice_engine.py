@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 
 from baka_chan.agents.schemas import AgentDefinition, VersionRead
+from baka_chan.api.routes.browser_transport import BrowserSocket, BrowserTransport
 from baka_chan.engine.session import Session, State
 from baka_chan.policies.lap import lap_definition
 from baka_chan.policies.prompt import (
@@ -26,7 +27,6 @@ from baka_chan.voice.empirio import QWEN, EmpirioRealtime, normalize_event
 from baka_chan.voice.protocol import (
     AssistantTranscript,
     AudioFrame,
-    Browser,
     ProviderEvent,
     ResponseDone,
     ResponseStarted,
@@ -91,14 +91,18 @@ class FakeBrowser:
 class FakeProvider:
     def __init__(self) -> None:
         self.incoming: asyncio.Queue[ProviderEvent | None] = asyncio.Queue()
+        self.events_closed = asyncio.Event()
         self.audio_received: list[bytes] = []
         self.results: list[tuple[str, dict[str, object]]] = []
         self.instructions_sent: list[str] = []
         self.create_requests: list[dict[str, object]] = []
 
     async def events(self) -> AsyncGenerator[ProviderEvent]:
-        while (event := await self.incoming.get()) is not None:
-            yield event
+        try:
+            while (event := await self.incoming.get()) is not None:
+                yield event
+        finally:
+            self.events_closed.set()
 
     async def audio(self, pcm: bytes) -> None:
         self.audio_received.append(pcm)
@@ -149,7 +153,7 @@ async def start(
     provider, browser = FakeProvider(), FakeBrowser()
     task = asyncio.create_task(
         run_conversation(
-            cast(Browser, browser),
+            BrowserTransport(cast(BrowserSocket, browser)),
             session,
             definition,
             provider,
@@ -682,6 +686,18 @@ async def test_end_session_tool_is_validated_and_goodbye_audio_finishes(
         )
         finished = await browser.expect("output_finished")
         assert isinstance(finished, dict)
+        assert not task.done()
+        # Receipt 1 belonged to the opening. A subsequent ping proves the
+        # receiver consumed it while the current closing stayed open.
+        assert finished["playback_id"] == 2
+        for control in (
+            {"type": "playback_drained", "id": 1},
+            {"type": "ping", "id": 42},
+        ):
+            browser.input.put_nowait(
+                {"type": "websocket.receive", "text": json.dumps(control)}
+            )
+        assert await browser.expect("pong") == {"type": "pong", "id": 42}
         assert not task.done()
         browser.input.put_nowait(
             {
@@ -1498,3 +1514,70 @@ async def test_tool_reply_waits_for_busy_response_then_recovers_without_replayin
         assert not task.done()
     finally:
         await stop(task)
+
+
+@pytest.mark.asyncio
+async def test_transport_disconnect_and_cancel_clean_up_independent_sessions() -> None:
+    first, provider_a, browser_a, task_a = await start()
+    try:
+        _, provider_b, browser_b, task_b = await start()
+        try:
+            browser_a.audio(b"\x01\x00")
+            browser_b.audio(b"\x02\x00")
+            browser_a.audio(b"\x03\x00")
+            await wait_until(
+                lambda: (
+                    len(provider_a.audio_received) == 2
+                    and len(provider_b.audio_received) == 1
+                )
+            )
+            assert provider_a.audio_received == [b"\x01\x00", b"\x03\x00"]
+            assert provider_b.audio_received == [b"\x02\x00"]
+
+            browser_a.input.put_nowait({"type": "websocket.disconnect", "code": 1001})
+            await asyncio.wait_for(task_a, 2)
+            assert first.end_reason == "disconnect"
+            assert provider_a.events_closed.is_set()
+
+            await complete_opening(provider_b, browser_b)
+            assert not task_b.done()
+            await stop(task_b)
+            assert provider_b.events_closed.is_set()
+        finally:
+            if not task_b.done():
+                await stop(task_b)
+    finally:
+        if not task_a.done():
+            await stop(task_a)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blocked", [False, True], ids=["write-error", "write-timeout"])
+async def test_transport_audio_send_failure_closes_provider_reader(
+    monkeypatch: pytest.MonkeyPatch, blocked: bool
+) -> None:
+    from baka_chan.voice import conversation
+
+    write_exited = asyncio.Event()
+
+    async def send_bytes(_browser: FakeBrowser, _payload: bytes) -> None:
+        try:
+            if blocked:
+                await asyncio.Future()
+            raise OSError("write failed")
+        finally:
+            write_exited.set()
+
+    monkeypatch.setattr(FakeBrowser, "send_bytes", send_bytes)
+    monkeypatch.setattr(conversation, "SOCKET_TIMEOUT", 0.1)
+    _, provider, _, task = await start()
+    try:
+        provider.emit(ResponseStarted("opening"), AudioFrame("opening", b"\x01\x00"))
+        with pytest.raises(VoiceError) as error:
+            await asyncio.wait_for(task, 2)
+        assert error.value.code == "connection_interrupted"
+        assert write_exited.is_set()
+        assert provider.events_closed.is_set()
+    finally:
+        if not task.done():
+            await stop(task)
