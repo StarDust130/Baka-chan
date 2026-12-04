@@ -133,6 +133,7 @@ function voiceUrl(
 
 export class VoiceConnection {
   private context?: AudioContext;
+  private startupRendered = false;
   private recordCall?: { apiBase: string; getToken: VoiceToken };
   private recording?: { id: string; capture?: CallRecording };
   private stream?: MediaStream;
@@ -218,6 +219,7 @@ export class VoiceConnection {
       () => this.fail("Voice setup timed out.", "startup_timeout"),
       startupTimeoutMs,
     );
+    let networkHint: HTMLLinkElement | undefined;
     try {
       if (!navigator.mediaDevices?.getUserMedia)
         return this.fail(
@@ -225,6 +227,15 @@ export class VoiceConnection {
           "microphone_unavailable",
         );
       const url = voiceUrl(apiBase, path, language, options?.voice);
+      // Let the browser prepare the API origin during local audio setup.
+      // This hint carries no credentials and opens no voice session.
+      const apiOrigin = new URL(apiBase).origin;
+      if (apiOrigin !== location.origin) {
+        networkHint = document.createElement("link");
+        networkHint.rel = "preconnect";
+        networkHint.href = apiOrigin;
+        document.head.append(networkHint);
+      }
       this.context = new AudioContext({ latencyHint: "interactive" });
       this.reportDiagnostics();
       if (this.context.sampleRate < 16_000)
@@ -410,6 +421,8 @@ export class VoiceConnection {
           : "Could not set up browser audio.",
         "startup_failed",
       );
+    } finally {
+      networkHint?.remove();
     }
   }
 
@@ -803,6 +816,13 @@ export class VoiceConnection {
           ((this.context?.baseLatency ?? 0) +
             (this.context?.outputLatency ?? 0)) *
           1_000;
+        if (!this.startupRendered) {
+          this.startupRendered = true;
+          this.callbacks.event({
+            type: "browser_metrics",
+            start_to_first_render_ms: Math.round(renderedAt - this.startedAt),
+          });
+        }
         this.callbacks.event({
           type: "browser_metrics",
           receive_to_render_ms: Math.round(receiveToRender),
