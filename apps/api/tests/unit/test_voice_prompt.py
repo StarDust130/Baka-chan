@@ -2,6 +2,7 @@ import pytest
 
 from baka_chan.policies.lap import lap_definition
 from baka_chan.policies.prompt import LAP_PROMPT_V1, voice_instructions
+from baka_chan.policies.voice import redact
 
 
 @pytest.mark.parametrize("inbound", [False, True], ids=["outbound", "inbound"])
@@ -55,4 +56,10 @@ def test_default_lap_voice_prompt_uses_neutral_contextual_hinglish() -> None:
     assert "including clear indirect answers" in instructions
     assert "Ask a focused question only about the part that is genuinely unclear" in (
         instructions
+    )
+
+
+def test_transcript_redacts_labelled_otp_and_pin_but_keeps_loan_amount() -> None:
+    assert redact("OTP is 123456, PIN: 4321, loan amount 5000") == (
+        "[redacted], [redacted], loan amount 5000"
     )
