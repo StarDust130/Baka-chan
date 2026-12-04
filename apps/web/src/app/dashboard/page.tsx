@@ -1,24 +1,17 @@
-import { currentUser } from "@clerk/nextjs/server";
+import { auth, currentUser } from "@clerk/nextjs/server";
+import { Suspense } from "react";
+import { loadHomeActivity } from "../../features/dashboard/home-activity";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowUpRight } from "lucide-react";
+import {
+  ArrowUpRight,
+  AudioLines,
+  LayoutGrid,
+  Mic,
+  Plus,
+} from "lucide-react";
+import { DEMO_ORGANIZATION } from "../../features/dashboard/analytics/analytics-api";
 import { TemplateCard } from "../../features/dashboard/template-card";
-
-const steps = [
-  {
-    title: "Create your first voice agent",
-    description:
-      "Start with a clear goal for the conversations it will handle.",
-  },
-  {
-    title: "Give it instructions and knowledge",
-    description: "Shape how it responds and what it knows about your business.",
-  },
-  {
-    title: "Test and publish",
-    description: "Review its experience before sharing it with your team.",
-  },
-];
 
 const templates: {
   title: string;
@@ -66,20 +59,22 @@ function DashboardArtwork({
   width,
   height,
   className,
+  fallback = name,
 }: {
   name: string;
   width: number;
   height: number;
   className: string;
+  fallback?: string;
 }) {
   return (
     <picture className={className}>
       <source
-        srcSet={`/static/${name}.png`}
+        srcSet={`/static/${encodeURIComponent(fallback)}.png`}
         media="(prefers-reduced-motion: reduce)"
       />
       <Image
-        src={`/gif/dashboard-gif/${name}.gif`}
+        src={`/gif/dashboard-gif/${encodeURIComponent(name)}.gif`}
         alt=""
         aria-hidden="true"
         className={`${className}__image`}
@@ -91,49 +86,264 @@ function DashboardArtwork({
   );
 }
 
-export default async function DashboardPage() {
-  const user = await currentUser();
+const workspaceArt = {
+  welcome: { name: "Animated Lighthouse Beam Loop", fallback: "start-from-scratch", width: 160, height: 160 },
+  agents: { name: "Neon Agent Orbit Animation", fallback: "start-from-scratch", width: 160, height: 160 },
+  published: { name: "Animated Voice AI Agent Dashboard-1", fallback: "asha-performance", width: 160, height: 160 },
+  conversations: { name: "Animated Neon Audio Playground Stickers-4", fallback: "conversation-review", width: 160, height: 160 },
+  time: { name: "analytics-signal", fallback: "analytics-signal", width: 160, height: 160 },
+  recentAgent: { name: "Whimsical Briefcase Orbit Animation", fallback: "start-from-scratch", width: 160, height: 160 },
+  knowledge: { name: "Floating Island Knowledge Loop", fallback: "business-faq", width: 160, height: 160 },
+} as const;
+
+function activityArtwork(name: string) {
+  const normalized = name.trim().toLowerCase();
+  const template = templates.find((item) => item.title.toLowerCase() === normalized);
+  return template?.artwork ?? workspaceArt.recentAgent;
+}
+
+function Metric({ label, value, artwork }: {
+  label: string;
+  value: string | number;
+  artwork: (typeof workspaceArt)[keyof typeof workspaceArt];
+}) {
+  return (
+    <div className="home-panel home-metric">
+      <dt>
+        {label}
+        <DashboardArtwork className="home-metric__art" {...artwork} />
+      </dt>
+      <dd>{value}</dd>
+    </div>
+  );
+}
+
+const demoHref = "/demo/loan-agent";
+const reviewHref = (id: string) =>
+  `/dashboard/conversations?conversation=${encodeURIComponent(id)}`;
+const day = (value: string) =>
+  new Intl.DateTimeFormat("en", {
+    dateStyle: "medium",
+    timeZone: "UTC",
+  }).format(new Date(value));
+function duration(ms: number) {
+  const seconds = Math.floor(ms / 1000);
+  return seconds < 60
+    ? `${seconds}s`
+    : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+async function DashboardWorkspace() {
+  const [user, session] = await Promise.all([currentUser(), auth()]);
+  const { agents, calls, demo } = await loadHomeActivity(
+    await session.getToken(),
+    session.orgId,
+  );
   const firstName = user?.firstName?.trim();
+  const published = new Set(
+    agents?.versions.map((version) => version.agent_id),
+  );
+  const recentAgents = [...(agents?.agents ?? [])]
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+    .slice(0, 3);
+  const newWorkspace = agents?.usage.used === 0 && calls?.totals?.calls === 0;
 
   return (
-    <div className="dashboard-content dashboard-home">
-      <header className="dashboard-home__welcome">
-        <h1>{firstName ? `Welcome back, ${firstName}.` : "Welcome back."}</h1>
-        <p>Build a voice experience your team can rely on.</p>
+    <>
+      <header className="dashboard-home__welcome home-welcome">
+        <div>
+          <h1>
+            {firstName
+              ? `${newWorkspace ? "Welcome" : "Welcome back"}, ${firstName}.`
+              : newWorkspace
+                ? "Welcome."
+                : "Welcome back."}
+          </h1>
+          <p>
+            {newWorkspace
+              ? "Give your first voice agent a job to do."
+              : "Build voice agents and revisit the conversations they’ve had."}
+          </p>
+          <div className="home-actions">
+            <Link
+              className="dashboard-home__create-link"
+              href="/dashboard/agents/new"
+            >
+              Create agent <Plus size={15} aria-hidden="true" />
+            </Link>
+            <Link
+              className="btn btn--ghost btn--small"
+              href={
+                recentAgents[0]
+                  ? `/dashboard/agents/${recentAgents[0].id}`
+                  : demo
+                    ? reviewHref(demo.id)
+                    : calls?.items.length
+                      ? "/dashboard/conversations"
+                      : demoHref
+              }
+            >
+              {recentAgents[0]
+                ? "Continue editing"
+                : demo
+                  ? "Review Asha call"
+                  : calls?.items.length
+                    ? "View call logs"
+                    : "Talk to Asha"}
+              <ArrowUpRight size={15} aria-hidden="true" />
+            </Link>
+          </div>
+        </div>
+        <DashboardArtwork
+          className="home-welcome__art"
+          {...workspaceArt.welcome}
+        />
       </header>
-
       <section
-        className="dashboard-home__section dashboard-home__getting-started"
-        aria-labelledby="getting-started-title"
+        className="dashboard-home__section"
+        aria-labelledby="workspace-title"
       >
         <div className="dashboard-home__section-heading">
-          <div>
-            <h2 id="getting-started-title">Get started</h2>
-            <p>Your first agent is just a few steps away.</p>
-          </div>
-          <Link
-            className="dashboard-home__create-link"
-            href="/dashboard/agents/new"
-          >
-            Create agent
-            <ArrowUpRight aria-hidden="true" size={15} />
-          </Link>
+          <h2 id="workspace-title">
+            {newWorkspace ? "Get started" : "Workspace overview"}
+          </h2>
         </div>
-        <ol className="dashboard-home__steps">
-          {steps.map((step, index) => (
-            <li className="dashboard-home__step" key={step.title}>
-              <span className="dashboard-home__step-marker" aria-hidden="true">
-                {index + 1}
-              </span>
-              <div className="dashboard-home__step-copy">
-                <h3>{step.title}</h3>
-                <p>{step.description}</p>
-              </div>
-            </li>
-          ))}
-        </ol>
+        {newWorkspace ? (
+          <div className="home-grid">
+            <Link
+              className="home-panel home-start"
+              href="/dashboard/agents/new"
+            >
+              <Plus aria-hidden="true" />
+              <strong>Create an agent</strong>
+              <span>Choose what it should do and how it should speak.</span>
+            </Link>
+            <a className="home-panel home-start" href="#templates-title">
+              <LayoutGrid aria-hidden="true" />
+              <strong>Explore templates</strong>
+              <span>Start with instructions for a common use case.</span>
+            </a>
+            <Link className="home-panel home-start" href={demoHref}>
+              <Mic aria-hidden="true" />
+              <strong>Talk to Asha</strong>
+              <span>Try a live conversation with the loan assistant.</span>
+            </Link>
+          </div>
+        ) : (
+          <>
+            <dl className="home-grid home-metrics">
+              <Metric label="Agents" value={agents?.usage.used ?? "—"} artwork={workspaceArt.agents} />
+              <Metric label="Published agents" value={agents ? `${published.size}${agents.usage.used > agents.agents.length ? "+" : ""}` : "—"} artwork={workspaceArt.published} />
+              <Metric label="Conversations" value={calls?.totals?.calls ?? "—"} artwork={workspaceArt.conversations} />
+              <Metric label="Conversation time" value={calls?.totals?.duration_ms != null ? duration(calls.totals.duration_ms) : "—"} artwork={workspaceArt.time} />
+            </dl>
+            {(!agents || !calls) && (
+              <p className="home-note">
+                {!session.orgId
+                  ? "Select a workspace to see its agents."
+                  : !agents
+                    ? "Agent data is currently unavailable."
+                    : ""}
+                {!calls
+                  ? " Conversation history is currently unavailable."
+                  : ""}
+              </p>
+            )}
+            {(recentAgents.length > 0 || !!calls?.items.length) && (
+              <section
+                className="home-activity"
+                aria-labelledby="home-activity-title"
+              >
+                <h3 id="home-activity-title">Pick up where you left off</h3>
+                <div className="home-grid home-activity__grid">
+                  {recentAgents.length > 0 && (
+                    <div className="home-panel">
+                      <div className="home-panel__heading">
+                        <h4>Recent agents</h4>
+                        <Link href="/dashboard/agents">View all <ArrowUpRight size={13} aria-hidden="true" /></Link>
+                      </div>
+                      {recentAgents.map((agent) => (
+                        <Link
+                          className="home-row"
+                          key={agent.id}
+                          href={`/dashboard/agents/${agent.id}`}
+                        >
+                          <DashboardArtwork
+                            className="home-row__art"
+                            {...workspaceArt.recentAgent}
+                          />
+                          <span className="home-row__copy">
+                            <strong>{agent.draft.name}</strong>
+                            <small>
+                              <span
+                                className="home-status"
+                                data-published={published.has(agent.id)}
+                              >
+                                {published.has(agent.id)
+                                  ? "Published"
+                                  : "Draft"}
+                              </span>
+                              <time dateTime={agent.updated_at}>
+                                {day(agent.updated_at)}
+                              </time>
+                            </small>
+                          </span>
+                          <ArrowUpRight size={15} aria-hidden="true" />
+                        </Link>
+                      ))}
+                      {recentAgents.length === 1 && (
+                        <Link className="home-row home-row--quick" href="/dashboard/knowledge">
+                          <DashboardArtwork className="home-row__art" {...workspaceArt.knowledge} />
+                          <span className="home-row__copy">
+                            <strong>Build your knowledge base</strong>
+                            <small>Give your agents useful context</small>
+                          </span>
+                          <ArrowUpRight size={15} aria-hidden="true" />
+                        </Link>
+                      )}
+                    </div>
+                  )}
+                  {!!calls?.items.length && (
+                    <div className="home-panel">
+                      <div className="home-panel__heading">
+                        <h4>Recent conversations</h4>
+                        <Link href="/dashboard/conversations">View all <ArrowUpRight size={13} aria-hidden="true" /></Link>
+                      </div>
+                      {calls.items.slice(0, 3).map((call) => (
+                        <Link
+                          className="home-row"
+                          key={call.id}
+                          href={reviewHref(call.id)}
+                        >
+                          <DashboardArtwork
+                            className="home-row__art"
+                            {...(call.organization_id === DEMO_ORGANIZATION
+                              ? {
+                                  name: "asha-performance",
+                                  width: 160,
+                                  height: 160,
+                                }
+                              : activityArtwork(call.agent_name))}
+                          />
+                          <span className="home-row__copy">
+                            <strong>{call.agent_name}</strong>
+                            <small>
+                              {day(call.started_at)}
+                              {call.duration_ms != null &&
+                                ` · ${duration(call.duration_ms)}`}
+                            </small>
+                          </span>
+                          <ArrowUpRight size={15} aria-hidden="true" />
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+          </>
+        )}
       </section>
-
       <section
         className="dashboard-home__section"
         aria-labelledby="templates-title"
@@ -143,7 +353,6 @@ export default async function DashboardPage() {
             <h2 id="templates-title">Explore agent templates</h2>
             <p>Choose a starting point that fits your next idea.</p>
           </div>
-
         </div>
         <div className="dashboard-template-grid">
           {templates.map((template) => (
@@ -174,13 +383,52 @@ export default async function DashboardPage() {
         <div className="dashboard-demo__copy">
           <p className="dashboard-demo__eyebrow">Official demo</p>
           <h2 id="aangan-demo-title">Aangan Loan Assistant</h2>
-          <p>Preview the assistant; live voice is not connected yet.</p>
+          <p>
+            {demo ? (
+              <>
+                <AudioLines size={14} aria-hidden="true" /> Last saved call ·{" "}
+                {day(demo.started_at)}
+                {demo.duration_ms != null && ` · ${duration(demo.duration_ms)}`}
+                {demo.recording_status === "available" &&
+                  " · Recording available"}
+                {demo.recording_status === "partial" && " · Partial recording"}
+              </>
+            ) : (
+              "Speak with Asha live and see how a voice agent handles a loan enquiry."
+            )}
+          </p>
         </div>
-        <Link className="dashboard-demo__link" href="/demo/loan-agent">
-          Try demo
-          <ArrowUpRight aria-hidden="true" size={16} />
-        </Link>
+        <div className="home-actions home-demo-actions">
+          {demo && (
+            <Link
+              className="btn btn--ghost btn--small"
+              href={reviewHref(demo.id)}
+            >
+              Review call
+            </Link>
+          )}
+          <Link className="dashboard-demo__link" href={demoHref}>
+            {demo ? "Try Asha again" : "Talk to Asha"}
+            <ArrowUpRight aria-hidden="true" size={16} />
+          </Link>
+        </div>
       </section>
+    </>
+  );
+}
+
+export default function DashboardPage() {
+  return (
+    <div className="dashboard-content dashboard-home">
+      <Suspense
+        fallback={
+          <div className="home-panel home-loading" role="status">
+            Loading your workspace…
+          </div>
+        }
+      >
+        <DashboardWorkspace />
+      </Suspense>
     </div>
   );
 }
