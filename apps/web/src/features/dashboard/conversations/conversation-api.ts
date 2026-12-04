@@ -1,5 +1,10 @@
+export type ConversationChannel = "browser" | "phone";
+
 export type ConversationSummary = {
   id: string;
+  channel?: ConversationChannel;
+  direction?: string | null;
+  masked_caller?: string | null;
   organization_id: string;
   agent_id: string;
   agent_name: string;
@@ -43,6 +48,9 @@ export type CallEvent = {
 };
 
 export type ConversationDetails = ConversationSummary & {
+  consent_at?: string | null;
+  consent_source?: string | null;
+  consent_disclosure_version?: string | null;
   transcripts: Transcript[];
   events: CallEvent[];
   facts: Record<string, unknown>;
@@ -51,6 +59,12 @@ export type ConversationDetails = ConversationSummary & {
 };
 
 export type ConversationPage = {
+  totals?: {
+    calls: number;
+    completed: number;
+    duration_ms: number | null;
+    playable_recordings: number;
+  };
   items: ConversationSummary[];
   next_offset: number | null;
 };
@@ -95,7 +109,10 @@ export async function conversationRequest<T>(
     let response: Response;
     try {
       response = await fetch(endpoint, {
-        headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+        },
         cache: "no-store",
         signal,
       });
