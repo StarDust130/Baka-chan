@@ -529,3 +529,138 @@ The largest opportunity is provider startup, including the network path
 from the API host. The provider documentation lists a single realtime
 hostname. A host-to-host benchmark or provider-confirmed faster startup
 sequence is needed to justify a deployment or protocol change.
+
+## Phases 6.3 and 6.4 — Telephone lifecycle and saved calls
+
+Phone calls now give a concise inbound Asha greeting and ask what brought
+the caller to the demo. Caller metadata never advances the identity stage.
+The runtime starts the phone inactivity wait after acknowledged playback,
+issues one contextual follow-up, then ends after a second acknowledged
+wait if the caller remains silent. The recorded Voicebot branch uses a
+separate credential and disclosure version. Normal Voicebot calls have
+unknown consent and cannot queue a recording import.
+
+The existing conversation capture now receives phone events under an
+explicit Clerk owner and workspace binding. PostgreSQL reserves each
+bound provider call before inference, preserves partial conversations, and
+prevents duplicate provider call rows. The dashboard adds phone metadata,
+server-side channel filters and the same private player. Migration testing
+inserted a row at `0005_conversations` and confirmed it read as browser
+after upgrading to `0006_phone_conversations`.
+
+The import worker requests signed MP3 URLs from authenticated Bulk Call
+Details and verifies the returned call identity. Passthru hints cannot
+authorize, supply a download URL or reset a retry. The worker claims rows
+with a PostgreSQL lease and uploads outside the call and database
+transaction. Tests cover source and owner checks, private download
+validation, a retry across worker invocations, and duplicate admission.
+The actual account's secure recording entitlement, IVR branch configuration,
+and live playback remain to be verified.
+
+Verification used disposable PostgreSQL and simulated providers. The full
+backend suite passed 218 tests with zero skips, Chromium passed 27 with zero
+skips, and frontend typechecking, the Next.js production build, Ruff,
+Pyright and `git diff --check` passed. The Starlette TestClient deprecation
+warning remains. Initial runs exposed a mock missing a SQL result and a
+test caller hanging up before provider readiness. The final runs used a
+SQL result in the mock and synchronized the caller hangup to test partial
+transcript persistence after readiness.
+
+Files changed in these two phases:
+- `apps/api/.env.example`
+- `apps/api/Procfile`
+- `apps/api/src/baka_chan/api/routes/conversations.py`
+- `apps/api/src/baka_chan/api/routes/exotel.py`
+- `apps/api/src/baka_chan/api/routes/exotel_transport.py`
+- `apps/api/src/baka_chan/api/routes/exotel_voice.py`
+- `apps/api/src/baka_chan/api/routes/voice.py`
+- `apps/api/src/baka_chan/core/config.py`
+- `apps/api/src/baka_chan/engine/session.py`
+- `apps/api/src/baka_chan/main.py`
+- `apps/api/src/baka_chan/persistence/conversations.py`
+- `apps/api/src/baka_chan/persistence/models.py`
+- `apps/api/src/baka_chan/policies/prompt.py`
+- `apps/api/src/baka_chan/voice/conversation.py`
+- `apps/api/src/baka_chan/voice/empirio.py`
+- `apps/api/tests/integration/test_conversations.py`
+- `apps/api/tests/integration/test_exotel_voice.py`
+- `apps/api/tests/unit/test_voice_capture.py`
+- `apps/api/tests/unit/test_voice_engine.py`
+- `apps/web/src/features/dashboard/analytics/analytics-api.ts`
+- `apps/web/src/features/dashboard/analytics/analytics-dashboard.tsx`
+- `apps/web/src/features/dashboard/conversations/conversation-api.ts`
+- `apps/web/src/features/dashboard/conversations/conversation-logs.css`
+- `apps/web/src/features/dashboard/conversations/conversation-logs.tsx`
+- `docs/ARCHITECTURE.md`
+- `docs/DATA_MODEL.md`
+- `docs/DEVELOPMENT_LOG.md`
+- `docs/ROADMAP.md`
+- `docs/SECURITY.md`
+- `docs/TESTING.md`
+- `apps/api/migrations/versions/0006_phone_conversations.py`
+- `apps/api/src/baka_chan/persistence/exotel_recordings.py`
+- `apps/api/tests/unit/test_exotel_recording_import.py`
+
+### Monitoring pages and secondary phone calling
+
+Conversation review now leads with call history and the selected recording
+and transcript. Page totals, advanced filters and technical fields can be
+expanded as needed. Analytics keeps measured KPIs and charts in view and
+places operational measurements in a disclosure. Empty reports use the
+existing illustrated assets and link to the voice demo.
+
+The Asha demo displays the configured telephone number below the browser
+controls, with dial and copy actions. The phone section fades and collapses
+while a browser call is connecting, active or ending. Its controls are inert
+while hidden. The existing `NEXT_PUBLIC_AANGAN_DEMO_PHONE` setting supplies
+the number.
+
+The redesign passed 27 Chromium regressions and 218 backend tests with
+disposable PostgreSQL. Frontend typechecking, the production build and
+`git diff --check` passed. The browser regression checks dialing and copying
+the configured number, collapse during a call, restoration after the call,
+and mobile analytics with no matching data.
+
+### Expandable monitoring and phone demo follow-up
+
+Conversation reviews open inside full-width call cards. Direct links still
+open the requested call, including one outside the current page of results.
+The list uses the dashboard scroll surface. Both Coming Soon panels retain
+their original GIFs and reduced-motion stills. Analytics loading shows KPI
+and chart placeholders. The local web environment uses the configured
+Exotel phone number via `NEXT_PUBLIC_AANGAN_DEMO_PHONE`. The demo shows
+an unavailable state if that setting is absent.
+
+All 27 Chromium tests, frontend typechecking and the production build
+passed. The generated loan demo HTML contained the configured dial link.
+
+### Conversation Logs table and review Sheet
+
+Conversation Logs now uses a compact table with search, filters and
+pagination. Its four KPI cards use totals from the history endpoint over
+the full authorized, filtered result set. The API aggregates call and
+completed counts, measured duration and available or partial recordings
+using the same conditions as the page query. Missing durations remain
+unavailable. This adds one aggregate query and requires no migration.
+
+Call reviews open in a 780px native modal Sheet that fills the viewport on
+mobile. The Sheet keeps the waveform player and groups detail into
+Transcript, Customer, Performance and Events. Its latency chart shows
+recorded per-turn observations when available. Direct links, masked caller
+details and the Coming Soon animation remain available.
+
+TypeScript, ESLint, the production build and all 27 Chromium tests passed.
+The Conversation Logs regression covered desktop, laptop and mobile
+layouts, long transcripts, sticky controls, keyboard focus, rapid call
+switching and workspace isolation. Ruff and Pyright passed for the changed
+API files. All 218 API tests passed against disposable PostgreSQL 16 with
+pgvector, with one existing Starlette deprecation warning. No hosted
+account or real call was used for these checks.
+
+### Conversation log summary and scrolling
+
+Restored the dashboard scrollbar on conversation logs. When an older API response lacks aggregate totals, the summary now displays labeled current-page totals. Aggregate totals remain preferred when available. Verified with web typecheck and lint, API pytest (194 passed, 24 skipped), and browser tests (27 passed).
+
+### Conversation outcome and scrolling layout
+
+Added colored emoji indicators to call outcomes and moved the conversation page scrollbar to the workspace edge while keeping its content centered. Web typecheck and lint passed, browser tests passed (27), and API tests passed (194 passed, 24 skipped).
