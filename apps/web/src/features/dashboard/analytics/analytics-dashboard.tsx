@@ -396,9 +396,16 @@ function ComingSoon() {
 function Skeleton() {
   return (
     <div className="an-skeleton" role="status" aria-label="Loading analytics">
-      <div aria-hidden="true" />
-      <div aria-hidden="true" />
-      <div aria-hidden="true" />
+      {Array.from({ length: 6 }, (_, index) => (
+        <div key={index} aria-hidden="true">
+          {index < 4 && (
+            <>
+              <i />
+              <i />
+            </>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
@@ -502,157 +509,171 @@ function Report({ data, bounds }: { data: AnalyticsData; bounds: Bounds }) {
           a shorter date range for fuller coverage.
         </p>
       )}
-      {!calls.length && (
-        <div className="an-empty">
-          <h2>No calls in this period</h2>
-          <p>Try a longer date range or start a signed-in call with Asha.</p>
-          <Link href="/demo/loan-agent">
-            Open live demo <ArrowUpRight size={15} />
-          </Link>
+      {!calls.length ? (
+        <div className="an-empty an-empty-report">
+          <Image
+            src="/static/analytics-signal.png"
+            width={160}
+            height={112}
+            alt=""
+            unoptimized
+          />
+          <div>
+            <h2>No calls in this period</h2>
+            <p>Choose a different range or start a signed-in call with Asha.</p>
+            <Link href="/demo/loan-agent">
+              Open voice demo <ArrowUpRight size={15} aria-hidden="true" />
+            </Link>
+          </div>
         </div>
-      )}
+      ) : (
+        <>
+          <dl className="an-overview">
+            <Reading
+              label="Conversations"
+              value={number.format(calls.length)}
+              note="Saved calls started in this period"
+            />
+            <Reading
+              label="Completion rate"
+              value={percent(stats.completed, stats.finished)}
+              note={`${stats.completed} of ${stats.finished} calls with an end time`}
+            />
+            <Reading
+              label="Average call length"
+              value={duration(stats.averageDuration)}
+              note={`${stats.durationCount} calls with a duration`}
+            />
+            <Reading
+              label="Median response"
+              value={ms(stats.median)}
+              note={`${stats.responseCount} measured caller turns · server-side`}
+            />
+          </dl>
 
-      <dl className="an-overview">
-        <Reading
-          label="Conversations"
-          value={number.format(calls.length)}
-          note="Saved calls started in this period"
-        />
-        <Reading
-          label="Completion rate"
-          value={percent(stats.completed, stats.finished)}
-          note={`${stats.completed} of ${stats.finished} calls with an end time`}
-        />
-        <Reading
-          label="Average call length"
-          value={duration(stats.averageDuration)}
-          note={`${stats.durationCount} calls with a duration`}
-        />
-        <Reading
-          label="Median response"
-          value={ms(stats.median)}
-          note={`${stats.responseCount} measured caller turns · server-side`}
-        />
-      </dl>
-
-      <div className="an-split">
-        <Section
-          title="Conversation activity"
-          description="Calls started by day"
-        >
-          <Chart
-            points={activity}
-            unit="calls"
-            selected={selectedDay}
-            onSelect={(day) => {
-              setSelectedDay(day === selectedDay ? null : day);
-              setSelectedCall("");
-            }}
-          />
-        </Section>
-        <Section
-          title="Business outcomes"
-          description={
-            outcomeTotal
-              ? `${outcomeTotal} of ${calls.length} calls have a recorded outcome.`
-              : undefined
-          }
-        >
-          <Outcomes outcomes={stats.outcomes} total={outcomeTotal} />
-        </Section>
-      </div>
-
-      <Section
-        title="Response times"
-        description="From the speech-end signal reaching the server to the first audio it sends. Browser playback adds its own delay."
-      >
-        <dl className="an-response-overview">
-          <Reading
-            label="Fastest response"
-            value={ms(stats.fastest)}
-            note="Shortest measured caller turn"
-          />
-          <Reading
-            label="Slowest response"
-            value={ms(stats.slowest)}
-            note="Longest measured caller turn"
-          />
-        </dl>
-        <div className="an-call-tools">
-          <label htmlFor={callInputId}>Conversation</label>
-          <select
-            id={callInputId}
-            value={inspectedCall?.id ?? ""}
-            disabled={!filteredCalls.length}
-            onChange={(event) => setSelectedCall(event.target.value)}
-          >
-            {!filteredCalls.length && (
-              <option value="">No calls available</option>
-            )}
-            {filteredCalls.map((call) => (
-              <option key={call.id} value={call.id}>
-                {callLabel.format(new Date(call.started_at))} ·{" "}
-                {readable(call.status)}
-              </option>
-            ))}
-          </select>
-          {chosenDay && (
-            <button
-              className="an-control"
-              onClick={() => {
-                setSelectedDay(null);
-                setSelectedCall("");
-              }}
+          <div className="an-split">
+            <Section
+              title="Conversation activity"
+              description="Calls started by day"
             >
-              Clear {chosenDay.label} filter
-            </button>
-          )}
-        </div>
-        {turns.length > 0 ? (
-          <Chart points={turns} unit="ms" />
-        ) : (
-          <p className="an-muted">
-            {historicalMean !== null
-              ? `This call saved an average of ${ms(historicalMean)}. Individual turn times are unavailable.`
-              : "No individual response times are available for this call."}
-          </p>
-        )}
-      </Section>
+              <Chart
+                points={activity}
+                unit="calls"
+                selected={selectedDay}
+                onSelect={(day) => {
+                  setSelectedDay(day === selectedDay ? null : day);
+                  setSelectedCall("");
+                }}
+              />
+            </Section>
+            <Section
+              title="Business outcomes"
+              description={
+                outcomeTotal
+                  ? `${outcomeTotal} of ${calls.length} calls have a recorded outcome.`
+                  : undefined
+              }
+            >
+              <Outcomes outcomes={stats.outcomes} total={outcomeTotal} />
+            </Section>
+          </div>
 
-      <Section title="Operational measurements">
-        <dl className="an-operations">
-          <Reading
-            label="Audio forwarding"
-            value={ms(stats.audioForwarding)}
-            note={`Median time between the API receiving and sending the first audio chunk · ${stats.forwardingCount} responses`}
-          />
-          <Reading
-            label="Persistence reliability"
-            value={percent(stats.cleanWrites, stats.persistenceSamples)}
-            note={
-              stats.persistenceSamples
-                ? `${stats.cleanWrites} of ${stats.persistenceSamples} saved calls with write tracking had no database write failures. Calls that could not save are outside this measure.`
-                : "No saved calls in this period report database write attempts."
-            }
-          />
-          <Reading
-            label={
-              data.serverMs !== null ? "Server processing" : "API response time"
-            }
-            value={ms(data.serverMs ?? data.requestMs)}
-            note={
-              data.serverMs !== null
-                ? "Measured server work for the most recent analytics request."
-                : "Time from this browser sending the last analytics request to receiving its response headers."
-            }
-          />
-          <Reading
-            label="Recording availability"
-            value={percent(stats.recordings + stats.partial, calls.length)}
-            note={`${stats.recordings} complete · ${stats.partial} partial · ${calls.length - stats.recordings - stats.partial} unavailable`}
-          />
-        </dl>
-      </Section>
+          <Section
+            title="Response times"
+            description="From the speech-end signal reaching the server to the first audio it sends. Browser playback adds its own delay."
+          >
+            <dl className="an-response-overview">
+              <Reading
+                label="Fastest response"
+                value={ms(stats.fastest)}
+                note="Shortest measured caller turn"
+              />
+              <Reading
+                label="Slowest response"
+                value={ms(stats.slowest)}
+                note="Longest measured caller turn"
+              />
+            </dl>
+            <div className="an-call-tools">
+              <label htmlFor={callInputId}>Conversation</label>
+              <select
+                id={callInputId}
+                value={inspectedCall?.id ?? ""}
+                disabled={!filteredCalls.length}
+                onChange={(event) => setSelectedCall(event.target.value)}
+              >
+                {!filteredCalls.length && (
+                  <option value="">No calls available</option>
+                )}
+                {filteredCalls.map((call) => (
+                  <option key={call.id} value={call.id}>
+                    {callLabel.format(new Date(call.started_at))} ·{" "}
+                    {readable(call.status)}
+                  </option>
+                ))}
+              </select>
+              {chosenDay && (
+                <button
+                  className="an-control"
+                  onClick={() => {
+                    setSelectedDay(null);
+                    setSelectedCall("");
+                  }}
+                >
+                  Clear {chosenDay.label} filter
+                </button>
+              )}
+            </div>
+            {turns.length > 0 ? (
+              <Chart points={turns} unit="ms" />
+            ) : (
+              <p className="an-muted">
+                {historicalMean !== null
+                  ? `This call saved an average of ${ms(historicalMean)}. Individual turn times are unavailable.`
+                  : "No individual response times are available for this call."}
+              </p>
+            )}
+          </Section>
+
+          <details className="an-diagnostics">
+            <summary>Operational measurements</summary>
+            <dl className="an-operations">
+              <Reading
+                label="Audio forwarding"
+                value={ms(stats.audioForwarding)}
+                note={`Median time between the API receiving and sending the first audio chunk · ${stats.forwardingCount} responses`}
+              />
+              <Reading
+                label="Persistence reliability"
+                value={percent(stats.cleanWrites, stats.persistenceSamples)}
+                note={
+                  stats.persistenceSamples
+                    ? `${stats.cleanWrites} of ${stats.persistenceSamples} saved calls with write tracking had no database write failures. Calls that could not save are outside this measure.`
+                    : "No saved calls in this period report database write attempts."
+                }
+              />
+              <Reading
+                label={
+                  data.serverMs !== null
+                    ? "Server processing"
+                    : "API response time"
+                }
+                value={ms(data.serverMs ?? data.requestMs)}
+                note={
+                  data.serverMs !== null
+                    ? "Measured server work for the most recent analytics request."
+                    : "Time from this browser sending the last analytics request to receiving its response headers."
+                }
+              />
+              <Reading
+                label="Recording availability"
+                value={percent(stats.recordings + stats.partial, calls.length)}
+                note={`${stats.recordings} complete · ${stats.partial} partial · ${calls.length - stats.recordings - stats.partial} unavailable`}
+              />
+            </dl>
+          </details>
+        </>
+      )}
     </>
   );
 }
@@ -673,7 +694,8 @@ function Workspace({
   }));
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [failure, setFailure] = useState<RequestFailure | null>(null);
-  const requestKey = `${apiBase}:${bounds.start}:${revision}`;
+  const [channel, setChannel] = useState("");
+  const requestKey = `${apiBase}:${bounds.start}:${revision}:${channel}`;
   const error = failure?.key === requestKey ? failure.message : null;
   const loading = Boolean(apiBase) && snapshot?.key !== requestKey && !error;
 
@@ -696,6 +718,7 @@ function Workspace({
       controller.signal,
       bounds.start,
       bounds.end,
+      channel,
     )
       .then((data) => {
         if (!disposed && !controller.signal.aborted) {
@@ -727,7 +750,7 @@ function Workspace({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [apiBase, bounds, getToken, requestKey]);
+  }, [apiBase, bounds, channel, getToken, requestKey]);
 
   return (
     <div className="dashboard-content an-page">
@@ -740,6 +763,17 @@ function Workspace({
             <p>Performance across your saved voice conversations.</p>
           </div>
           <div className="an-actions">
+            <label className="an-control an-range">
+              <select
+                aria-label="Call channel"
+                value={channel}
+                onChange={(event) => setChannel(event.target.value)}
+              >
+                <option value="">All channels</option>
+                <option value="browser">Browser</option>
+                <option value="phone">Phone</option>
+              </select>
+            </label>
             <label className="an-control an-range">
               <CalendarDays size={16} />
               <select
@@ -792,7 +826,8 @@ function Workspace({
 }
 
 export function AnalyticsDashboard({ apiBase }: { apiBase: string }) {
-  const { isLoaded, isSignedIn, userId, orgId, sessionId, getToken } = useAuth();
+  const { isLoaded, isSignedIn, userId, orgId, sessionId, getToken } =
+    useAuth();
   if (!isLoaded)
     return (
       <div className="dashboard-content an-page">
