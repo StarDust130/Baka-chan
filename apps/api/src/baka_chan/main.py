@@ -27,6 +27,7 @@ from baka_chan.knowledge.files import MAX_FILE_BYTES
 from baka_chan.knowledge.retrieval import Embeddings
 from baka_chan.middleware.request_context import RequestContextMiddleware
 from baka_chan.persistence.database import make_engine
+from baka_chan.persistence.exotel_recordings import reconcile_recordings
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -45,6 +46,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if engine is not None
             else None
         )
+        importer = None
         try:
             try:
                 async with asyncio.timeout(15):
@@ -57,8 +59,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 component="lifespan",
                 environment=settings.app_env,
             )
+            if (
+                app.state.sessions is not None
+                and settings.exotel_consent_stream_password is not None
+            ):
+                importer = asyncio.create_task(
+                    reconcile_recordings(app.state.sessions, settings)
+                )
             yield
         finally:
+            if importer is not None:
+                importer.cancel()
+                await asyncio.gather(importer, return_exceptions=True)
             if engine is not None:
                 await engine.dispose()
             logger.info("application.stopped", component="lifespan")
