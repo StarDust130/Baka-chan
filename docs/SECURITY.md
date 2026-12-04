@@ -37,3 +37,23 @@ Verify identity before offer details, collect only necessary synthetic facts, re
 ## Deployment checklist
 
 TLS/WSS, explicit origins, organization and resource authorization, separate demo configuration and secrets, private storage, safe logs, database access least privilege, migration review, quota monitoring, tested shutdown and revocation. Document actual provider webhook signing and hosting constraints. Retain only what is needed and remove unnecessary personal data before public submission.
+
+### Telephone recording boundary
+
+Configure a dedicated password exclusively on the Exotel Voicebot branch
+reached after an explicit IVR opt-in. Check the actual Exotel routing and
+recording settings before enabling that branch. Use recording-disabled
+Voicebot applets for decline, timeout and any ambiguous choice. The API
+recognizes the authenticated branch, independent of any custom parameters,
+caller number, loan consent or voice transcript. Change the disclosure
+version when its wording changes. Keep WSS branch credentials server-side
+and in the corresponding Exotel applet.
+
+The Passthru callback is an untrusted hint. The importer verifies the
+configured account, call ID and direction through authenticated Bulk Call
+Details for a persisted, consented call belonging to the configured owner.
+Only signed HTTPS URLs on the exact configured AWS S3 host are accepted.
+Downloads reject redirects, carry no Exotel authorization credentials and
+have size and MP3 checks. Suppress query strings in proxy and platform
+access logs for the callback, as Exotel may include numbering and recording
+metadata. The API's structured request logs use route templates.
