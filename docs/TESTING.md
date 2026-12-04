@@ -170,6 +170,44 @@ and the [Voicebot applet setup](https://docs.exotel.com/exotel-agentstream/voice
 [Exotel Bulk Call Details](https://developer.exotel.com/api/call-details-bulk)
 [Supabase private playback](https://supabase.com/docs/guides/storage/serving/downloads)
 
+### Asha collection, repair and termination contracts (2026-12-04)
+
+Deterministic API tests in `tests/unit/test_engine.py` and
+`tests/unit/test_voice_engine.py` cover the runtime contracts added after the
+voice follow-up:
+
+- Partial collection applies valid fields and reports only rejected fields;
+  fully rejected proposals leave facts and revision unchanged.
+- Unambiguous spoken values (`5 lakh`, `1.5 crore`, `10 years`, `self employed`,
+  `bank transfer`, `Flat`) normalize before validation; ambiguous values return
+  field-level issues instead of guessed facts.
+- Same evidence never confirms a value, independent evidence can, conflicts
+  require one clarification, and explicit corrections replace earlier values.
+- A technical tool rejection performs one bounded repair using the existing
+  caller answer, does not resend successful tools, and does not ask the caller
+  to repeat the fact. Infrastructure, stale-turn and business rejections stay
+  non-retryable or stage-bound.
+- Tool calls without `response_id` are associated with the active response; the
+  `collect_information` schema sent to the realtime provider is flat.
+- A terminal response that already contains audio is held until the terminal
+  tool is accepted, released once in provider order, and acknowledged by the
+  matching playback receipt. Audio arriving around validation cannot overtake
+  earlier goodbye audio. No duplicate terminal continuation is requested.
+  `customer_hangup` is recognized as a completed call; silence or an ordinary
+  yes/no is not an end.
+- The active V3 prompt documents integer-rupee conversion, field-only repair,
+  explicit hangup language and a single goodbye with no follow-up tool call.
+
+Run from `apps/api`:
+
+```bash
+uv run pytest tests/unit/test_engine.py tests/unit/test_voice_engine.py tests/unit/test_voice_prompt.py -q
+```
+
+These are simulated-provider contracts, not evidence of live model wording,
+provider event ordering, or acoustic playback. Recorded live event captures are
+still required to confirm actual provider behavior.
+
 ### Asha conversation and audio comparison
 
 Use the cases in `evals/scenarios/asha-conversations.jsonl` to establish the
