@@ -189,6 +189,18 @@ async def test_file_upload_and_database_full_text(client, app):
         json={"query": "original property papers"},
     )
     assert found.json()["sources"][0]["source"] == "checklist.md"
+    paraphrase = await client.post(
+        url + "/versions/2/knowledge/search",
+        headers=headers,
+        json={"query": "original property paperwork needed"},
+    )
+    assert paraphrase.json()["sources"][0]["source"] == "checklist.md"
+    unrelated = await client.post(
+        url + "/versions/2/knowledge/search",
+        headers=headers,
+        json={"query": "property weather forecast"},
+    )
+    assert unrelated.json()["status"] == "not_found"
 
 
 @pytest.mark.asyncio
