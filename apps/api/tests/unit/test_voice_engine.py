@@ -13,7 +13,7 @@ import pytest
 
 from baka_chan.agents.schemas import AgentDefinition, VersionRead
 from baka_chan.api.routes.browser_transport import BrowserSocket, BrowserTransport
-from baka_chan.engine.session import Collect, Session, State
+from baka_chan.engine.session import Collect, Event, Session, State
 from baka_chan.policies.lap import lap_definition
 from baka_chan.policies.prompt import (
     LAP_PROMPT_V1,
@@ -928,7 +928,9 @@ async def test_native_audio_without_a_started_event_is_still_delivered() -> None
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("closing", ["normal", "tool_only", "manual", "empty"])
+@pytest.mark.parametrize(
+    "closing", ["normal", "tool_only", "manual", "empty", "empty_caller_reply"]
+)
 async def test_end_session_tool_is_validated_and_goodbye_audio_finishes(
     closing: str,
 ) -> None:
@@ -938,6 +940,16 @@ async def test_end_session_tool_is_validated_and_goodbye_audio_finishes(
         provider.emit(
             SpeechStarted("item-1"),
             SpeechStopped("item-1"),
+            Transcript("caller", "Actually, I'll leave it there. Thanks.", True),
+        )
+        if closing == "empty_caller_reply":
+            provider.emit(
+                ResponseStarted("empty-caller-reply"),
+                ResponseDone("empty-caller-reply", True, {"total_tokens": 1}),
+            )
+            await wait_until(lambda: len(provider.create_requests) == 2)
+            assert provider.create_requests[-1]["tool_choice"] == "auto"
+        provider.emit(
             ResponseStarted("r1"),
             ToolCall("r1", "decline", "end_session", '{"reason":"declined"}'),
             *((AudioFrame("r1", b"\x7f\x00"),) if closing == "normal" else ()),
@@ -953,10 +965,11 @@ async def test_end_session_tool_is_validated_and_goodbye_audio_finishes(
             assert engine.state.outcome == "declined"
             return
 
-        if closing == "normal":
+        if closing in {"normal", "empty_caller_reply"}:
+            requests = 3 if closing == "empty_caller_reply" else 2
             # A tool-turn goodbye is speculative. Only the validated closing
             # is audible, and it streams without waiting for response.done.
-            await wait_until(lambda: len(provider.create_requests) == 2)
+            await wait_until(lambda: len(provider.create_requests) == requests)
             assert provider.create_requests[-1]["tool_choice"] == "none"
             provider.emit(
                 ResponseStarted("closing"), AudioFrame("closing", b"\x06\x00")
@@ -968,7 +981,7 @@ async def test_end_session_tool_is_validated_and_goodbye_audio_finishes(
             finished = await browser.expect("output_finished")
             assert isinstance(finished, dict)
             assert finished["playback_id"] == 2
-            assert len(provider.create_requests) == 2
+            assert len(provider.create_requests) == requests
             for control in (
                 {"type": "playback_drained", "id": 1},
                 {"type": "ping", "id": 42},
@@ -1696,7 +1709,8 @@ async def test_verified_hinglish_offer_streams_with_the_language_preference() ->
         await wait_until(lambda: len(provider.create_requests) == 2)
         request = provider.create_requests[-1]
         assert request["tool_choice"] == "none"
-        assert "A whole English sentence" in str(request["instructions"])
+        assert "keep the established language" in str(request["instructions"])
+        assert "Hinglish by default" not in str(request["instructions"])
         assert "ask about interest" in str(request["instructions"])
         provider.emit(AudioFrame("offer", b"\x42\x00"))
         assert await browser.expect("audio") == b"\x42\x00"
@@ -1958,7 +1972,10 @@ async def test_tool_reply_waits_for_busy_response_then_recovers_without_replayin
             ResponseStarted("reply"), ResponseDone("reply", False, {}, failed=True)
         )
         await wait_until(lambda: len(provider.create_requests) == 3)
-        assert provider.create_requests[-1]["tool_choice"] == "none"
+        assert provider.create_requests[-1]["tool_choice"] == "auto"
+        assert "Do not repeat a tool operation" in str(
+            provider.create_requests[-1]["instructions"]
+        )
         provider.emit(
             ResponseStarted("retry"),
             AudioFrame("retry", b"\x10\x00"),
@@ -2114,5 +2131,105 @@ async def test_screening_questions_without_fact_changes_keep_call_open(
         assert engine.end_reason is None
         assert engine.state.stage == "ask:property_type"
         assert len(provider.create_requests) == 1
+    finally:
+        await stop(task)
+
+
+@pytest.mark.asyncio
+async def test_mixed_income_explains_policy_block_without_qualifying() -> None:
+    engine, provider, browser, task = await start()
+    try:
+        await complete_opening(provider, browser)
+        screening_steps: list[tuple[str, dict[str, object]]] = [
+            ("verify_customer", {"answer": True}),
+            ("offer_response", {"answer": True}),
+            (
+                "collect_information",
+                collect(
+                    property_type="residential",
+                    ownership="sole",
+                    original_documents=True,
+                    loan_amount=2_000_000,
+                    occupation="salaried",
+                ),
+            ),
+        ]
+        for index, (tool, arguments) in enumerate(screening_steps):
+            await engine.apply_async(
+                Event(
+                    call_id=f"seed-{index}",
+                    revision=engine.state.revision,
+                    evidence_id=f"seed-turn-{index}",
+                    tool=tool,
+                    arguments=arguments,
+                )
+            )
+        result = await propose_tool(
+            provider, "collect_information", collect(income_mode="mixed")
+        )
+        assert result["accepted"] is True
+        assert result["stage"] == "ask:income_mode"
+        assert "Mixed income is confirmed" in str(result["message"])
+        assert engine.state.facts["income_mode"].value == "mixed"
+        await wait_until(lambda: len(provider.create_requests) == 2)
+        assert provider.create_requests[-1]["tool_choice"] == "auto"
+        provider.emit(
+            ResponseStarted("end-mixed"),
+            ToolCall(
+                "end-mixed", "incomplete", "end_session", '{"reason":"incomplete"}'
+            ),
+            ResponseDone("end-mixed", True, {"total_tokens": 1}),
+        )
+        await wait_until(lambda: len(provider.create_requests) == 3)
+        assert engine.state.outcome == "incomplete"
+        assert provider.create_requests[-1]["tool_choice"] == "none"
+    finally:
+        await stop(task)
+
+
+@pytest.mark.asyncio
+async def test_failed_callback_can_close_without_resubmission(monkeypatch) -> None:
+    original = Session.apply_async
+    submitted = []
+
+    async def apply(self: Session, event: Event) -> State:
+        submitted.append(event.tool)
+        if event.tool == "schedule_callback":
+            raise TimeoutError
+        return await original(self, event)
+
+    monkeypatch.setattr(Session, "apply_async", apply)
+    engine, provider, browser, task = await start()
+    try:
+        await complete_opening(provider, browser)
+        result = await propose_tool(
+            provider, "schedule_callback", {"preferred_time": "Tomorrow at 11 AM"}
+        )
+        assert result["code"] == "tool_timeout"
+        await wait_until(lambda: len(provider.create_requests) == 2)
+        assert provider.create_requests[-1]["tool_choice"] == "auto"
+        provider.emit(
+            ResponseStarted("close-after-callback"),
+            ToolCall(
+                "close-after-callback",
+                "duplicate-callback",
+                "schedule_callback",
+                '{"preferred_time":"Tomorrow at 11 AM"}',
+            ),
+            ToolCall(
+                "close-after-callback",
+                "leave",
+                "end_session",
+                '{"reason":"incomplete"}',
+            ),
+            ResponseDone("close-after-callback", True, {"total_tokens": 1}),
+        )
+        await wait_until(lambda: len(provider.create_requests) == 3)
+        assert submitted == ["schedule_callback", "end_session"]
+        assert engine.state.callback_time is None
+        assert engine.state.outcome == "incomplete"
+        assert "could not be recorded" in str(
+            provider.create_requests[-1]["instructions"]
+        )
     finally:
         await stop(task)
