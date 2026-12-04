@@ -36,6 +36,7 @@ def app(request: pytest.FixtureRequest, embedding_provider: str) -> FastAPI:
             {
                 "app_env": "test",
                 "embedding_provider": embedding_provider,
+                "max_agents_per_organization": 3,
                 "database_url": database_url,
                 "clerk_secret_key": None,
                 "clerk_issuer": ISSUER,
