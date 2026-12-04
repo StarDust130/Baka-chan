@@ -34,10 +34,11 @@ async def test_slow_progress_drains_before_atomic_terminal_retry(
         spec=async_sessionmaker, side_effect=[progress_db, failed_db, retry_db]
     )
 
-    async def slow_progress(statement) -> None:
+    async def slow_progress(statement) -> MagicMock:
         if statement.is_update:
             progress_started.set()
             await release_progress.wait()
+        return MagicMock()
 
     progress_db.execute.side_effect = slow_progress
     failed_db.commit.side_effect = TimeoutError
