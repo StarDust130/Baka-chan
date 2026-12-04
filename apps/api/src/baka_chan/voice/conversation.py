@@ -84,7 +84,7 @@ TERMINAL_PLAYBACK_GRACE_SECONDS = 8
 TERMINAL_WATCHDOG_POLL_SECONDS = 0.25
 REPLY_PROGRESS_TIMEOUT_SECONDS = 12
 FOLLOW_UP_SILENCE_SECONDS = 6
-PHONE_INACTIVITY_SECONDS = 20
+INACTIVITY_AFTER_FOLLOW_UP_SECONDS = 20
 SILENCE_FOLLOW_UP = (
     "The caller paused after your last reply. Offer one short, natural follow-up "
     "that is relevant to the conversation so far. For example, give them room to "
@@ -181,7 +181,7 @@ class Turn:
     tool_rounds: int = 0
     terminal_attempts: int = 0
     recovered_empty_reply: bool = False
-    offer_repair_attempted: bool = False
+    tool_repair_attempted: bool = False
 
 
 @dataclass
@@ -217,6 +217,7 @@ class Response:
     chunk_gap_total: float = 0.0
     allow_tools: bool = True
     audio_started: bool = False
+    playback_started: bool = False
     audio_sent: bool = False
     audio_finished: bool = False
     done: bool = False
@@ -349,7 +350,10 @@ class Conversation:
             while not self.terminating:
                 event = await self.events.get()
                 if isinstance(event, VoiceError):
-                    if self.engine.end_reason == "policy" and event.code in {
+                    if self.engine.end_reason in {
+                        "policy",
+                        "inactivity",
+                    } and event.code in {
                         "provider_disconnected",
                         "provider_response_failed",
                     }:
@@ -469,17 +473,17 @@ class Conversation:
                 if isinstance(event, (SpeechStarted, TransportInterrupt)):
                     # Late provider VAD must not cancel a validated closing. An
                     # explicit browser interruption/end still works immediately.
-                    if (
-                        isinstance(event, SpeechStarted)
-                        and self.engine.end_reason == "policy"
-                    ):
+                    if isinstance(event, SpeechStarted) and self.engine.end_reason in {
+                        "policy",
+                        "inactivity",
+                    }:
                         continue
                     await self.interrupt(event)
-                    if self.engine.end_reason == "policy":
+                    if self.engine.end_reason in {"policy", "inactivity"}:
                         self.terminating = True
                     continue
                 if isinstance(event, SpeechStopped):
-                    if self.engine.end_reason != "policy":
+                    if self.engine.end_reason not in {"policy", "inactivity"}:
                         await self.speech_stopped(event)
                     continue
                 if isinstance(event, Transcript):
@@ -581,7 +585,7 @@ class Conversation:
                 if (
                     self.demo_ending
                     or self.delivery_limited
-                    or self.engine.end_reason == "policy"
+                    or self.engine.end_reason in {"policy", "inactivity"}
                 ):
                     # Stop creating VAD turns during a validated closing, but
                     # continue reading hangup, auth and playback receipts.
@@ -643,7 +647,7 @@ class Conversation:
                     or self.output_blocked
                     or self.demo_ending
                     or self.delivery_limited
-                    or self.engine.end_reason == "policy"
+                    or self.engine.end_reason in {"policy", "inactivity"}
                 ):
                     continue
                 delay = monotonic() - received_at
@@ -731,8 +735,8 @@ class Conversation:
 
     async def wait_for_silence(self, playback_id: int) -> None:
         delay = (
-            PHONE_INACTIVITY_SECONDS
-            if self.inbound and self.silence_followed_up
+            INACTIVITY_AFTER_FOLLOW_UP_SECONDS
+            if self.silence_followed_up
             else FOLLOW_UP_SILENCE_SECONDS
         )
         await asyncio.sleep(delay)
@@ -751,9 +755,17 @@ class Conversation:
             or any(not self.responses[key].stale for key in self.active_responses)
         ):
             return
-        if self.inbound and self.silence_followed_up:
+        if self.silence_followed_up:
             self.engine.close("inactivity")
-            self.terminating = True
+            self.start_terminal_watchdog()
+            self.expected_manual.append(ManualResponse("none", "terminal_continuation"))
+            await self.realtime.create_response(
+                instructions=self.state_continuation(
+                    "The caller did not respond after a check-in. Say one short "
+                    "goodbye without asking a question or implying a loan decision."
+                ),
+                tool_choice="none",
+            )
             return
         self.silence_followed_up = True
         self.expected_manual.append(ManualResponse("none", "silence_follow_up"))
@@ -803,7 +815,7 @@ class Conversation:
         if isinstance(event, SpeechStarted):
             if event.item in self.turns:
                 return
-            if self.engine.end_reason != "policy":
+            if self.engine.end_reason not in {"policy", "inactivity"}:
                 if len(self.turns) >= MAX_TURNS:
                     self.engine.close("limit")
                     self.terminating = True
@@ -842,7 +854,7 @@ class Conversation:
                 id=_identifier("response-", response.id),
                 status="interrupted",
             )
-            if response.audio_sent and not response.audio_finished:
+            if response.playback_started and not response.audio_finished:
                 retired.append(response)
             response.audio_finished = True
         while not self.audio_output.empty():
@@ -993,12 +1005,29 @@ class Conversation:
         self.audio_output.put_nowait((response, frame))
         self.queued_audio_bytes += size
 
+    def audio_is_gated(self, response: Response) -> bool:
+        if response.origin == "terminal_continuation":
+            return False
+        if self.engine.end_reason in {"policy", "inactivity"}:
+            return True
+        # Use the validated continuation when the proposal arrives before playback.
+        # Once PCM starts, finish the nonterminal reply to avoid cutting it mid-word.
+        return (
+            not response.audio_sent
+            and self.definition.policy_key == "aangan-lap-v1"
+            and any(
+                run.name in self.allowed and run.name != "search_knowledge"
+                for run in response.tools
+            )
+        )
+
     async def queue_audio(self, event: AudioFrame) -> None:
         response = await self.ensure_response(event.id)
         if (
             response is None
             or response.stale
             or response.done
+            or self.audio_is_gated(response)
             or self.output_blocked
             or (self.farewell_id is not None and event.id != self.farewell_id)
         ):
@@ -1042,6 +1071,8 @@ class Conversation:
                 self.audio_output.task_done()
 
     async def send_audio_chunk(self, response: Response, frame: AudioFrame) -> None:
+        if self.audio_is_gated(response):
+            return
         delay = self.playback_end - MAX_PLAYBACK_LEAD_SECONDS - monotonic()
         if delay > 0:
             try:
@@ -1053,17 +1084,23 @@ class Conversation:
             wait_for_capacity is not None
             and not response.stale
             and not self.output_blocked
+            and not self.audio_is_gated(response)
         ):
             await wait_for_capacity(len(frame.pcm))
         first_audio = not response.audio_sent
         async with self.write_lock, asyncio.timeout(SOCKET_TIMEOUT):
-            if response.stale or self.output_blocked:
+            if response.stale or self.output_blocked or self.audio_is_gated(response):
                 return
             if first_audio:
-                response.audio_sent = True
+                response.playback_started = True
                 await self.transport.playback_started(self.turn_id(response.turn))
-                if response.stale or self.output_blocked:
+                if (
+                    response.stale
+                    or self.output_blocked
+                    or self.audio_is_gated(response)
+                ):
                     return
+                response.audio_sent = True
             await self.transport.send_audio(frame.pcm)
             sent_at = monotonic()
             if self.terminal_started_at is not None and not response.stale:
@@ -1264,8 +1301,11 @@ class Conversation:
             await self.finalize_response(response)
 
     async def finish_audio(self, response: Response) -> None:
+        if not response.playback_started:
+            response.audio_finished = True
+            return
         wait_for_capacity = getattr(self.transport, "wait_for_playback_capacity", None)
-        if wait_for_capacity is not None:
+        if wait_for_capacity is not None and response.audio_sent:
             await wait_for_capacity(None)
         async with self.write_lock, asyncio.timeout(SOCKET_TIMEOUT):
             if response.stale or self.output_blocked:
@@ -1273,7 +1313,8 @@ class Conversation:
             response.audio_finished = True
             receipt = None
             if (
-                self.engine.end_reason == "policy"
+                response.audio_sent
+                and self.engine.end_reason in {"policy", "inactivity"}
                 and response.origin == "terminal_continuation"
             ):
                 self.playback_sequence += 1
@@ -1289,11 +1330,11 @@ class Conversation:
                         _identifier("response-", response.id),
                     )
             elif (
-                response.success
+                response.audio_sent
+                and response.success
                 and self.audio_output.empty()
                 and not response.tools
                 and not self.speech_active
-                and (not self.silence_followed_up or self.inbound)
                 and not self.expected_manual
                 and not any(
                     not self.responses[key].stale for key in self.active_responses
@@ -1315,7 +1356,7 @@ class Conversation:
         if response.finalized or response.stale or self.terminating:
             return
         response.finalized = True
-        if self.engine.end_reason == "policy":
+        if self.engine.end_reason in {"policy", "inactivity"}:
             await self.finish_terminal(response)
             return
         if not response.success:
@@ -1459,7 +1500,7 @@ class Conversation:
             self.terminating = True
             return
         turn = response.turn
-        if self.engine.end_reason == "policy":
+        if self.engine.end_reason in {"policy", "inactivity"}:
             await self.finish_terminal(response)
             return
         if not self.can_follow_up(response):
@@ -1490,8 +1531,6 @@ class Conversation:
             self.definition.policy_key == "aangan-lap-v1"
             and turn.stage == self.engine.state.stage == "offer"
             and "offer_response" in self.allowed
-            and not turn.offer_repair_attempted
-            and turn.tool_rounds < MAX_TOOL_ROUNDS
             and bool(response.tools)
             and all(
                 run.name == "collect_information"
@@ -1501,103 +1540,88 @@ class Conversation:
                 for run in response.tools
             )
         )
-        if repair_offer:
-            turn.offer_repair_attempted = True
+        repair_arguments_or_selection = bool(response.tools) and all(
+            run.result is not None
+            and (
+                run.result.get("code") == "invalid_proposal"
+                or (
+                    run.name not in self.allowed
+                    and run.result.get("code") == "tool_unavailable"
+                )
+            )
+            for run in response.tools
+        )
+        if (
+            (repair_offer or repair_arguments_or_selection)
+            and not turn.tool_repair_attempted
+            and turn.tool_rounds < MAX_TOOL_ROUNDS
+            and not response.audio_sent
+        ):
+            turn.tool_repair_attempted = True
             self.log.info(
-                "voice.offer_decision_repair",
+                "voice.tool_proposal_repair",
                 turn_id=self.turn_id(turn),
                 revision=self.engine.state.revision,
+                offer_decision=repair_offer,
+            )
+            guidance = (
+                "The offer has already been discussed. Do not repeat the pitch or "
+                "amount. Reconsider only the latest caller audio in context. "
+                "If it clearly accepts the offer or explicitly requests the loan, "
+                "call offer_response with answer=true before collecting facts. "
+                "If the caller clearly refuses or wants to stop, call end_session. "
+                "If intent is unclear, speak one brief clarification and wait. "
+                "Never infer consent from a property detail or the rejected tool."
+                if repair_offer
+                else "Use the tool results to correct the schema or tool selection once "
+                "using only facts or intent clearly supported by the latest caller "
+                "audio. Respect the validated stage. If anything required is unclear, "
+                "ask one focused question and wait. Never infer consent or facts."
             )
             await self.create_follow_up(
                 response,
                 tool_choice="auto",
                 origin="tool_continuation",
-                instructions=self.state_continuation(
-                    "The offer has already been discussed. Do not repeat the pitch or "
-                    "amount. Reconsider only the latest caller audio in context. "
-                    "If it clearly accepts the offer or explicitly requests the loan, "
-                    "call offer_response with answer=true NOW before collecting facts. "
-                    "If the caller clearly refuses or wants to stop, call end_session. "
-                    "If intent is unclear, speak one brief clarification and wait. "
-                    "Never infer consent from a property detail or the rejected tool. "
-                    "Do not call collect_information until interest is accepted."
-                ),
+                instructions=self.state_continuation(guidance),
             )
             return
         tool_choice = (
             "none" if rejected or turn.tool_rounds >= MAX_TOOL_ROUNDS else "auto"
         )
-        guidance = (
-            "The latest tool outputs govern this reply. If an operation was rejected "
-            "or the proposed facts are unconfirmed, use their reason and ask for "
-            "clarification without retrying on this same answer."
-            if rejected
-            else "Use the latest tool outputs and continue from the validated stage."
-        )
-        if self.definition.policy_key == "aangan-lap-v1":
-            if self.engine.state.stage == "offer":
-                if any(
-                    run.name == "verify_customer"
-                    and run.result is not None
-                    and run.result.get("accepted") is True
-                    for run in response.tools
-                ):
-                    guidance += (
-                        " Identity is now verified. Present the offer once, then wait."
-                    )
-                else:
-                    guidance += (
-                        " Do not repeat the pitch or amount. If interest is unclear, "
-                        "ask only one short clarification."
-                    )
-            elif self.engine.state.stage.startswith("ask:"):
-                guidance += (
-                    " Interest is already accepted. If the latest caller answer "
-                    "contains additional not-yet-collected facts and tools are allowed, "
-                    "record them first; otherwise ask only the next unresolved question. "
-                    "Never ask whether they want to proceed again. React to the actual "
-                    "answer naturally. For an important amount or preference, a brief "
-                    "reflection is helpful; otherwise move directly to the next question. "
-                    "Do not echo every field or use the same acknowledgement repeatedly."
-                )
         await self.create_follow_up(
             response,
             tool_choice=tool_choice,
             origin="tool_continuation",
-            instructions=self.state_continuation(guidance),
+            instructions=(
+                self.state_continuation(
+                    "Use the tool results to explain the issue or clarify the caller's "
+                    "answer if needed. Do not retry the operation on this answer or "
+                    "claim the rejected action succeeded."
+                )
+                if rejected
+                else None
+            ),
         )
 
     def state_continuation(self, guidance: str = "") -> str:
         state = self.engine.state
-        confirmed = ", ".join(self.confirmed_facts(state)) or "none"
-        role = ""
-        if self.definition.policy_key == "aangan-lap-v1":
-            role = (
-                f"You are {self.definition.name}, the outbound Loan Against Property advisor "
-                f"from {self.definition.company_name or 'the company'}. "
-                "Stay in this role. Never ask a generic help question. "
-            )
-            if state.outcome is None and (
-                state.stage.startswith("ask:")
-                or state.stage in {"ready", "confirm_cap"}
-            ):
-                role += (
-                    "Loan interest has already been accepted. Do not re-pitch or "
-                    "reconfirm interest. A separate cap decision is only for confirm_cap. "
-                )
-        if self.inbound:
-            role = role.replace("the outbound ", "the inbound ")
-        next_step = next_voice_step(self.definition, state, inbound=self.inbound)
+        facts = self.confirmed_facts(state)
+        # LAP values are policy-constrained. Generic fields can contain free text;
+        # their values already appear in the provider's tool result data.
+        confirmed = (
+            json.dumps(facts, ensure_ascii=False)
+            if facts and self.definition.policy_key == "aangan-lap-v1"
+            else ", ".join(facts) or "none"
+        )
+        next_step = (
+            next_voice_step(self.definition, state, inbound=self.inbound)
+            if state.outcome is not None and self.engine.end_reason != "inactivity"
+            else ""
+        )
         return (
-            f"{role}{guidance} Validated stage: {state.stage}. Revision: {state.revision}. "
-            f"Confirmed fields: {confirmed}. Skip confirmed questions and keep the "
-            "context of the latest caller answer. Do not restart the introduction. "
-            f"Validated outcome: {state.outcome or 'pending'}. "
-            f"{next_step} "
-            "Keep the established language, including any preference the caller requested or confirmed. "
-            "Listen to the meaning of the caller's answer and reply naturally in one or "
-            "two short sentences. In Hinglish write Hindi words in Devanagari, with "
-            "English terms and spoken numbers. No repeated filler or extra invitation."
+            f"{guidance} Validated stage: {state.stage}. Revision: {state.revision}. "
+            f"Confirmed fields: {confirmed}. Validated outcome: {state.outcome or 'pending'}. "
+            f"{next_step} Address the latest caller intent and keep the established language."
         ).strip()
 
     def can_follow_up(self, response: Response) -> bool:
@@ -1654,7 +1678,7 @@ class Conversation:
         try:
             await self.realtime.create_response(
                 tool_choice=tool_choice,
-                instructions=instructions or self.state_continuation(),
+                instructions=instructions,
             )
         except Exception:
             self.expected_manual.clear()
@@ -1744,7 +1768,10 @@ class Conversation:
                 or (turn is not None and self.current_turn is not turn)
             ):
                 payload = self.tool_payload(run.name, None, "stale_turn")
-            elif self.engine.end_reason == "policy" or not response.allow_tools:
+            elif (
+                self.engine.end_reason in {"policy", "inactivity"}
+                or not response.allow_tools
+            ):
                 payload = self.tool_payload(run.name, None, "tool_unavailable")
             elif turn is None or turn.stopped_at is None or self.speech_active:
                 payload = self.tool_payload(run.name, None, "no_completed_turn")
@@ -1792,35 +1819,50 @@ class Conversation:
                 run, self.tool_payload(name, None, rejection), started
             )
             return
-        try:
+        candidate: object = None
+        with suppress(ValueError, RecursionError):
             candidate = json.loads(run.arguments)
-            if not isinstance(candidate, dict):
-                raise ValueError("Invalid arguments")
+        if not isinstance(candidate, dict):
+            detail = "Tool arguments must be a valid JSON object."
+        else:
             arguments = candidate
-            async with asyncio.timeout(TOOL_TIMEOUT_SECONDS):
-                resulting_state = await self.engine.apply_async(
-                    Event(
-                        call_id=_identifier("call-", run.call_id),
-                        revision=self.engine.state.revision,
-                        evidence_id=_identifier("speech-", turn.item),
-                        tool=name,
-                        arguments=arguments,
+            try:
+                async with asyncio.timeout(TOOL_TIMEOUT_SECONDS):
+                    resulting_state = await self.engine.apply_async(
+                        Event(
+                            call_id=_identifier("call-", run.call_id),
+                            revision=self.engine.state.revision,
+                            evidence_id=_identifier("speech-", turn.item),
+                            tool=name,
+                            arguments=arguments,
+                        )
                     )
+            except Rejected as exc:
+                failure, detail = "policy_rejected", str(exc)
+            except ValidationError as exc:
+                fields = self.allowed[name].model_fields
+                issues = []
+                for issue in exc.errors(
+                    include_url=False, include_context=False, include_input=False
+                )[:4]:
+                    location = issue["loc"]
+                    label = (
+                        location[0]
+                        if location and location[0] in fields
+                        else "arguments"
+                    )
+                    issues.append(f"{label} ({issue['type']})")
+                detail = "Tool schema validation failed: " + ", ".join(issues) + "."
+            except TimeoutError:
+                failure = "tool_timeout"
+            except Exception as exc:
+                self.log.warning(
+                    "voice.tool_failed", tool=name, error_type=type(exc).__name__
                 )
-        except Rejected as exc:
-            failure, detail = "policy_rejected", str(exc)
-        except (ValidationError, ValueError, RecursionError):
-            failure = "invalid_proposal"
-        except TimeoutError:
-            failure = "tool_timeout"
-        except Exception as exc:
-            self.log.warning(
-                "voice.tool_failed", tool=name, error_type=type(exc).__name__
-            )
-            failure = "tool_failed"
+                failure = "tool_failed"
 
         accepted = resulting_state is not None
-        if accepted and self.engine.end_reason == "policy":
+        if accepted and self.engine.end_reason in {"policy", "inactivity"}:
             # Cover a provider stall even before its terminal tool response.done.
             self.start_terminal_watchdog()
         payload = self.tool_payload(name, resulting_state, failure, detail)
@@ -1923,9 +1965,6 @@ class Conversation:
             "revision": current.revision,
             "confirmed": confirmed,
             "missing": missing,
-            "next_step": next_voice_step(
-                self.definition, current, inbound=self.inbound
-            ),
         }
         if state is None:
             payload["code"] = failure
@@ -1946,9 +1985,6 @@ class Conversation:
                 and failure == "policy_rejected"
             ):
                 payload["required_tool"] = "offer_response"
-                payload["next_step"] = (
-                    "Resolve interest from the latest answer; do not repeat the pitch."
-                )
                 payload["message"] = (
                     "Interest must be explicitly accepted before collection. If the current "
                     "caller answer clearly expresses interest, use offer_response(answer=true); "
@@ -1956,7 +1992,9 @@ class Conversation:
                 )
             return payload
         if current.outcome is not None:
-            payload["message"] = payload["next_step"]
+            payload["message"] = next_voice_step(
+                self.definition, current, inbound=self.inbound
+            )
         elif name == "search_knowledge":
             payload["knowledge_status"] = current.knowledge_status
             payload["passages"] = [
@@ -1972,10 +2010,7 @@ class Conversation:
                 "none, say you do not have a verified answer. Do not invent one."
             )
         else:
-            payload["message"] = (
-                "The backend accepted this update. Continue naturally from the "
-                "validated stage and ask only for genuinely missing information."
-            )
+            payload["message"] = "The backend accepted this update."
         return payload
 
     def safe_arguments(

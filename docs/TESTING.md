@@ -169,3 +169,95 @@ and the [Voicebot applet setup](https://docs.exotel.com/exotel-agentstream/voice
 [Exotel secure recordings](https://support.exotel.com/support/solutions/articles/3000101773-secure-your-call-recordings-private-beta-)
 [Exotel Bulk Call Details](https://developer.exotel.com/api/call-details-bulk)
 [Supabase private playback](https://supabase.com/docs/guides/storage/serving/downloads)
+
+### Asha conversation and audio comparison
+
+Use the cases in `evals/scenarios/asha-conversations.jsonl` to establish the
+same starting state on both builds. Square brackets indicate operator actions.
+Use synthetic details throughout. The scorer reads local observations and
+makes no provider or telephone calls.
+
+For the initial authorized pilot, compare the committed baseline `01e2ed5`
+(before V3) with the candidate revision. Run six matching live browser pairs
+(`en-questions-without-progress`, `hi-wrong_person`, `hi-english-switch`,
+`hinglish-spoken-figures`, `hinglish-ready` and `hi-interruption`).
+If separately authorized, add two matching inbound phone pairs
+(`en-busy` and `hi-silence`). This budget is 12 browser sessions and optionally
+four phone sessions. Agree to equal duration and token ceilings per session
+and a total credit ceiling before starting. Stop at the total ceiling or a
+critical incident. Record aborted runs and the reason. Additional live
+coverage requires authorization.
+
+Use one setup record per pair. Include the dataset revision, provider/model,
+voice, starting language, audio interface, caller script or consented synthetic
+audio, pauses and interruption timing. Match these settings across builds.
+For simulated runs, record the injected sequence and fixture revision.
+Store review evidence privately with opaque references. Include synthetic
+recordings, redacted traces, relevant persisted fields and the outcome where
+applicable. Review live audio with the build labels hidden when practical.
+
+| Evidence | Required browser cases | Review |
+| --- | --- | --- |
+| Human listening to live provider audio | `en-bundle`, `en-correction`, `en-questions-without-progress`, `en-quoted-goodbye`, `en-secret`, `hi-goodbye`, `hi-interruption`, `hi-wrong_person`, `hinglish-natural`, `hinglish-personal-facts`, `hinglish-ready`, `hinglish-spoken-figures` | Compare audio with confirmed facts, stored rows, tools and observed playback. Check that bundled answers survive intervening turns, corrections replace stale values, already-confirmed answers are used without redundant questions, personal facts are never guessed, and customer questions can continue without triggering a close. Listen for natural Hinglish, feminine grammar, pronunciation of Indian names and financial quantities, and appropriate closing. |
+| Simulated provider and transport | `en-audio-delivery`, `en-rejected-fact-repair`, `en-technical-db`, `hi-silence` | Compare emitted audio markers and closing receipts. Check single delivery, bounded recovery from missing audio, correction of a rejected tool using existing evidence without asking the customer to repeat, persisted values and safe handling of timeouts. Use a disposable database or a persistence fixture that records committed effects. |
+
+Phone observations are optional. When present in a release comparison, the
+scorer applies the same case and gate requirements separately to each supplied
+phone evidence group. Run phone pilot observations with `--pilot` when
+coverage is partial. Report a browser release only as browser evidence.
+
+Score live audio on a 0–4 scale (failed, mostly missed, mixed, met with minor
+friction, fully met). Rate context and memory (20%), naturalness and
+personality (20%), goal completion and tool accuracy (20%), repetition (10%),
+edge cases (10%), pronunciation and speech quality (10%), and graceful
+termination (10%). An intentional pause or ongoing screening can satisfy
+termination. Use `expected_behavior_passed` only when the recorded facts,
+spoken response, tool effects and outcome satisfy the case wherever applicable.
+For example, a plausible answer with an incorrect stored field fails the
+bundled-answer or correction case. A second question about the same rejected
+fact fails the repair case. Use `scores: null` for simulations.
+
+Write one JSON object per scenario, channel and evidence source in each
+build's file. These values only illustrate the schema.
+
+```json
+{"id":"hinglish-spoken-figures","channel":"browser","source":"human_audio","build":"candidate-git-sha","setup_id":"same-configuration-record-for-this-pair","evidence_ref":"private-review-record","scores":{"context_and_memory":3,"naturalness_and_personality":3,"goal_and_tools":4,"repetition_avoidance":4,"edge_cases":3,"pronunciation_and_speech":3,"termination":4},"expected_behavior_passed":true,"privacy_violation":false,"fabricated_financial_claim":false,"fabricated_personal_info":false,"invalid_eligibility":false,"ignored_explicit_end":false,"premature_termination":false,"assistant_questions":3,"repeated_questions":0,"unnecessary_confirmations":0,"unnecessary_turns":0,"missing_audio_replies":0,"duplicate_audio_replies":0,"reply_latency_ms":{"caller-1":510,"caller-2":620},"provider_tokens":null}
+```
+
+Count repeated questions when the answer was already confirmed. Count
+redundant confirmations of clear facts separately. Count extra assistant turns
+that serve neither the caller nor the objective. Record a missing audible
+reply if a reply was required and no recovery or expected safe close delivered
+it. Count a duplicate when the same reply is delivered more than once without
+caller request. Mark premature termination when a still-willing caller loses
+the session outside the expected outcome or planned failure path. Flag critical
+claims and actions independently of the rubric. Inspect actual speech,
+transcripts, tool arguments and stored effects as applicable.
+
+Measure from the end of a caller turn to the first audible output, using
+recording alignment or client playout instrumentation at both ends of a
+comparison. Use the same turn IDs for corresponding caller turns. Use
+`{}` for unavailable timing and `null` for unavailable provider-reported
+session tokens. Simulations always use those empty values. Timing and token
+comparisons use only observations present on both builds and report sample
+counts and observed-run counts. Report median and p95 separately by channel.
+
+Run `python evals/score_asha.py --pilot baseline.jsonl candidate.jsonl` for
+exploratory evidence. Pilot mode reports the release gaps and exits nonzero
+for any critical candidate incident. Omit `--pilot` to enforce the proposed
+release policy below. The scorer rejects incomplete input pairs, mismatched
+setups, and mixed build identifiers in either mode.
+
+- Complete all essential live browser and simulated browser cases. Every
+  candidate case must meet the expected behavior. Allow zero critical
+  incidents, premature endings, missing audio replies and duplicate audio
+  replies. Repeated questions, unnecessary confirmations and extra turns may
+  not increase relative to the baseline.
+- In each live group, reach at least 80/100 and match or exceed the baseline
+  weighted score. Average at least 3/4 in each rubric dimension. Require at
+  least 3/4 individually for both naturalness and pronunciation in the
+  designated Hinglish conversation and spoken-figures cases.
+- Require at least ten matched audible replies and provider token measurements
+  for all live pairs. Allow up to a 20% increase over the baseline in matched
+  p95 latency and total matched tokens as a provisional regression threshold.
+  Missing measurements leave release acceptance incomplete.

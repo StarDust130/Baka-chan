@@ -23,7 +23,7 @@ The platform is developed incrementally, prioritizing reliable engineering, natu
 | 03 | 📚 Knowledge & Context Engine | ✅ Completed (development baseline) |
 | 04 | 🎙️ Realtime Voice Engine | ✅ MVP Completed |
 | 05 | 🌐 Browser & Shareable Agents | 🚧 Partially Completed |
-| 06 | 📞 Telephony Integration | 🚧 Current Focus |
+| 06 | 📞 Telephony Integration | 🔮 ONLY for Speacial Users |
 | 07 | 🛡️ Reliability, Evaluation & Deployment | 🚧 Partially Completed |
 | — | 🎨 Baka-chan Studio | 🚧 Active Development |
 
@@ -658,14 +658,15 @@ This phase has already been partially implemented alongside Phase 04.
 - ✅ Provider fixture tests
 - ✅ Browser regression tests
 - ✅ Knowledge retrieval evaluations
-- [ ] Comprehensive conversation evaluation dataset
+- ✅ 85 scenario definitions for Asha voice evaluation
 - [ ] Automated evaluation runner
 - [ ] Expanded prompt regression coverage
 - [ ] Hindi, Hinglish and English listening evaluations
 - [ ] Adversarial conversation tests
 - [ ] Speech recognition error scenarios
 - [ ] Telephone transport evaluations
-- [ ] Automated evaluation reports
+- ✅ Offline paired scoring for human-reviewed Asha audio observations
+- [ ] Paired live baseline and candidate report
 
 ### Reliability
 

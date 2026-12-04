@@ -668,3 +668,90 @@ Added colored emoji indicators to call outcomes and moved the conversation page 
 ### Remove demo phone option
 
 Removed the public demo phone option, its number configuration and copy interaction. The browser voice call remains available. Web typecheck and lint passed, browser tests passed (27), and API tests passed (194 passed, 24 skipped).
+
+### Asha reliability audit
+
+Reviewed shared voice progress, LAP state validation, silence handling, and terminal playback for both transports. Recorded findings and the proposed implementation and evaluation phase in ASHA_RELIABILITY_AUDIT.md. This phase was a static audit. No regression suites or live calls were run.
+
+### Asha conversation recovery implementation
+
+The shared voice runtime tracks unchanged screening stages and confirmed facts per completed caller turn. After a bounded streak and matching playback receipt it asks the native model to reconsider missed actions. Continued stagnation can close through the policy as incomplete. Both channels now check in after silence, then play a brief closing and wait for its receipt or timeout. Added 40 multilingual evaluation scenarios and a scorer for reviewed runs.
+
+Ruff, Pyright, web lint, and web typecheck passed. The API suite passed all 220 tests against a disposable local pgvector database, and Chromium passed all 27 tests. Scenario integrity and scorer arithmetic passed a local smoke check. Live model behavior, telephone listening, and baseline latency and usage comparisons remain unmeasured.
+
+### Asha conversational quality and paired audio evaluation
+
+The default LAP voice prompt now resolves to V3. Against committed baseline
+`01e2ed5` the rendered Hinglish system instructions dropped from 1,686 to 613
+words outbound and from 1,770 to 702 inbound. These counts exclude the provider's
+separate tool schemas. V3 prioritizes intent, established language and concise
+delivery. The backend continues to own eligibility and actions. Readiness no
+longer prompts for an extra final question when there is none outstanding.
+
+Superseded the count-based screening recovery above. Several legitimate caller
+questions can leave validated state unchanged. Actual silence still triggers
+one check-in and a playback-aware inactivity close on both transports. Once
+a LAP business proposal is visible the runner withholds unsent audio from that
+response, preserving streaming for ordinary conversation. PCM already sent and
+claims made without a tool proposal remain subject to live review.
+
+Expanded the evaluation corpus to 85 scenarios and added paired audio scoring
+with the seven-dimension rubric, critical gates, and latency and usage summaries.
+Added a capped, channel-specific listening plan to TESTING.md. Scenario integrity
+and scorer arithmetic, pairing validation, and critical-gate exit behavior passed
+on synthetic observations. No paid runs, real calls, or measured live comparison
+results were produced.
+
+Alembic migrated a disposable PostgreSQL 16 database with pgvector. The full API
+suite passed all 221 tests with one existing Starlette deprecation warning.
+Chromium passed all 27 tests. Both transports' inactivity receipt behavior was
+exercised in the shared runtime tests.
+Ruff lint and format checks, Pyright, ESLint and TypeScript all passed.
+
+### Asha termination and audio delivery follow-up
+
+The active V3 prompt now explicitly calls end_session with declined for a clear
+refusal, opt-out or goodbye at any stage. It also asks the model to act on clear
+answers, use established context and maintain natural feminine Hinglish. The
+available cancelled-session log contains no corresponding utterance or tool
+events, so it cannot establish why that particular model turn missed termination.
+A browser End command and task cancellation can both produce cancelled.
+
+Fixed a playback race introduced by gating business-tool responses. A proposal
+before the first PCM write is gated, including while playback-start notification
+is in flight. Once nonterminal audio is sent, the rest of that response drains
+in order before the validated continuation. A terminal outcome still gates
+unsent older audio and waits for its closing receipt or bounded fallback. Audio
+already sent before a tool proposal cannot be recalled or validated retroactively.
+
+The targeted voice engine suite passed 62 tests. The full API suite passed 224
+tests against disposable PostgreSQL 16 with pgvector, with one Starlette
+deprecation warning. Chromium passed 27 browser tests. Ruff lint and format,
+Pyright, web ESLint and TypeScript checks passed. No paid provider or telephone
+calls were made. Live recognition, naturalness and actual device playback remain
+to be verified with authorized provider usage.
+
+### Asha conversation control simplification
+
+Inspected the effective Empirio session configuration. Server VAD creates native
+responses, automatic tool choice is enabled, and each tool result is sent as a
+function_call_output tied to its call ID. The realtime provider retains its
+conversation history. The local eight-message context is not replayed into voice
+turns. Provider retention and actual speech behavior require live verification.
+
+Normal successful tool continuations now let the model use that history and the
+authoritative result without a stage-specific prompt or prescribed next question.
+Tool outputs retain stage, revision, confirmed and missing facts, and outcome.
+Rejected proposals retain bounded correction guidance. Terminal, empty-audio,
+silence and offer-repair paths remain explicit and bounded. Silence closing no
+longer receives an active-stage question alongside its goodbye instruction.
+
+The full API suite passed 224 tests with one Starlette deprecation warning
+against disposable PostgreSQL 16 with pgvector. The targeted voice suite passed
+62 tests after adding a wire-level check that tool output precedes a continuation
+without an instruction override.
+
+A paired model comparison was attempted with an authorized $0.010 limit and a
+short output ceiling. Empirio rejected the first WebSocket handshake with HTTP
+402, before any response. No behavioral comparison or token usage was produced.
+The real-model result remains unverified.
