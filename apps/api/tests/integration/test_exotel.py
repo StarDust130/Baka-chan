@@ -155,7 +155,6 @@ def test_start_diagnostics_are_specific_and_sanitized(client, app):
         "account_sid_mismatch",
         "unsupported_encoding",
         "sample_rate_mismatch",
-        "unsupported_bit_rate",
     }
     assert not any(
         secret in str(call)
@@ -191,14 +190,24 @@ def test_invalid_json_diagnostic(client, app):
     [
         ("base64", "8000", "128kbps"),
         ("base64", "16000", "256kbps"),
+        ("base64", 16000, "128kbps"),
+        ("base64", 16000, "16kbps"),
+        ("raw", 16000, 128),
+        ("raw", 16000, True),
+        ("raw", 16000, 256000),
         ("audio/x-raw", "8000", "16"),
         ("raw", "8000", "128"),
+        ("raw", 8000, 256),
         ("raw", 16000, 256),
         ("raw/slin", "16000", "256"),
         ("raw", 24000, "384"),
     ],
 )
-def test_documented_pcm_formats_echo(client, app, encoding, rate, bit_rate):
+def test_supported_pcm_formats_echo(client, app, encoding, rate, bit_rate):
+    from unittest.mock import Mock
+
+    logger = Mock()
+    app.state.logger = logger
     app.state.settings.exotel_sample_rate = int(rate)
     payload = base64.b64encode(bytes(3200)).decode()
     with client.websocket_connect(PATH, headers=AUTH) as ws:
@@ -224,21 +233,25 @@ def test_documented_pcm_formats_echo(client, app, encoding, rate, bit_rate):
         )
         assert ws.receive_json()["media"]["payload"] == payload
 
+    if (encoding, rate, bit_rate) == ("base64", 16000, "128kbps"):
+        warning = next(
+            call
+            for call in logger.warning.call_args_list
+            if call.args == ("exotel.test.bitrate_metadata_mismatch",)
+        )
+        assert warning.kwargs["sample_rate"] == 16000
+        assert warning.kwargs["reported_bit_rate"] == "128kbps"
+
 
 @pytest.mark.parametrize(
     ("encoding", "rate", "bit_rate"),
     [
-        ("base64", 16000, "128kbps"),
-        ("base64", 16000, "16kbps"),
-        ("raw", 16000, 128),
         ("raw", 8000, 256),
-        ("raw", 16000, True),
-        ("raw", 16000, 256000),
         ("ulaw", 16000, 256),
     ],
 )
 def test_reject_incompatible_pcm_formats(client, app, encoding, rate, bit_rate):
-    app.state.settings.exotel_sample_rate = rate
+    app.state.settings.exotel_sample_rate = 16000
     with client.websocket_connect(PATH, headers=AUTH) as ws:
         ws.send_json({"event": "connected"})
         ws.send_json(
