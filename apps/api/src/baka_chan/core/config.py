@@ -107,6 +107,7 @@ class Settings(DatabaseSettings):
     exotel_sample_rate: int = Field(default=16000, ge=8000, le=24000)
     exotel_test_duration_seconds: int = Field(default=30, ge=1, le=30)
     voice_trace_synthetic_demo: bool = False
+    max_agents_per_organization: int = Field(default=1, ge=1, le=1000)
     voice_max_connections: int = Field(default=8, ge=1, le=100)
     voice_max_inference_tokens: int = Field(default=300_000, ge=1, le=10_000_000)
 
