@@ -84,6 +84,7 @@ TERMINAL_PLAYBACK_GRACE_SECONDS = 8
 TERMINAL_WATCHDOG_POLL_SECONDS = 0.25
 REPLY_PROGRESS_TIMEOUT_SECONDS = 12
 FOLLOW_UP_SILENCE_SECONDS = 6
+PHONE_INACTIVITY_SECONDS = 20
 SILENCE_FOLLOW_UP = (
     "The caller paused after your last reply. Offer one short, natural follow-up "
     "that is relevant to the conversation so far. For example, give them room to "
@@ -246,6 +247,7 @@ class Conversation:
         self.capture = capture
         self.capture_receipt: tuple[int, str] | None = None
         self.engine = engine
+        self.inbound = engine.channel == "phone"
         self.definition = definition
         self.realtime = realtime
         self.customer_name = engine.customer_name or DEMO_CUSTOMER
@@ -330,7 +332,9 @@ class Conversation:
                 opening_started = monotonic()
                 await self.realtime.create_response(
                     instructions=opening_instructions(
-                        self.definition, customer_name=self.customer_name
+                        self.definition,
+                        customer_name=self.customer_name,
+                        inbound=self.inbound,
                     ),
                     tool_choice="none",
                 )
@@ -726,7 +730,12 @@ class Conversation:
             self.silence_timer = None
 
     async def wait_for_silence(self, playback_id: int) -> None:
-        await asyncio.sleep(FOLLOW_UP_SILENCE_SECONDS)
+        delay = (
+            PHONE_INACTIVITY_SECONDS
+            if self.inbound and self.silence_followed_up
+            else FOLLOW_UP_SILENCE_SECONDS
+        )
+        await asyncio.sleep(delay)
         await self.events.put(SilenceElapsed(playback_id))
 
     async def follow_up_on_silence(self, playback_id: int) -> None:
@@ -742,11 +751,15 @@ class Conversation:
             or any(not self.responses[key].stale for key in self.active_responses)
         ):
             return
+        if self.inbound and self.silence_followed_up:
+            self.engine.close("inactivity")
+            self.terminating = True
+            return
         self.silence_followed_up = True
         self.expected_manual.append(ManualResponse("none", "silence_follow_up"))
         self.expect_reply_progress()
         guidance = SILENCE_FOLLOW_UP
-        if self.definition.policy_key == "aangan-lap-v1":
+        if self.definition.policy_key == "aangan-lap-v1" and not self.inbound:
             guidance += (
                 " Stay in your role as the outbound loan advisor. If an answer is "
                 "pending, give the caller room with at most one short sentence, or clarify "
@@ -1280,7 +1293,7 @@ class Conversation:
                 and self.audio_output.empty()
                 and not response.tools
                 and not self.speech_active
-                and not self.silence_followed_up
+                and (not self.silence_followed_up or self.inbound)
                 and not self.expected_manual
                 and not any(
                     not self.responses[key].stale for key in self.active_responses
@@ -1324,7 +1337,9 @@ class Conversation:
                     self.state_continuation(SILENCE_FOLLOW_UP)
                     if self.silence_followed_up
                     else opening_instructions(
-                        self.definition, customer_name=self.customer_name
+                        self.definition,
+                        customer_name=self.customer_name,
+                        inbound=self.inbound,
                     )
                     if response.turn is None
                     else None
@@ -1351,7 +1366,9 @@ class Conversation:
                 response,
                 tool_choice="none",
                 instructions=opening_instructions(
-                    self.definition, customer_name=self.customer_name
+                    self.definition,
+                    customer_name=self.customer_name,
+                    inbound=self.inbound,
                 ),
             )
             return
@@ -1568,12 +1585,15 @@ class Conversation:
                     "Loan interest has already been accepted. Do not re-pitch or "
                     "reconfirm interest. A separate cap decision is only for confirm_cap. "
                 )
+        if self.inbound:
+            role = role.replace("the outbound ", "the inbound ")
+        next_step = next_voice_step(self.definition, state, inbound=self.inbound)
         return (
             f"{role}{guidance} Validated stage: {state.stage}. Revision: {state.revision}. "
             f"Confirmed fields: {confirmed}. Skip confirmed questions and keep the "
             "context of the latest caller answer. Do not restart the introduction. "
             f"Validated outcome: {state.outcome or 'pending'}. "
-            f"{next_voice_step(self.definition, state)} "
+            f"{next_step} "
             "Keep the established language, including any preference the caller requested or confirmed. "
             "Listen to the meaning of the caller's answer and reply naturally in one or "
             "two short sentences. In Hinglish write Hindi words in Devanagari, with "
@@ -1903,7 +1923,9 @@ class Conversation:
             "revision": current.revision,
             "confirmed": confirmed,
             "missing": missing,
-            "next_step": next_voice_step(self.definition, current),
+            "next_step": next_voice_step(
+                self.definition, current, inbound=self.inbound
+            ),
         }
         if state is None:
             payload["code"] = failure
