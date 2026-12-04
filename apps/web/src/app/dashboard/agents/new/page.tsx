@@ -1,10 +1,6 @@
-import { DashboardPlaceholder } from "../../../../features/dashboard/dashboard-placeholder";
+import { Studio } from "../../../../features/dashboard/studio/studio";
 
-export default function NewAgentPage() {
-  return (
-    <DashboardPlaceholder
-      title="New agent"
-      description="The agent builder is not available yet. No agent has been created."
-    />
-  );
+export default async function Page({ searchParams }: { searchParams: Promise<{ template?: string }> }) {
+  const { template } = await searchParams;
+  return <Studio mode="builder" template={template} />;
 }
