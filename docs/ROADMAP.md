@@ -427,20 +427,21 @@ Avoid speculative abstractions. Extract only the functionality needed by both tr
 
 **Goal:** Translate telephone audio into the existing realtime provider's audio protocol.
 
-- [ ] Exotel WebSocket stream endpoint
-- [ ] Provider connection authentication
-- [ ] Stream initialization and metadata validation
-- [ ] Exotel call and stream identifiers
-- [ ] Incoming audio decoding
-- [ ] Outgoing audio encoding
-- [ ] Streaming PCM resampling where required
-- [ ] Audio frame validation
-- [ ] Bounded audio queues
-- [ ] Backpressure handling
-- [ ] Shared voice engine integration
-- [ ] End-to-end bidirectional voice streaming
+- [x] Exotel WebSocket stream endpoint
+- [x] Provider connection authentication
+- [x] Stream initialization and metadata validation
+- [x] Exotel call and stream identifiers
+- [x] Incoming audio decoding
+- [x] Outgoing audio encoding
+- [x] Streaming PCM resampling where required
+- [x] Audio frame validation
+- [x] Bounded audio queues
+- [x] Backpressure handling
+- [x] Shared voice engine integration
+- [x] Observe inbound AI speech and successful customer verification on a live call
+- [ ] Repeat live acceptance and verify smooth playback, interruptions and clean termination
 
-Use the provider-negotiated audio format rather than assuming all telephone streams use the same sample rate.
+The adapter accepts the verified 16 kHz Voicebot PCM profile. See the [local acceptance procedure](TESTING.md#phase-62-inbound-exotel-acceptance).
 
 ### Phase 6.3 — Telephone Conversation Lifecycle
 
