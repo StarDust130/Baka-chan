@@ -564,7 +564,7 @@ class Conversation:
             await self.emit("ended", reason=reason, outcome=self.engine.state.outcome)
 
     async def read_transport(self) -> None:
-        rate = AudioRate(monotonic())
+        rate = getattr(self.transport, "input_rate", None) or AudioRate(monotonic())
         while True:
             event = await self.transport.receive()
             if isinstance(event, InputAudio):
@@ -1035,6 +1035,13 @@ class Conversation:
                 await asyncio.wait_for(self.playback_reset.wait(), delay)
             except TimeoutError:
                 pass
+        wait_for_capacity = getattr(self.transport, "wait_for_playback_capacity", None)
+        if (
+            wait_for_capacity is not None
+            and not response.stale
+            and not self.output_blocked
+        ):
+            await wait_for_capacity(len(frame.pcm))
         first_audio = not response.audio_sent
         async with self.write_lock, asyncio.timeout(SOCKET_TIMEOUT):
             if response.stale or self.output_blocked:
@@ -1244,6 +1251,9 @@ class Conversation:
             await self.finalize_response(response)
 
     async def finish_audio(self, response: Response) -> None:
+        wait_for_capacity = getattr(self.transport, "wait_for_playback_capacity", None)
+        if wait_for_capacity is not None:
+            await wait_for_capacity(None)
         async with self.write_lock, asyncio.timeout(SOCKET_TIMEOUT):
             if response.stale or self.output_blocked:
                 return
