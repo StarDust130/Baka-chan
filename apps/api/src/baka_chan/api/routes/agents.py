@@ -4,7 +4,7 @@ from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from baka_chan.agents.schemas import (
@@ -17,7 +17,7 @@ from baka_chan.agents.schemas import (
 from baka_chan.api.dependencies import ManageAgents, Organization, Session
 from baka_chan.api.errors import ErrorResponse
 from baka_chan.engine.session import Rejected, resolve_policy
-from baka_chan.knowledge.files import extract
+from baka_chan.knowledge.files import MAX_FILE_BYTES, extract
 from baka_chan.knowledge.library import Index, Library, Search
 from baka_chan.knowledge.retrieval import hybrid, scope
 from baka_chan.persistence.models import (
@@ -60,10 +60,33 @@ def require_revision(agent: Agent, expected: int) -> None:
         raise HTTPException(409, "Draft changed. Fetch the current revision and retry.")
 
 
+@router.get("/usage")
+async def agent_usage(request: Request, access: Organization, session: Session):
+    count = await session.scalar(
+        select(func.count()).select_from(
+            active_agents(access.organization_id).subquery()
+        )
+    )
+    return {
+        "used": count,
+        "limit": request.app.state.settings.max_agents_per_organization,
+    }
+
+
 @router.post("", status_code=201, response_model=AgentRead)
 async def create_agent(
-    body: AgentDefinition, access: ManageAgents, session: Session
+    body: AgentDefinition, request: Request, access: ManageAgents, session: Session
 ) -> Agent:
+    await session.execute(
+        select(
+            func.pg_advisory_xact_lock(
+                func.hashtextextended("agents:" + access.organization_id, 0)
+            )
+        )
+    )
+    usage = await agent_usage(request, access, session)
+    if usage["used"] is not None and usage["used"] >= usage["limit"]:
+        raise HTTPException(409, "Your workspace has reached its active agent limit.")
     agent = Agent(
         id=uuid4(),
         organization_id=access.organization_id,
@@ -345,12 +368,33 @@ async def upload_knowledge(
     access: ManageAgents,
     session: Session,
     filename: Annotated[str, Query(min_length=1, max_length=120)],
+    base_revision: str | None = None,
 ):
     await get_agent(session, access.organization_id, agent_id)
     await session.rollback()
     try:
         async with asyncio.timeout(15), request.app.state.file_parsers:
-            body = await extract(filename, await request.body())
+            contents = bytearray()
+            async for chunk in request.stream():
+                if len(contents) + len(chunk) > MAX_FILE_BYTES:
+                    raise ValueError("Oversized document")
+                contents.extend(chunk)
+            body = await extract(filename, bytes(contents))
     except ValueError:
         raise HTTPException(422, "Invalid, unsupported or oversized document") from None
+    if base_revision:
+        existing = await read_knowledge(agent_id, base_revision, access, session)
+        try:
+            body = Library(
+                documents=[
+                    *[
+                        item
+                        for item in existing.documents
+                        if item.source != body.documents[0].source
+                    ],
+                    *body.documents,
+                ]
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
     return await store_knowledge(agent_id, body, request, access, session)
