@@ -16,13 +16,15 @@ export function EmptyState({
 }: EmptyStateProps) {
   return (
     <section className="empty-state" aria-label={title}>
-      <Image
+      <div className="empty-state__art" aria-hidden="true">
+        <Image
         className="empty-state__illustration"
         src={illustration.src}
         alt=""
         width={illustration.width}
         height={illustration.height}
-      />
+        />
+      </div>
       <div className="empty-state__copy">
         <h2>{title}</h2>
         <p>{description}</p>

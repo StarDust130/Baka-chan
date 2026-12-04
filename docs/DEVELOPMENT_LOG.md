@@ -1,5 +1,12 @@
 # 🛠️ Development log
 
+## Dashboard placeholder refresh
+
+- Simplified the placeholder after visual feedback: removed the eyebrow, badge and card, and placed the heading and centered empty state inside the dashboard content wrapper. Web typecheck and lint passed; browser tests 27 passed; API tests 143 passed and 22 skipped. Authenticated visual review remains outstanding.
+
+- Refreshed the shared dashboard placeholder card with a status badge, responsive illustration treatment and page-specific heading. Existing descriptions and actions remain intact.
+- Checks: web typecheck and lint passed; browser tests 27 passed; API tests 143 passed and 22 skipped. Visual review in an authenticated browser remains outstanding.
+
 Record factual work only. Append entries with date, phase, purpose, changes, decisions, commands/results, human review if actually performed, and blockers. Never fabricate implementation history or test evidence.
 
 ## 2026-12-01 — Phase 0 and product documentation

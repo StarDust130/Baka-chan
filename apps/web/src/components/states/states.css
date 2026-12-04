@@ -1,40 +1,43 @@
 .empty-state {
   display: flex;
-  min-height: 280px;
+  min-height: 360px;
+  flex-direction: column;
   align-items: center;
-  gap: clamp(20px, 5vw, 60px);
-  margin-top: 44px;
-  padding: clamp(24px, 5vw, 52px);
-  border: 1px solid var(--line);
-  background: var(--surface);
+  justify-content: center;
+  gap: 20px;
+  padding: 32px 16px;
+  text-align: center;
+}
+
+.empty-state__art {
+  display: grid;
+  width: 150px;
+  aspect-ratio: 1;
+  place-items: center;
 }
 
 .empty-state__illustration {
-  width: clamp(104px, 17vw, 184px);
+  width: 100%;
   height: auto;
-  flex: 0 0 auto;
   image-rendering: pixelated;
 }
 
 .empty-state__copy h2 {
-  font-size: clamp(1.25rem, 2vw, 1.625rem);
-  font-weight: 550;
+  font-size: 1.35rem;
+  font-weight: 600;
   letter-spacing: -0.04em;
+  line-height: 1.15;
 }
 
 .empty-state__copy p {
   margin-top: 8px;
+  max-width: 42ch;
+  margin-inline: auto;
   color: var(--text-secondary);
   font-size: 0.9375rem;
+  line-height: 1.6;
 }
 
-@media (max-width: 520px) {
-  .empty-state {
-    min-height: 240px;
-    flex-direction: column;
-    align-items: flex-start;
-  }
-}
 .app-state {
   display: grid;
   min-height: 100svh;
