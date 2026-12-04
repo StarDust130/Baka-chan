@@ -388,3 +388,87 @@ zero skips. `pnpm --filter @baka-chan/web test:browser` passed 27 before and
 `pyright`, and `git diff --check` passed. Pyright reported zero errors and
 warnings. Pytest reported the existing Starlette TestClient deprecation
 warning. The temporary database was stopped after verification.
+
+## Phase 6.2 — Inbound Exotel AI adapter (2026-12-04)
+
+Added the opt-in Voicebot route and a 16 kHz PCM transport feeding the
+existing Empirio and synthetic Asha runtime. The route verifies Basic
+credentials before accepting and validates account, call, stream and audio
+metadata before provider startup. The live echo result establishes that
+128kbps is advisory for the verified 16 kHz profile. The developer also
+reported a successful manual browser conversation following Phase 6.1.
+
+The sample converter carries up to two signed 24 kHz samples across model
+chunks. It averages each group of three input samples into two 16 kHz
+samples. Output uses 100 ms packets, with silence padding on the final
+partial packet. Packet marks cap unconfirmed playback, and a separate mark
+binds each runtime receipt to the end of its media. Clear discards local
+audio and pending marks before sending the wire command. The single
+process-local slot is shared with the echo endpoint.
+
+The endpoint limits the initial Exotel handshake to five seconds. Existing
+Empirio connect and protocol step deadlines bound provider startup. The
+shared runtime starts consuming caller events after provider initialization.
+A caller who hangs up during initialization can occupy the slot until a
+provider startup deadline or until the runtime receives the disconnect.
+
+Focused Exotel tests passed 33 cases, including the existing echo tests.
+The full backend suite passed 201 tests with zero skips using disposable
+pgvector PostgreSQL and cached embedding weights. Ruff lint, Ruff format
+check and Pyright passed. The existing Starlette TestClient deprecation
+warning remains. Live telephone AI acceptance is pending. The
+[local test procedure](TESTING.md#phase-62-inbound-exotel-acceptance)
+covers caller admission, audio quality, interruptions, terminal playback
+and hangup cleanup.
+
+The browser regression suite passed all 27 tests on rerun. The first run
+passed 26 and failed the conversation history test when Chromium returned an
+empty image `currentSrc` during the viewport change. No browser files changed.
+`git diff --check` passed, and the test database container was stopped.
+
+### Phase 6.2 — Startup audio rate accounting
+
+A live call authenticated and initialized Qwen in approximately 4.2 seconds,
+then exceeded the input rate allowance while consuming buffered telephone
+audio. Exotel now reads and rate-checks audio during provider startup and
+discards those early frames. The same session-owned meter continues after
+startup, preserving the existing sustained, rolling-window and peak limits.
+Startup disconnects and invalid audio cancel provider setup. Telephone speech
+before provider readiness is discarded.
+
+Focused voice and Exotel tests passed 93 cases. The full backend suite passed
+182 with 22 PostgreSQL-dependent skips. Ruff and Pyright passed. The real-call
+retest remains pending.
+
+### Phase 6.2 — Telephone playback flow control
+
+The supplied live call played the 8.72-second opening, verified the customer
+and generated a continuation before ending with `exotel_playback_backpressure`.
+The old adapter rejected the next packet immediately at 12 pending marks,
+even when some marks represented response completion and reserved zero audio.
+The logs identify the failure path but do not show individual mark timing.
+
+The runtime still schedules playback with its existing 350 ms lead. The
+Exotel adapter separately counts outstanding 100 ms packets and bounds all
+mark records. The output worker waits up to three seconds for capacity
+before taking the write lock. The receiver can acknowledge playback during
+that wait, and an interruption can invalidate old marks and release capacity.
+The runtime rechecks the response after the wait. Terminal playback still
+requires its matching receipt. An unconfirmed closing now appears as such
+in the telephone close reason. The Empirio adapter records cancellation and
+history truncation as unsupported by the current provider protocol.
+
+The old 13-packet no-ack test reproduced the immediate rejection. A new
+offline peer withholds marks to fill the window, then releases them in
+batches and confirms all 175 packets from 17.44 seconds of synthesized PCM.
+This exercises acknowledgement batching and the existing tail flush. It does
+not measure handset lag or reproduce Exotel's exact mark cadence. The
+no-ack case now exercises the bounded wait. Repeat the approved live call,
+interrupt Asha after the opening, verify the customer, listen to the next
+reply and confirm the final sentence completes before the call closes.
+
+Focused regressions passed 123 with four database skips. With disposable
+PostgreSQL, the full backend suite passed 205 with zero skips. The browser
+suite passed 27. Ruff, formatting, Pyright and whitespace checks passed.
+The backend reported the existing Starlette TestClient deprecation warning.
+The disposable database was stopped.
