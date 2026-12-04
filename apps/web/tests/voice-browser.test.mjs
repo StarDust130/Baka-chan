@@ -153,7 +153,10 @@ async function demoFixture() {
     const { LoanAgentDemo } = require("./demo");
     const root = createRoot(document.querySelector("#fixture"));
     window.renderDemo = (showDiagnostics) => {
-      root.render(createElement(LoanAgentDemo, { phone: null, apiBase: location.origin, authEnabled: true, showDiagnostics }));
+      const phone = new URLSearchParams(location.search).has("phone")
+        ? { display: "+91 12345 67890", href: "tel:+911234567890" }
+        : null;
+      root.render(createElement(LoanAgentDemo, { phone, apiBase: location.origin, authEnabled: true, showDiagnostics }));
     };
     if (location.pathname === "/conversation-logs") {
       const { ConversationLogs } = require("./conversation-logs");
@@ -204,6 +207,8 @@ before(async () => {
   const demo = await demoFixture();
   const reviewStyles = await readFile(new URL("features/dashboard/conversations/recording-review.css", sourceRoot), "utf8");
   const logsStyles = await readFile(new URL("features/dashboard/conversations/conversation-logs.css", sourceRoot), "utf8");
+  const demoStyles = await readFile(new URL("features/demo/demo.css", sourceRoot), "utf8");
+  const analyticsStyles = await readFile(new URL("features/dashboard/analytics/analytics.css", sourceRoot), "utf8");
   const scripts = new Map([
     ["/voice-connection.js", compiled],
     ["/call-recording", ts.transpileModule(recordingSource, {
@@ -257,6 +262,9 @@ before(async () => {
     } else if (request.url === "/recording-review.css") {
       response.setHeader("Content-Type", "text/css; charset=utf-8");
       response.end(reviewStyles);
+    } else if (request.url === "/demo.css" || request.url === "/analytics.css") {
+      response.setHeader("Content-Type", "text/css; charset=utf-8");
+      response.end(request.url === "/demo.css" ? demoStyles : analyticsStyles);
     } else if (scripts.has(request.url)) {
       response.setHeader(
         "Content-Type",
@@ -270,8 +278,8 @@ before(async () => {
           ? `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Conversation logs test</title><link rel="stylesheet" href="/conversation-logs.css"><link rel="stylesheet" href="/recording-review.css"><div id="fixture"></div><script defer src="/fixture.js"></script>`
           : request.url === "/recording-review"
           ? `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Recording review test</title><link rel="stylesheet" href="/recording-review.css"><div id="fixture"></div><script defer src="/fixture.js"></script>`
-          : request.url === "/demo/loan-agent" || request.url.startsWith("/analytics-review")
-            ? `<!doctype html><title>Aangan Loan Assistant test</title><div id="fixture"></div><script defer src="/fixture.js"></script>`
+          : request.url.split("?")[0] === "/demo/loan-agent" || request.url.startsWith("/analytics-review")
+            ? `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Aangan Loan Assistant test</title><link rel="stylesheet" href="${request.url.startsWith("/analytics-review") ? "/analytics.css" : "/demo.css"}"><div id="fixture"></div><script defer src="/fixture.js"></script>`
             : "<!doctype html><title>Voice worklet test</title>",
       );
     }
@@ -1003,6 +1011,9 @@ test("gates Aangan calls and shows development diagnostics after sign-in", async
     },
   );
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (value) => { window.copiedPhone = value; } },
+    });
     const getMedia = navigator.mediaDevices.getUserMedia.bind(
       navigator.mediaDevices,
     );
@@ -1015,7 +1026,13 @@ test("gates Aangan calls and shows development diagnostics after sign-in", async
       return stream;
     };
   });
-  await page.goto(`${origin}/demo/loan-agent`);
+  await page.goto(`${origin}/demo/loan-agent?phone`);
+  const phoneOption = page.getByRole("region", { name: "Prefer a real phone call?" });
+  await phoneOption.waitFor();
+  assert.equal(await phoneOption.getByRole("link", { name: "Call", exact: true }).getAttribute("href"), "tel:+911234567890");
+  await phoneOption.getByRole("button", { name: "Copy phone number" }).click();
+  await phoneOption.getByText("Phone number copied.").waitFor();
+  assert.equal(await page.evaluate(() => window.copiedPhone), "+911234567890");
   const startCall = page.getByRole("button", { name: "Start call" });
   await startCall.waitFor();
   assert.equal(await page.getByText("Session diagnostics").count(), 0);
@@ -1043,6 +1060,9 @@ test("gates Aangan calls and shows development diagnostics after sign-in", async
   await page.getByRole("button", { name: "Start call" }).click();
   await page.getByRole("button", { name: "Mute microphone" }).waitFor();
   await page.getByRole("timer").waitFor();
+  await phoneOption.waitFor({ state: "hidden" });
+  assert.equal(await page.locator(".loan-phone-disclosure").getAttribute("inert"), "");
+  await page.waitForFunction(() => document.querySelector(".loan-phone-disclosure").getBoundingClientRect().height === 0);
   assert.equal(socketUrls[0].search, "");
   assert.deepEqual(controlEvents, []);
   assert.equal(socketUrls.length, 1);
@@ -1132,6 +1152,7 @@ test("gates Aangan calls and shows development diagnostics after sign-in", async
   await page.getByText("About 1 minute left in this demo.").waitFor();
   await page.getByRole("button", { name: "End call" }).click();
   await page.getByRole("button", { name: "Call again" }).waitFor();
+  await phoneOption.waitFor();
   assert.deepEqual(controlEvents, [
     { type: "playback_drained", id: 1 },
     { type: "end" },
@@ -1545,8 +1566,20 @@ test("opens linked calls, preserves refresh history and isolates conversation re
     recording_status: "unavailable", transcripts: [], events: [],
     metrics: {}, facts: {}, outcome: { result: "declined" },
   });
+  const totals = { calls: 54, completed: 42, duration_ms: 480_000, playable_recordings: 14 };
   const first = makeCall(ids.first, "First agent");
-  const second = makeCall(ids.second, "Second agent");
+  const second = {
+    ...makeCall(ids.second, "Second agent"),
+    channel: "phone",
+    direction: "inbound",
+    masked_caller: "••••1234",
+    metrics: { response_observations: [{ turn_number: 1, response_latency_ms: 900 }] },
+    transcripts: Array.from({ length: 40 }, (_, index) => ({
+      sequence: index,
+      speaker: index % 2 ? "user" : "assistant",
+      text: `Transcript message ${index + 1}`,
+    })),
+  };
   const third = makeCall(ids.third, "Third agent");
   const requests = [];
   let releaseHistory;
@@ -1572,7 +1605,7 @@ test("opens linked calls, preserves refresh history and isolates conversation re
     } else if (url.pathname.endsWith("/conversations")) {
       await historyGate;
       await refreshGate;
-      await route.fulfill({ json: { items: [first, second, third], next_offset: null } });
+      await route.fulfill({ json: { items: [first, second, third], next_offset: 25, totals } });
     } else if (url.pathname.endsWith(ids.third)) {
       await thirdGate;
       await route.fulfill({ json: third }).catch(() => {});
@@ -1585,23 +1618,36 @@ test("opens linked calls, preserves refresh history and isolates conversation re
 
   try {
     await page.goto(`${origin}/conversation-logs?conversation=${ids.second}`);
-    await page.getByRole("heading", { name: "Second agent" }).waitFor();
+    const sheet = page.getByRole("dialog", { name: "Call details" });
+    await sheet.getByRole("heading", { name: "Second agent" }).waitFor();
     await page.getByText("Loading call history").waitFor({ state: "attached" });
     releaseHistory();
-    await page.getByRole("button", { name: /First agent/ }).waitFor();
+    assert.equal(Math.round((await sheet.boundingBox()).width), 780);
+    await page.keyboard.press("Escape");
+    await sheet.waitFor({ state: "hidden" });
+    const overview = page.getByRole("region", { name: "Totals for matching calls" });
+    await overview.getByText("54", { exact: true }).waitFor();
+    await overview.getByText("8:00", { exact: true }).waitFor();
+    const columns = () => overview.evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(" ").length);
+    assert.equal(await columns(), 4);
+    await page.setViewportSize({ width: 1024, height: 768 });
+    assert.equal(await columns(), 4);
 
-    await page.getByRole("button", { name: /Third agent/ }).click();
+    await page.getByRole("row", { name: /Third agent/ }).getByText("Completed").click();
     await until(() => requests.some(({ path }) => path.endsWith(ids.third)));
-    await page.getByRole("button", { name: /Second agent/ }).click();
-    await page.getByRole("heading", { name: "Second agent" }).waitFor();
+    await page.evaluate((id) => history.pushState(null, "", `?conversation=${id}`), ids.second);
+    await sheet.getByRole("heading", { name: "Second agent" }).waitFor();
     releaseThird();
     assert.equal(requests.filter(({ path }) => path.endsWith(ids.second)).length, 1);
+    await sheet.getByRole("button", { name: "Performance", exact: true }).click();
+    await sheet.getByText("0.90s", { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await sheet.waitFor({ state: "hidden" });
 
     refreshGate = new Promise((resolve) => { releaseRefresh = resolve; });
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await page.getByText("Updating…").waitFor();
-    assert.equal(await page.getByRole("button", { name: /First agent/ }).isVisible(), true);
-    assert.equal(await page.getByRole("heading", { name: "Second agent" }).isVisible(), true);
+    assert.equal(await page.getByRole("button", { name: "First agent" }).isVisible(), true);
     releaseRefresh();
     await page.getByText("Updating…").waitFor({ state: "detached" });
 
@@ -1610,16 +1656,37 @@ test("opens linked calls, preserves refresh history and isolates conversation re
     await searchRequest;
     await page.getByRole("combobox", { name: "Call status" }).selectOption("completed");
     await until(() => requests.some(({ query }) => query.get("status") === "completed" && query.get("q") === "declined"));
+    const nextPage = page.waitForRequest((request) => new URL(request.url()).searchParams.get("offset") === "25");
+    await page.getByRole("button", { name: "Next page" }).click();
+    await nextPage;
+    await page.getByText("26–28 of 54", { exact: true }).waitFor();
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole("button", { name: /First agent/ }).waitFor({ state: "hidden" });
-    await page.getByRole("button", { name: "Call history" }).click();
-    await page.getByRole("button", { name: /First agent/ }).waitFor();
-    await page.getByRole("button", { name: /Second agent/ }).click();
-    await page.getByRole("heading", { name: "Second agent" }).waitFor();
+    assert.equal(await columns(), 2);
+    const secondCall = page.getByRole("button", { name: "Second agent" });
+    await secondCall.focus();
+    await page.keyboard.press("Enter");
+    await sheet.getByRole("heading", { name: "Second agent" }).waitFor();
+    assert.equal(Math.round((await sheet.boundingBox()).width), 390);
+    assert.equal(await sheet.evaluate((element) => element.scrollWidth <= element.clientWidth), true);
+    await sheet.getByText("Transcript message 40", { exact: true }).scrollIntoViewIfNeeded();
+    const close = sheet.getByRole("button", { name: "Close call details" });
+    assert.ok((await close.boundingBox()).y < 80);
+    await page.keyboard.press("Tab");
+    assert.equal(await sheet.evaluate((element) => element.contains(document.activeElement)), true);
+    await page.keyboard.press("Escape");
+    await sheet.waitFor({ state: "hidden" });
+    assert.equal(await secondCall.evaluate((element) => element === document.activeElement), true);
+    await secondCall.click();
+    await sheet.getByRole("heading", { name: "Second agent" }).waitFor();
+    assert.equal(await page.locator(".cl-table").evaluate((table) => getComputedStyle(table).overflowY), "visible");
     await page.setViewportSize({ width: 1280, height: 800 });
+    const roadmap = page.locator(".cl-coming-soon");
+    assert.equal(await roadmap.locator("img").getAttribute("src"), "/gif/dashboard-gif/conversation-review.gif");
     await page.emulateMedia({ reducedMotion: "reduce" });
-    assert.match(await page.locator(".cl-coming-soon img").evaluate((img) => img.currentSrc), /conversation-review\.png$/);
+    await page.locator(".cl-detail-header").getByText("Phone", { exact: true }).waitFor();
+    await page.getByText("Technical details", { exact: true }).click();
+    await page.getByText("••••1234", { exact: true }).waitFor();
     const status = page.locator(".cl-detail-header .cl-status");
     const darkColor = await status.evaluate((element) => getComputedStyle(element).color);
     await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
@@ -1629,7 +1696,7 @@ test("opens linked calls, preserves refresh history and isolates conversation re
     await page.getByRole("heading", { name: "Second agent" }).waitFor({ state: "detached" });
     await page.getByRole("button", { name: /First agent/ }).waitFor({ state: "detached" });
     releaseNewWorkspace();
-    await page.getByRole("button", { name: /New workspace agent/ }).waitFor();
+    await page.getByRole("button", { name: /New workspace agent/, includeHidden: true }).waitFor();
     await page.getByRole("alert").filter({ hasText: "no longer available" }).waitFor();
 
     await page.evaluate(() => window.renderLogs({ userId: "new-owner", orgId: "another-org", isSignedIn: true, sessionId: "new-session", token: "owner" }));
@@ -1658,6 +1725,10 @@ test("shows measured analytics and keeps historical turn times unavailable", asy
   };
   await page.route("**/api/v1/conversations/analytics?*", async (route) => {
     assert.equal(route.request().headers().authorization, "Bearer owner");
+    if (new URL(route.request().url()).searchParams.get("channel") === "phone") {
+      await route.fulfill({ json: { history_capped: false, calls: [] } });
+      return;
+    }
     await route.fulfill({
       json: {
         history_capped: false,
@@ -1672,12 +1743,19 @@ test("shows measured analytics and keeps historical turn times unavailable", asy
     });
   });
   await page.goto(`${origin}/analytics-review`);
+  assert.equal(await page.locator(".an-roadmap img").getAttribute("src"), "/gif/dashboard-gif/asha-performance.gif");
   const chooser = page.getByLabel("Conversation", { exact: true });
   await chooser.waitFor();
   await chooser.selectOption("recent");
   await page.getByText("200 ms", { exact: true }).first().waitFor();
   await chooser.selectOption("historical");
   await page.getByText("This call saved an average of 400 ms. Individual turn times are unavailable.").waitFor();
+  await page.getByLabel("Call channel").selectOption("phone");
+  await page.getByRole("heading", { name: "No calls in this period" }).waitFor();
+  assert.equal(await chooser.count(), 0);
+  assert.equal(await page.getByRole("link", { name: "Open voice demo" }).getAttribute("href"), "/demo/loan-agent");
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });
 
 test("identifies history and analytics endpoint 404s as API failures", async (t) => {
