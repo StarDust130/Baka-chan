@@ -217,3 +217,19 @@
     gap: 1px;
   }
 }
+
+.cl-page .cr-player {
+  padding: clamp(14px, 2.4vw, 20px);
+  background: var(--dashboard-workspace-surface);
+}
+.cl-page .cr-player .cr-play {
+  width: 44px;
+  min-height: 44px;
+  flex-basis: 44px;
+  border-radius: 50%;
+}
+.cl-page .cr-transcript { border: 0; padding: 0; background: transparent; }
+.cl-page .cr-messages { gap: 10px; margin-top: 16px; }
+.cl-page .cr-messages li { padding: 13px 15px; }
+.cl-page .cr-messages p { font-size: .88rem; line-height: 1.65; }
+.cl-page .cr-transcript .cr-note { font-size: .75rem; }
