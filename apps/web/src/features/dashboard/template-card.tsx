@@ -1,20 +1,23 @@
 "use client";
 
+import Link from "next/link";
 import type { ReactNode } from "react";
 
 export function TemplateCard({
+  href,
   title,
   description,
   children,
 }: {
+  href: string;
   title: string;
   description: string;
   children: ReactNode;
 }) {
   return (
-    <article
+    <Link
+      href={href}
       className="dashboard-template"
-      aria-describedby="templates-coming-soon"
       onPointerMove={(event) => {
         if (event.pointerType === "touch") return;
         const bounds = event.currentTarget.getBoundingClientRect();
@@ -37,6 +40,6 @@ export function TemplateCard({
         <h3>{title}</h3>
         <p>{description}</p>
       </div>
-    </article>
+    </Link>
   );
 }
