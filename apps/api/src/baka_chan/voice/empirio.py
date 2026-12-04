@@ -759,7 +759,7 @@ async def run_voice(
                     voice=voice,
                     connect_ms=round((monotonic() - start) * 1000),
                     max_inference_tokens=settings.voice_max_inference_tokens,
-                    diagnostics=log is not None,
+                    diagnostics=log is not None or engine.channel == "phone",
                     trace_synthetic=realtime.trace_synthetic,
                     public_demo=public_demo,
                     capture=capture,

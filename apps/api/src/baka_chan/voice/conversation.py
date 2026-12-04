@@ -1881,7 +1881,7 @@ class Conversation:
 
     def demo_final_questions_due(self, turn: Turn) -> bool:
         return (
-            self.public_demo
+            (self.public_demo or self.inbound)
             and self.is_lap
             and turn.stage != "ready"
             and self.engine.state.stage == "ready"
@@ -1902,7 +1902,11 @@ class Conversation:
             if state.outcome is not None and self.engine.end_reason != "inactivity"
             else ""
         )
-        if self.public_demo and self.is_lap and state.outcome == "qualified":
+        if (
+            (self.public_demo or self.inbound)
+            and self.is_lap
+            and state.outcome == "qualified"
+        ):
             next_step = (
                 "The demo handoff is complete. Thank the caller warmly and say goodbye."
             )
