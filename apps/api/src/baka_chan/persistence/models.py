@@ -127,6 +127,13 @@ class ConversationRecord(Base):
             "recording_next_attempt_at",
             postgresql_where=text("channel = 'phone' AND recording_status = 'pending'"),
         ),
+        Index(
+            "ix_conversations_browser_recording_pending",
+            "ended_at",
+            postgresql_where=text(
+                "channel = 'browser' AND recording_status = 'pending'"
+            ),
+        ),
         UniqueConstraint(
             "provider_account_sid",
             "provider_call_sid",
