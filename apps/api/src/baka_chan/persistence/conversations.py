@@ -1,5 +1,6 @@
 """Bounded snapshots for admitted, authenticated voice conversations."""
 
+import asyncio
 import json
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -7,9 +8,20 @@ from datetime import UTC, datetime, timedelta
 from typing import cast as type_cast
 from uuid import UUID
 
-from sqlalchemy import CursorResult, Integer, case, cast, func, update
+import structlog
+from sqlalchemy import (
+    CursorResult,
+    Integer,
+    Update,
+    case,
+    cast,
+    func,
+    select,
+    true,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
 
 from baka_chan.persistence.models import ConversationRecord
@@ -18,6 +30,9 @@ DEMO_ORGANIZATION = "authenticated-aangan-demo"
 ACTIVE_STATUSES = ("started", "connected")
 # Voice admission and startup are bounded, and an agent can run for at most one hour.
 STALE_AFTER = timedelta(hours=2)
+STALE_BATCH_SIZE = 100
+STALE_RECONCILE_SECONDS = 300
+log = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -176,15 +191,23 @@ async def save_progress(
     await db.execute(statement)
 
 
-async def mark_stale(db: AsyncSession, scope: ColumnElement[bool]) -> bool:
-    now = datetime.now(UTC)
-    unfinished = await db.execute(
-        update(ConversationRecord)
+def _close_stale(
+    scope: ColumnElement[bool], now: datetime, limit: int | None = None
+) -> Update:
+    stale = (
+        select(ConversationRecord.id)
         .where(
             scope,
             ConversationRecord.status.in_(ACTIVE_STATUSES),
             ConversationRecord.started_at < now - STALE_AFTER,
         )
+        .order_by(ConversationRecord.started_at)
+        .limit(limit)
+        .scalar_subquery()
+    )
+    return (
+        update(ConversationRecord)
+        .where(ConversationRecord.id.in_(stale))
         .values(
             ended_at=now,
             status="disconnected",
@@ -200,17 +223,66 @@ async def mark_stale(db: AsyncSession, scope: ColumnElement[bool]) -> bool:
             ),
         )
     )
-    recording = await db.execute(
-        update(ConversationRecord)
+
+
+def _fail_stale_recordings(
+    scope: ColumnElement[bool], now: datetime, limit: int | None = None
+) -> Update:
+    stale = (
+        select(ConversationRecord.id)
         .where(
             scope,
             ConversationRecord.channel == "browser",
             ConversationRecord.recording_status == "pending",
             ConversationRecord.ended_at < now - timedelta(minutes=15),
         )
+        .order_by(ConversationRecord.ended_at)
+        .limit(limit)
+        .scalar_subquery()
+    )
+    return (
+        update(ConversationRecord)
+        .where(ConversationRecord.id.in_(stale))
         .values(recording_status="failed")
     )
+
+
+async def mark_stale(db: AsyncSession, scope: ColumnElement[bool]) -> bool:
+    """Close interrupted sessions for a known owner scope (provider recovery)."""
+    now = datetime.now(UTC)
+    unfinished = await db.execute(_close_stale(scope, now))
+    recording = await db.execute(_fail_stale_recordings(scope, now))
     return (
         type_cast(CursorResult[tuple[()]], unfinished).rowcount != 0
         or type_cast(CursorResult[tuple[()]], recording).rowcount != 0
     )
+
+
+async def reconcile_stale_once(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Close a bounded batch of stale rows outside request handling."""
+    now = datetime.now(UTC)
+    async with sessions.begin() as db:
+        unfinished = await db.execute(_close_stale(true(), now, limit=STALE_BATCH_SIZE))
+        recording = await db.execute(
+            _fail_stale_recordings(true(), now, limit=STALE_BATCH_SIZE)
+        )
+    changed = (type_cast(CursorResult[tuple[()]], unfinished).rowcount or 0) + (
+        type_cast(CursorResult[tuple[()]], recording).rowcount or 0
+    )
+    if changed:
+        log.info("conversations.stale_reconciled", rows=changed)
+    return changed
+
+
+async def reconcile_stale(sessions: async_sessionmaker[AsyncSession]) -> None:
+    """Drain stale batches after each low-frequency poll."""
+    while True:
+        await asyncio.sleep(STALE_RECONCILE_SECONDS)
+        try:
+            while await reconcile_stale_once(sessions):
+                pass
+        except Exception as exc:
+            log.warning(
+                "conversations.stale_reconcile_failed",
+                error_type=type(exc).__name__,
+            )
