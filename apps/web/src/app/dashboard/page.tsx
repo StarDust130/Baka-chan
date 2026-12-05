@@ -417,16 +417,29 @@ async function DashboardWorkspace() {
   );
 }
 
+function DashboardHomeSkeleton() {
+  // Matches the home layout so the page never jumps from a spinner or a single
+  // line of text into the real structure.
+  return (
+    <div className="home-skeleton" role="status" aria-label="Loading your workspace">
+      <div className="home-skeleton__intro">
+        <i className="home-skeleton__line home-skeleton__line--title" />
+        <i className="home-skeleton__line" />
+        <i className="home-skeleton__line home-skeleton__line--short" />
+      </div>
+      <div className="home-skeleton__grid">
+        {[0, 1, 2, 3].map((tile) => (
+          <i className="home-skeleton__tile" key={tile} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function DashboardPage() {
   return (
     <div className="dashboard-content dashboard-home">
-      <Suspense
-        fallback={
-          <div className="home-panel home-loading" role="status">
-            Loading your workspace…
-          </div>
-        }
-      >
+      <Suspense fallback={<DashboardHomeSkeleton />}>
         <DashboardWorkspace />
       </Suspense>
     </div>
