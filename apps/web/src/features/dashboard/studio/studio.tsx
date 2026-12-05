@@ -29,6 +29,7 @@ import {
   type VoiceStatus,
 } from "../../../app/voice-connection";
 import type { RecordingStatus } from "../../../app/call-recording";
+import { invalidateResources } from "../resource-cache";
 import "./studio.css";
 
 const api = process.env.NEXT_PUBLIC_BAKA_API_URL ?? "";
@@ -457,11 +458,21 @@ function WorkspaceStudio({
     setRecording(undefined);
     orbMeter.current?.removeAttribute("style");
     const connection = new VoiceConnection({
-      status: setStatus,
+      status: (next) => {
+        setStatus(next);
+        if (next === "ended") invalidateResources("conversations:");
+      },
       activity: setActivity,
       connectionQuality: setQuality,
       recordingStatus: (status) => {
         if (call.current === connection) setRecording(status);
+        if (
+          status === "saved" ||
+          status === "partial" ||
+          status === "failed" ||
+          status === "unavailable"
+        )
+          invalidateResources("conversations:");
       },
       levels: (microphone, output) => {
         orbMeter.current?.style.setProperty("--mic", String(microphone));
