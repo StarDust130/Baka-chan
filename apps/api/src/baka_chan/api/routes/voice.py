@@ -417,9 +417,12 @@ def aangan_session(
     user_id: str | None = None,
     customer_name: str | None = None,
     channel: Literal["browser", "phone"] = "browser",
+    max_session_seconds: int | None = None,
 ) -> tuple[Session, VersionRead]:
     definition = lap_definition("hi-Latn" if language == "hinglish" else language)
-    if public or demo:
+    if max_session_seconds is not None:
+        definition.max_session_seconds = max(1, max_session_seconds)
+    elif public or demo:
         definition.max_session_seconds = PUBLIC_CALL_SECONDS
     snapshot = VersionRead(
         agent_id=AANGAN_AGENT_ID,
