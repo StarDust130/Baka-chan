@@ -65,6 +65,7 @@ async function demoFixture() {
     "./recording-review": "features/dashboard/conversations/recording-review.tsx",
     "./conversation-api": "features/dashboard/conversations/conversation-api.ts",
     "./conversations/conversation-api": "features/dashboard/conversations/conversation-api.ts",
+    "./settings-panel": "features/dashboard/settings-panel.tsx",
     "../resource-cache": "features/dashboard/resource-cache.ts",
     "./resource-cache": "features/dashboard/resource-cache.ts",
     "../../app/voice-connection": "app/voice-connection.ts",
@@ -99,7 +100,11 @@ async function demoFixture() {
       exports.useAuth = () => ({
         isLoaded: true, isSignedIn: window.demoSignedIn === true,
         ...window.fixtureIdentity, getToken,
-      });`,
+      });
+      exports.useUser = () => ({ isLoaded: true, user: window.fixtureUser ?? null });
+      exports.useOrganization = () => ({ isLoaded: true, organization: window.fixtureOrganization ?? null });
+      exports.useClerk = () => ({ openUserProfile() {}, openOrganizationProfile() {}, openCreateOrganization() {} });
+      exports.UserAvatar = () => null;`,
     ],
     [
       "next/navigation",
@@ -113,7 +118,7 @@ async function demoFixture() {
         pushState(...args);
         dispatchEvent(new PopStateEvent("popstate"));
       };
-      exports.useRouter = () => ({ push: (url) => history.pushState({}, "", url) });
+      exports.useRouter = () => ({ push: (url) => history.pushState({}, "", url), prefetch: () => {} });
       exports.useSearchParams = () => new URLSearchParams(useSyncExternalStore(subscribe, () => location.search));`,
     ],
     ["./demo.css", ""],
@@ -129,13 +134,25 @@ async function demoFixture() {
       "exports.AudioLines = () => null;",
     ],
     [
+      "@/components/animate-ui/icons/hugeicons/audio-lines",
+      "exports.AudioLines = () => null;",
+    ],
+    [
+      "@/components/animate-ui/icons/hugeicons/message-square-more",
+      "exports.MessageSquareMore = () => null;",
+    ],
+    [
+      "@/components/animate-ui/icons/hugeicons/chart-column-increasing",
+      "exports.ChartColumnIncreasing = () => null;",
+    ],
+    [
       "../../components/animate-ui/icons/hugeicons/phone-call",
       "exports.PhoneCall = () => null;",
     ],
     ["../../components/shared/brand", "exports.Brand = () => null;"],
     [
       "../../components/shared/theme-switcher",
-      "exports.ThemeToggle = () => null;",
+      "exports.ThemeToggle = () => null; exports.ThemeSwitcher = () => null;",
     ],
     ["../landing/github-icon", "exports.GitHubIcon = () => null;"],
     [
@@ -183,6 +200,20 @@ async function demoFixture() {
       const { AnalyticsDashboard } = require("./analytics-dashboard");
       window.fixtureIdentity = { userId: "owner", isSignedIn: true, orgId: null };
       root.render(createElement(AnalyticsDashboard, { apiBase: location.origin }));
+    } else if (location.pathname === "/settings-fixture") {
+      const { SettingsPanel } = require("./settings-panel");
+      window.renderSettings = (account) => {
+        window.fixtureUser = account?.user ?? window.fixtureUser ?? null;
+        window.fixtureOrganization = account?.organization ?? window.fixtureOrganization ?? null;
+        const key = [
+          window.fixtureUser?.id ?? "user",
+          window.fixtureUser?.imageUrl ?? "",
+          window.fixtureOrganization?.id ?? "org",
+          window.fixtureOrganization?.imageUrl ?? "",
+        ].join(":");
+        root.render(createElement(SettingsPanel, { key }));
+      };
+      window.renderSettings(null);
     } else if (location.pathname === "/cache-fixture") {
       const { invalidateResources, useCachedResource } = require("./resource-cache");
       window.cacheLoads = [];
@@ -322,6 +353,22 @@ before(async () => {
     } else if (request.url === "/demo.css" || request.url === "/analytics.css") {
       response.setHeader("Content-Type", "text/css; charset=utf-8");
       response.end(request.url === "/demo.css" ? demoStyles : analyticsStyles);
+    } else if (request.url === "/dashboard.css") {
+      response.setHeader("Content-Type", "text/css; charset=utf-8");
+      response.end(dashboardStyles);
+    } else if (/^\/avatar-[a-z0-9-]+\.png$/.test(request.url)) {
+      if (request.url === "/avatar-missing.png") {
+        response.writeHead(404);
+        response.end();
+      } else {
+        response.setHeader("Content-Type", "image/png");
+        response.end(
+          Buffer.from(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+            "base64",
+          ),
+        );
+      }
     } else if (scripts.has(request.url)) {
       response.setHeader(
         "Content-Type",
@@ -333,6 +380,10 @@ before(async () => {
       response.end(
         request.url.startsWith("/studio-fixture")
           ? '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/studio.css"><style>body{margin:0;font-family:system-ui}#fixture{height:100dvh}</style><div id="fixture" class="dashboard-main__content"></div><script defer src="/fixture.js"></script>'
+          : request.url.startsWith("/settings-fixture")
+          ? '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/dashboard.css"><style>body{margin:0;font-family:system-ui}</style><div id="fixture" class="dashboard-content dashboard-settings"></div><script defer src="/fixture.js"></script>'
+          : request.url.startsWith("/shell-fixture")
+          ? shellFixtureHtml()
           : request.url.startsWith("/conversation-logs")
           ? `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Conversation logs test</title><link rel="stylesheet" href="/conversation-logs.css"><link rel="stylesheet" href="/recording-review.css"><div id="fixture"></div><script defer src="/fixture.js"></script>`
           : request.url === "/recording-review"
@@ -362,6 +413,32 @@ after(async () => {
   server?.closeAllConnections();
   await new Promise((resolve) => server?.close(resolve) ?? resolve());
 });
+
+function shellFixtureHtml() {
+  const nav = Array.from(
+    { length: 20 },
+    (_, index) =>
+      `<a class="dashboard-navigation__link" href="#item-${index}"><span class="dashboard-navigation__label">Item ${index + 1}</span></a>`,
+  ).join("");
+  return `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/dashboard.css"><style>*,*::before,*::after{box-sizing:border-box}body{margin:0;font-family:system-ui;background:#f5f2e9;color:#171717}</style>
+    <div class="dashboard-shell">
+      <aside class="dashboard-desktop-sidebar"><div class="dashboard-sidebar">
+        <div class="dashboard-sidebar__top"><span class="dashboard-brand">Baka-chan</span></div>
+        <nav class="dashboard-navigation" aria-label="Dashboard navigation"><section class="dashboard-navigation__group"><div class="dashboard-navigation__items">${nav}</div></section></nav>
+        <div class="dashboard-sidebar__bottom"><a class="dashboard-navigation__link" href="#settings">Settings</a></div>
+      </div></aside>
+      <dialog class="dashboard-drawer" id="drawer" aria-label="Dashboard navigation"><div class="dashboard-sidebar">
+        <div class="dashboard-sidebar__top"><span class="dashboard-brand">Baka-chan</span></div>
+        <nav class="dashboard-navigation" aria-label="Mobile navigation"><section class="dashboard-navigation__group"><div class="dashboard-navigation__items">${nav}</div></section></nav>
+        <div class="dashboard-sidebar__bottom"><a class="dashboard-navigation__link" id="drawer-settings" href="#settings">Settings</a></div>
+      </div></dialog>
+      <div class="dashboard-main">
+        <header class="dashboard-topbar"><nav aria-label="Breadcrumb"><ol class="dashboard-breadcrumbs"><li><span aria-current="page">Home</span></li></ol></nav></header>
+        <main class="dashboard-main__content"><div class="dashboard-content" id="shell-scroll"><div style="height:2600px"></div><input aria-label="Probe input" /></div></main>
+      </div>
+    </div>
+    <script>document.getElementById("drawer").showModal();</script>`;
+}
 
 async function until(condition) {
   const expires = Date.now() + deadline;
@@ -2150,6 +2227,169 @@ test("renders Studio template, knowledge and published Playground in Chromium", 
 
   } finally {
     releaseUpload();
+    await page.close();
+  }
+});
+
+test("settings avatars show the signed-in user and the active organization image", async () => {
+  const page = await browser.newPage({ viewport: { width: 1024, height: 800 } });
+  try {
+    await page.goto(origin + "/settings-fixture");
+    await page.evaluate(() =>
+      window.renderSettings({
+        user: {
+          id: "user-1",
+          fullName: "Asha Rao",
+          username: "asha",
+          imageUrl: "/avatar-user.png",
+          primaryEmailAddress: { emailAddress: "asha@example.com" },
+        },
+        organization: {
+          id: "org-1",
+          name: "Aangan Capital",
+          slug: "aangan",
+          hasImage: true,
+          imageUrl: "/avatar-org.png",
+        },
+      }),
+    );
+    const userImage = page.locator(".dashboard-settings__avatar img");
+    const organizationImage = page.locator(
+      ".dashboard-settings__organization-avatar img",
+    );
+    await userImage.waitFor();
+    await organizationImage.waitFor();
+    assert.equal(await userImage.getAttribute("src"), "/avatar-user.png");
+    assert.equal(await organizationImage.getAttribute("src"), "/avatar-org.png");
+    const box = await userImage.boundingBox();
+    assert.equal(Math.round(box.width), 32);
+    assert.equal(Math.round(box.height), 32);
+    assert.equal(
+      await userImage.evaluate((element) => getComputedStyle(element).objectFit),
+      "cover",
+    );
+
+    // Switching workspaces must swap the organization artwork, not the user's.
+    await page.evaluate(() =>
+      window.renderSettings({
+        organization: {
+          id: "org-2",
+          name: "Second Workspace",
+          slug: "second",
+          hasImage: true,
+          imageUrl: "/avatar-org-2.png",
+        },
+      }),
+    );
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector(".dashboard-settings__organization-avatar img")
+          ?.getAttribute("src") === "/avatar-org-2.png",
+    );
+    assert.equal(await userImage.getAttribute("src"), "/avatar-user.png");
+
+    // Missing images fall back to initials instead of a broken image.
+    await page.evaluate(() =>
+      window.renderSettings({
+        user: {
+          id: "user-2",
+          fullName: "Ravi Kumar",
+          username: "ravi",
+          imageUrl: "/avatar-missing.png",
+          primaryEmailAddress: { emailAddress: "ravi@example.com" },
+        },
+        organization: {
+          id: "org-3",
+          name: "Beta Works",
+          slug: "beta",
+          hasImage: false,
+          imageUrl: "",
+        },
+      }),
+    );
+    const userFallback = page.locator(
+      ".dashboard-settings__avatar .dashboard-settings__avatar-fallback",
+    );
+    const organizationFallback = page.locator(
+      ".dashboard-settings__organization-avatar .dashboard-settings__avatar-fallback",
+    );
+    await userFallback.waitFor();
+    await organizationFallback.waitFor();
+    assert.equal((await userFallback.textContent()).trim(), "RK");
+    assert.equal((await organizationFallback.textContent()).trim(), "BW");
+    assert.equal(
+      await page.locator(".dashboard-settings__avatar img").count(),
+      0,
+    );
+  } finally {
+    await page.close();
+  }
+});
+
+test("dashboard shell scrolls without horizontal overflow at every width", async () => {
+  const page = await browser.newPage({ viewport: { width: 360, height: 640 } });
+  try {
+    for (const width of [360, 390, 430, 768, 1440]) {
+      await page.setViewportSize({ width, height: width >= 768 ? 800 : 640 });
+      await page.goto(origin + "/shell-fixture");
+      const layout = await page.evaluate(() => {
+        const content = document.querySelector(".dashboard-content");
+        const drawer = document.querySelector(
+          ".dashboard-drawer .dashboard-navigation",
+        );
+        const input = document.querySelector(".dashboard-content input");
+        content.scrollTop = 400;
+        const scrolled = content.scrollTop;
+        content.scrollTop = 0;
+        const drawerOverflow = getComputedStyle(drawer);
+        return {
+          pageOverflow: document.documentElement.scrollWidth - innerWidth,
+          contentOverflow: content.scrollWidth - content.clientWidth,
+          contentScrolls: content.scrollHeight > content.clientHeight,
+          scrolled,
+          drawerOverflowY: drawerOverflow.overflowY,
+          drawerScrolls: drawer.scrollHeight > drawer.clientHeight,
+          inputFontSize: Number.parseFloat(getComputedStyle(input).fontSize),
+        };
+      });
+      assert.ok(
+        layout.pageOverflow <= 1,
+        `page overflows horizontally at ${width}px`,
+      );
+      assert.ok(
+        layout.contentOverflow <= 1,
+        `dashboard content overflows horizontally at ${width}px`,
+      );
+      assert.equal(layout.contentScrolls, true);
+      assert.ok(layout.scrolled > 0);
+      assert.equal(layout.drawerOverflowY, "auto");
+      assert.equal(layout.drawerScrolls, true);
+      if (width <= 900) {
+        // 16px avoids the iOS focus zoom that breaks the mobile layout.
+        assert.ok(layout.inputFontSize >= 16);
+      } else {
+        assert.ok(layout.inputFontSize < 16);
+      }
+    }
+
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.goto(origin + "/shell-fixture");
+    assert.equal(
+      await page.evaluate(() => {
+        const drawer = document.querySelector(
+          ".dashboard-drawer .dashboard-navigation",
+        );
+        drawer.scrollTop = drawer.scrollHeight;
+        const settings = document.querySelector("#drawer-settings");
+        return (
+          drawer.scrollTop > 0 &&
+          settings.getBoundingClientRect().bottom <= innerHeight + 1
+        );
+      }),
+      true,
+    );
+  } finally {
     await page.close();
   }
 });
