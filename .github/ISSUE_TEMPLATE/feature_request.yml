@@ -1,0 +1,74 @@
+
+name: "💡 Feature Request"
+description: "Imagine something new for Baka-chan."
+title: "[Idea]: "
+labels:
+  - enhancement
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## ✨ Little ideas become wonderful things.
+
+        Have an idea that could make Baka-chan more useful,
+        intelligent or delightful? Let's explore it.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: "🎯 What problem are we solving?"
+      description: Explain the real problem behind your idea.
+      placeholder: I currently struggle with...
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: "💡 Your idea"
+      description: Describe the feature you would like to see.
+      placeholder: It would be wonderful if Baka-chan could...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: "🌌 Product area"
+      options:
+        - Agent Intelligence
+        - Realtime Voice
+        - Agent Studio
+        - Knowledge and Memory
+        - Telephone and Messaging
+        - Analytics and Evaluations
+        - Developer Experience
+        - Security and Reliability
+        - Something entirely new
+    validations:
+      required: true
+
+  - type: textarea
+    id: experience
+    attributes:
+      label: "🎨 Imagine the experience"
+      description: How would someone actually use this feature?
+      placeholder: Describe the user journey...
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "🧠 Alternatives and trade-offs"
+      description: Other solutions, limitations or ideas worth considering.
+
+  - type: textarea
+    id: references
+    attributes:
+      label: "🔗 Inspiration"
+      description: Relevant links, sketches or screenshots.
+
+  - type: markdown
+    attributes:
+      value: |
+        **The future starts with a little curiosity. ♡**
