@@ -14,7 +14,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func, or_, select, true, update
+from sqlalchemy import case, column, func, literal, or_, select, true, update
+from sqlalchemy import cast as sql_cast
+from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 from sqlalchemy.sql.elements import ColumnElement
@@ -26,7 +28,7 @@ from baka_chan.api.dependencies import (
     unauthorized,
     verified_claims,
 )
-from baka_chan.persistence.conversations import DEMO_ORGANIZATION, mark_stale
+from baka_chan.persistence.conversations import DEMO_ORGANIZATION
 from baka_chan.persistence.models import ConversationRecord as Record
 from baka_chan.persistence.recordings import (
     MAX_RECORDING_BYTES,
@@ -180,6 +182,49 @@ summary_columns = [
     if name != "business_outcome"
 ]
 outcome_result = Record.outcome["result"].as_string().label("business_outcome")
+# Analytics renders latency and write health only; do not ship unrelated metrics.
+observation = (
+    func.jsonb_array_elements(Record.metrics["response_observations"])
+    .table_valued(column("value", JSONB), with_ordinality="ordinality")
+    .alias("observation")
+)
+observation_columns = [
+    "turn_number",
+    "response_latency_ms",
+    "audio_forwarding_ms",
+]
+reduced_observations = (
+    select(
+        func.jsonb_agg(
+            aggregate_order_by(
+                func.jsonb_build_object(
+                    *[
+                        item
+                        for name in observation_columns
+                        for item in (name, observation.c.value[name])
+                    ]
+                ),
+                observation.c.ordinality,
+            )
+        )
+    )
+    .select_from(observation)
+    .scalar_subquery()
+)
+analytics_metrics = func.jsonb_build_object(
+    "response_observations",
+    case(
+        (
+            func.jsonb_typeof(Record.metrics["response_observations"]) == "array",
+            func.coalesce(reduced_observations, sql_cast(literal("[]"), JSONB)),
+        ),
+        else_=sql_cast(literal("[]"), JSONB),
+    ),
+    "persistence_failed_attempts",
+    Record.metrics["persistence_failed_attempts"],
+    "average_response_latency_ms",
+    Record.metrics["average_response_latency_ms"],
+).label("metrics")
 
 
 def timing(response: Response, **phases: float) -> None:
@@ -200,6 +245,7 @@ async def history(
     status: Annotated[str | None, Query(max_length=32)] = None,
     recording: Annotated[str | None, Query(max_length=32)] = None,
     channel: Literal["browser", "phone"] | None = None,
+    organization_id: Annotated[str | None, Query(max_length=128)] = None,
     started_from: datetime | None = None,
     started_before: datetime | None = None,
 ) -> ConversationPage:
@@ -208,9 +254,9 @@ async def history(
     started = perf_counter()
     await db.connection()
     connected = perf_counter()
-    changed = await mark_stale(db, scope)
-    reconciled = perf_counter()
     conditions = [scope]
+    if organization_id is not None:
+        conditions.append(Record.organization_id == organization_id)
     if channel is not None:
         conditions.append(Record.channel == channel)
     if q and (query := q.strip()):
@@ -233,51 +279,57 @@ async def history(
         conditions.append(Record.started_at >= started_from)
     if started_before:
         conditions.append(Record.started_at < started_before)
+    totals_query = (
+        select(
+            func.count().label("calls"),
+            func.count().filter(Record.status == "completed").label("completed"),
+            func.sum(Record.duration_ms).label("total_duration_ms"),
+            func.count()
+            .filter(Record.recording_status.in_(("available", "partial")))
+            .label("playable_recordings"),
+        )
+        .where(*conditions)
+        .subquery("totals")
+    )
+    page_query = (
+        select(*summary_columns, outcome_result)
+        .where(*conditions)
+        .order_by(Record.started_at.desc(), Record.id.desc())
+        .limit(limit + 1)
+        .offset(offset)
+        .subquery("page")
+    )
+    # A single round trip returns the page and totals, including when the page
+    # is empty. The left join keeps the aggregate row for out-of-range offsets.
     rows = (
         (
             await db.execute(
-                select(*summary_columns, outcome_result)
-                .where(*conditions)
-                .order_by(Record.started_at.desc(), Record.id.desc())
-                .limit(limit + 1)
-                .offset(offset)
+                select(*page_query.c, *totals_query.c)
+                .select_from(totals_query)
+                .outerjoin(page_query, true())
+                .order_by(page_query.c.started_at.desc(), page_query.c.id.desc())
             )
         )
         .mappings()
         .all()
     )
-    totals = (
-        (
-            await db.execute(
-                select(
-                    func.count().label("calls"),
-                    func.count()
-                    .filter(Record.status == "completed")
-                    .label("completed"),
-                    func.sum(Record.duration_ms).label("duration_ms"),
-                    func.count()
-                    .filter(Record.recording_status.in_(("available", "partial")))
-                    .label("playable_recordings"),
-                ).where(*conditions)
-            )
-        )
-        .mappings()
-        .one()
-    )
+    page_rows = [row for row in rows if row["id"] is not None]
     queried = perf_counter()
-    if changed:
-        await db.commit()
     page = ConversationPage(
-        totals=ConversationTotals.model_validate(totals),
-        items=[ConversationSummary.model_validate(row) for row in rows[:limit]],
-        next_offset=offset + limit if len(rows) > limit else None,
+        totals=ConversationTotals(
+            calls=rows[0]["calls"],
+            completed=rows[0]["completed"],
+            duration_ms=rows[0]["total_duration_ms"],
+            playable_recordings=rows[0]["playable_recordings"],
+        ),
+        items=[ConversationSummary.model_validate(row) for row in page_rows[:limit]],
+        next_offset=offset + limit if len(page_rows) > limit else None,
     )
     timing(
         response,
         clerk=owner.verification_ms,
         db_init=(connected - started) * 1000,
-        reconcile=(reconciled - connected) * 1000,
-        query=(queried - reconciled) * 1000,
+        query=(queried - connected) * 1000,
         prepare=(perf_counter() - queried) * 1000,
     )
     return page
@@ -302,7 +354,7 @@ async def analytics(
     rows = (
         (
             await db.execute(
-                select(*summary_columns, outcome_result, Record.metrics)
+                select(*summary_columns, outcome_result, analytics_metrics)
                 .where(
                     owner.scope(),
                     or_(
@@ -349,19 +401,14 @@ async def details(
     started = perf_counter()
     await db.connection()
     connected = perf_counter()
-    changed = await mark_stale(db, scope)
-    reconciled = perf_counter()
     row = await owned(db, scope, content=True)
     queried = perf_counter()
     payload = ConversationDetails.model_validate(row)
-    if changed:
-        await db.commit()
     timing(
         response,
         clerk=owner.verification_ms,
         db_init=(connected - started) * 1000,
-        reconcile=(reconciled - connected) * 1000,
-        query=(queried - reconciled) * 1000,
+        query=(queried - connected) * 1000,
         prepare=(perf_counter() - queried) * 1000,
     )
     return payload
