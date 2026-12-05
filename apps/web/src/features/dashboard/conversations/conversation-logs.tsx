@@ -24,7 +24,6 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   conversationRequest,
-  ConversationRequestError,
   type ConversationDetails,
   type ConversationSummary,
   type ConversationPage,
@@ -35,6 +34,10 @@ import {
   TranscriptPanel,
   useRecordingReview,
 } from "./recording-review";
+import {
+  resourceScope,
+  useCachedResource,
+} from "../resource-cache";
 
 const PAGE_SIZE = 25;
 const COLUMNS = [
@@ -49,8 +52,8 @@ const COLUMNS = [
 const TABS = ["Transcript", "Customer", "Performance", "Events"] as const;
 type Tab = (typeof TABS)[number];
 
-const DETAIL_CACHE_LIMIT = 8;
 const DETAIL_CACHE_MS = 30_000;
+const HISTORY_CACHE_MS = 15_000;
 const CALL_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 type Resource<T> = {
   path: string | null;
@@ -61,90 +64,36 @@ type Resource<T> = {
 };
 
 function useResource<T>(
+  scope: string,
   apiBase: string,
   path: string | null,
   revision: number,
   getToken: GetToken,
   cacheDetails = false,
 ): Resource<T> {
-  const [cache] = useState(
-    () => new Map<string, { data: T; fetchedAt: number; revision: number }>(),
+  const key = path === null ? null : `conversations:${scope}:${path}`;
+  const { data, pending, error } = useCachedResource<T>(
+    key,
+    (signal) =>
+      conversationRequest<T>(
+        apiBase,
+        path as string,
+        getToken,
+        signal,
+      ),
+    {
+      ttlMs: cacheDetails ? DETAIL_CACHE_MS : HISTORY_CACHE_MS,
+      revision,
+      retainData: !cacheDetails,
+    },
   );
-  const [result, setResult] = useState<Resource<T>>({
-    path: null,
-    revision: 0,
-    pending: false,
-  });
-
-  useEffect(() => {
-    if (path === null) return;
-    const cached = cache.get(path);
-    const controller = new AbortController();
-    let disposed = false;
-    const timer = window.setTimeout(() => controller.abort("timeout"), 20_000);
-    const cacheHit =
-      cached &&
-      revision === cached.revision &&
-      Date.now() - cached.fetchedAt < DETAIL_CACHE_MS;
-    void Promise.resolve()
-      .then(() =>
-        cacheHit
-          ? cached.data
-          : conversationRequest<T>(apiBase, path, getToken, controller.signal),
-      )
-      .then((data) => {
-        if (controller.signal.aborted) return;
-        if (cacheDetails && !cacheHit) {
-          cache.delete(path);
-          cache.set(path, { data, fetchedAt: Date.now(), revision });
-          const oldest = cache.keys().next().value;
-          if (cache.size > DETAIL_CACHE_LIMIT && oldest !== undefined)
-            cache.delete(oldest);
-        }
-        setResult({ path, revision, data, pending: false });
-      })
-      .catch((error: unknown) => {
-        const timedOut = controller.signal.reason === "timeout";
-        if (disposed || (controller.signal.aborted && !timedOut)) return;
-        const accessLost =
-          error instanceof ConversationRequestError &&
-          [401, 403, 404].includes(error.status);
-        if (accessLost) cache.clear();
-        setResult((current) => ({
-          path,
-          revision,
-          pending: false,
-          data:
-            !accessLost && (!cacheDetails || current.path === path)
-              ? current.data
-              : undefined,
-          error: timedOut
-            ? "The request timed out. Please retry."
-            : errorMessage(error),
-        }));
-      })
-      .finally(() => window.clearTimeout(timer));
-    return () => {
-      disposed = true;
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [apiBase, path, revision, getToken, cache, cacheDetails]);
-
-  if (path === null) return { path, revision, pending: false };
-  if (result.path === path && result.revision === revision) return result;
   return {
-    path: result.path,
+    path,
     revision,
-    pending: true,
-    data: cacheDetails && result.path !== path ? undefined : result.data,
+    pending: path === null ? false : pending,
+    data: path === null ? undefined : data,
+    error,
   };
-}
-
-function errorMessage(error: unknown) {
-  return error instanceof Error
-    ? error.message
-    : "Something went wrong. Please retry.";
 }
 
 function titleCase(value: string) {
@@ -834,9 +783,11 @@ function ComingSoon() {
 function ConversationWorkspace({
   apiBase,
   getToken,
+  scope,
 }: {
   apiBase: string;
   getToken: GetToken;
+  scope: string;
 }) {
   const searchParams = useSearchParams();
   const linkedId =
@@ -877,6 +828,7 @@ function ConversationWorkspace({
   if (from && !invalidDates) params.set("started_from", from);
   if (until && !invalidDates) params.set("started_before", until);
   const history = useResource<ConversationPage>(
+    scope,
     apiBase,
     `?${params}`,
     revision,
@@ -889,6 +841,7 @@ function ConversationWorkspace({
     new URLSearchParams(history.path ?? "").get("offset") ?? 0,
   );
   const detail = useResource<ConversationDetails>(
+    scope,
     apiBase,
     selectedId ? `/${encodeURIComponent(selectedId)}` : null,
     revision + detailRevision,
@@ -1271,6 +1224,7 @@ export function ConversationLogs({ apiBase }: { apiBase: string }) {
       key={JSON.stringify([userId, orgId, sessionId, apiBase])}
       apiBase={apiBase}
       getToken={getToken}
+      scope={resourceScope(apiBase, userId, orgId, sessionId)}
     />
   );
 }
