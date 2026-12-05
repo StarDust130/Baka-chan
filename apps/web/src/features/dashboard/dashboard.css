@@ -1044,6 +1044,8 @@ html[data-theme="light"] .dashboard-theme-toggle__moon {
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scroll-padding-block: 12px 80px;
   padding: 30px clamp(24px, 3.2vw, 40px) 48px;
   scrollbar-gutter: stable;
   scrollbar-color: color-mix(in oklab, var(--stone) 38%, transparent)
@@ -1187,9 +1189,33 @@ html[data-theme="light"] .dashboard-theme-toggle__moon {
   width: 32px;
   height: 32px;
   flex: 0 0 32px;
+  aspect-ratio: 1;
   place-items: center;
   overflow: hidden;
   border-radius: 50%;
+}
+
+.dashboard-settings__avatar img,
+.dashboard-settings__organization-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  object-position: center;
+  border-radius: 50%;
+}
+
+.dashboard-settings__avatar-fallback {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  font-size: 0.8rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  text-transform: uppercase;
 }
 
 .dashboard-settings__avatar {
@@ -1198,17 +1224,6 @@ html[data-theme="light"] .dashboard-theme-toggle__moon {
     var(--accent) 12%,
     var(--dashboard-card-surface)
   );
-}
-
-.dashboard-settings__avatar > *,
-.dashboard-settings__avatar img {
-  width: 100%;
-  height: 100%;
-}
-
-.dashboard-settings__avatar img {
-  display: block;
-  object-fit: cover;
 }
 
 .dashboard-settings__organization-avatar {
@@ -2118,6 +2133,9 @@ html[data-theme="light"] .dashboard-theme-toggle__moon {
 .dashboard-drawer .dashboard-sidebar {
   width: 100%;
   height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   background: var(--dashboard-drawer-surface);
   border: 0;
   border-radius: 0 11px 11px 0;
@@ -2127,25 +2145,77 @@ html[data-theme="light"] .dashboard-theme-toggle__moon {
   display: inline-grid;
 }
 
-.dashboard-skeleton {
+.home-skeleton {
   display: grid;
-  min-height: 0;
-  flex: 1;
-  place-items: center;
-  padding: 24px;
+  gap: 26px;
+  width: 100%;
 }
 
-.dashboard-skeleton .loading-state {
+.home-skeleton__intro {
   display: grid;
-  min-height: auto;
-  justify-items: center;
   gap: 10px;
-  text-align: center;
+  max-width: 460px;
 }
 
-.dashboard-skeleton .loading-state__scene {
-  width: 64px;
-  height: 64px;
+.home-skeleton__line,
+.home-skeleton__tile {
+  display: block;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--dashboard-line) 72%, transparent);
+}
+
+.home-skeleton__line {
+  width: 100%;
+  height: 12px;
+}
+
+.home-skeleton__line--title {
+  width: 62%;
+  height: 26px;
+}
+
+.home-skeleton__line--short {
+  width: 38%;
+}
+
+.home-skeleton__grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.home-skeleton__tile {
+  min-height: 96px;
+  border-radius: 12px;
+}
+
+@media (max-width: 1080px) {
+  .home-skeleton__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 620px) {
+  .home-skeleton__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .home-skeleton__line,
+  .home-skeleton__tile {
+    animation: home-skeleton-pulse 1.4s ease-in-out infinite;
+  }
+}
+
+@keyframes home-skeleton-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 
 @media (max-width: 960px) {
@@ -2177,6 +2247,22 @@ html[data-theme="light"] .dashboard-theme-toggle__moon {
   }
 }
 
+/* Keep focused form controls at 16px on touch devices so mobile browsers do
+   not auto-zoom the whole dashboard when the keyboard opens. */
+@media (max-width: 900px) {
+  .dashboard-content input:not([type="checkbox"]):not([type="radio"]),
+  .dashboard-content textarea,
+  .dashboard-content select {
+    font-size: 16px;
+  }
+
+  .dashboard-content input,
+  .dashboard-content textarea,
+  .dashboard-content select {
+    scroll-margin-block: 28px;
+  }
+}
+
 @media (max-width: 620px) {
   .dashboard-topbar {
     min-height: 50px;
@@ -2191,11 +2277,6 @@ html[data-theme="light"] .dashboard-theme-toggle__moon {
 
   .dashboard-topbar__github {
     display: none;
-  }
-
-  .dashboard-skeleton {
-    min-height: calc(100svh - 50px);
-    padding: 20px;
   }
 
   .dashboard-content {
