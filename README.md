@@ -6,6 +6,15 @@
 
 <sub>(ばかちゃん — a cute little idiot ♡)</sub>
 
+
+[![Backend CI](https://github.com/StarDust130/Baka-chan/actions/workflows/backend.yml/badge.svg?branch=main)](https://github.com/StarDust130/Baka-chan/actions/workflows/backend.yml)
+[![Frontend CI](https://github.com/StarDust130/Baka-chan/actions/workflows/frontend.yml/badge.svg?branch=main)](https://github.com/StarDust130/Baka-chan/actions/workflows/frontend.yml)
+
+[![Release](https://img.shields.io/github/v/release/StarDust130/Baka-chan?include_prereleases&style=flat-square&color=ED432B)](https://github.com/StarDust130/Baka-chan/releases)
+[![License](https://img.shields.io/github/license/StarDust130/Baka-chan?style=flat-square&color=ED432B)](./LICENSE)
+[![Discussions](https://img.shields.io/badge/Community-Discussions-171717?style=flat-square&logo=github)](https://github.com/StarDust130/Baka-chan/discussions)
+
+
 ### Give intelligence a voice.
 
 Build, deploy and monitor AI agents that don't just talk —
