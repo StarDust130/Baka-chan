@@ -73,6 +73,10 @@ MAX_INPUT_QUEUE_FRAMES = 512
 MAX_INPUT_PEAK_BYTES = 320_000  # absolute per-second arrival bucket bound
 INPUT_BACKLOG_NOTICE_SECONDS = 1.0
 INPUT_BACKLOG_MAX_SECONDS = 8.0
+# Coalesce only frames that are already queued. Qwen accepts a PCM append of
+# any length, so a 1 second batch cuts write overhead without adding latency.
+MAX_INPUT_BATCH_BYTES = 32_000
+MAX_INPUT_BATCH_FRAMES = 10
 MAX_TURNS = 128
 MAX_RESPONSES = MAX_TURNS * 4
 SOCKET_TIMEOUT = 5
@@ -90,6 +94,7 @@ TERMINAL_WATCHDOG_SECONDS = 12
 TERMINAL_GENERATION_MAX_SECONDS = 35
 TERMINAL_PLAYBACK_MAX_SECONDS = 45
 TERMINAL_PLAYBACK_GRACE_SECONDS = 8
+FAREWELL_ACK_GRACE_SECONDS = 3
 TERMINAL_WATCHDOG_POLL_SECONDS = 0.25
 REPLY_PROGRESS_TIMEOUT_SECONDS = 12
 FOLLOW_UP_SILENCE_SECONDS = 6
@@ -108,6 +113,11 @@ DEMO_FAREWELL = (
     "briefly explain that the free demo session is ending, thank the caller, "
     "and say a warm goodbye. Do not ask a question, use a tool, or promise follow-up."
 )
+TELEPHONE_FAREWELL = (
+    "The call time is almost over. In the established language, briefly and warmly "
+    "explain that the call is ending, thank the caller, and say goodbye. Keep it to "
+    "two short sentences. Do not ask a question, use a tool, or promise follow-up."
+)
 
 
 def _milliseconds(start: float, end: float | None = None) -> int:
@@ -116,6 +126,26 @@ def _milliseconds(start: float, end: float | None = None) -> int:
 
 def _identifier(namespace: str, value: str) -> str:
     return namespace + hashlib.sha256(value.encode()).hexdigest()
+
+
+# A terminal refusal needs explicit evidence. A bare "no"/"नहीं" is read against
+# the pending screening question, never as a loan refusal by itself.
+_EXPLICIT_REFUSAL = re.compile(
+    r"(?i)(?:"
+    r"not\s+interested|no\s+interest|don'?t\s+want|do\s+not\s+want|"
+    r"don'?t\s+need|do\s+not\s+need|not\s+looking|leave\s+it\s+there|"
+    r"stop\s+calling|stop\s+the\s+call|end\s+the\s+call|hang\s+up|"
+    r"remove\s+me|opt\s+out|good\s?bye|\bbye\b|"
+    r"interest\s+nahi|interest\s+nahin|ruchi\s+nahi|ruchi\s+nahin|"
+    r"nahi\s+chahiye|nahin\s+chahiye|call\s+mat|phone\s+mat|band\s+kar|"
+    r"अलविदा|इंटरेस्ट\s+नहीं|रुचि\s+नहीं|नहीं\s+चाहिए|फोन\s+मत|"
+    r"कॉल\s+मत|बंद\s+कर"
+    r")"
+)
+
+
+def explicit_refusal(text: str | None) -> bool:
+    return bool(text and _EXPLICIT_REFUSAL.search(text))
 
 
 def unexpected_transcript_language(text: str, language: str | None) -> bool:
@@ -196,6 +226,7 @@ class Turn:
     recovered_empty_reply: bool = False
     tool_repair_attempted: bool = False
     callback_failed: bool = False
+    transcript: str | None = None
     repairable_tools: set[str] = field(default_factory=set)
 
 
@@ -345,7 +376,7 @@ class Conversation:
         self.spawn(self.forward_microphone())
         self.spawn(self.read_provider())
         self.spawn(self.send_audio())
-        if self.public_demo:
+        if self.public_demo or self.inbound:
             self.spawn(self.demo_deadlines())
         if self.diagnostics:
             self.spawn(self.report_loop_lag())
@@ -424,6 +455,8 @@ class Conversation:
                             )
                         else:
                             self.demo_ending = True
+                            if self.inbound and self.engine.end_reason is None:
+                                self.engine.close("timeout")
                             self.clear_silence()
                             self.clear_reply_wait()
                             await self.emit(
@@ -545,6 +578,14 @@ class Conversation:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        while not self.audio_input.empty():
+            self.audio_input.get_nowait()
+            self.audio_input.task_done()
+        self.queued_input_bytes = 0
+        while not self.audio_output.empty():
+            self.audio_output.get_nowait()
+            self.audio_output.task_done()
+        self.queued_audio_bytes = 0
 
     def observe(self, kind: str, **data: object) -> None:
         if self.capture is not None:
@@ -637,6 +678,24 @@ class Conversation:
         """One ordered upstream writer keeps channel controls responsive."""
         while True:
             pcm, received_at = await self.audio_input.get()
+            frames = 1
+            batch = [pcm]
+            size = len(pcm)
+            newest_at = received_at
+            # Drain only audio that is already waiting. Normal conversation has
+            # an empty queue and stays a single immediate write; a mobile burst
+            # or a slow provider write is coalesced into one bounded append.
+            while frames < MAX_INPUT_BATCH_FRAMES and size < MAX_INPUT_BATCH_BYTES:
+                try:
+                    next_pcm, next_at = self.audio_input.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+                batch.append(next_pcm)
+                frames += 1
+                size += len(next_pcm)
+                newest_at = next_at
+            if frames > 1:
+                pcm = b"".join(batch)
             try:
                 if (
                     self.terminating
@@ -647,11 +706,15 @@ class Conversation:
                 ):
                     continue
                 delay = monotonic() - received_at
+                current_delay = monotonic() - newest_at
                 if delay > INPUT_BACKLOG_MAX_SECONDS:
                     self.log.warning(
                         "voice.input_backpressure",
                         queue_delay_ms=round(delay * 1000),
+                        newest_frame_delay_ms=round(current_delay * 1000),
                         queued_bytes=self.queued_input_bytes,
+                        batch_frames=frames,
+                        batch_bytes=size,
                     )
                     raise VoiceError(
                         "input_backpressure",
@@ -663,7 +726,10 @@ class Conversation:
                         self.log.warning(
                             "voice.input_backlog",
                             queue_delay_ms=round(delay * 1000),
+                            newest_frame_delay_ms=round(current_delay * 1000),
                             queued_bytes=self.queued_input_bytes,
+                            batch_frames=frames,
+                            batch_bytes=size,
                         )
                 elif self.input_backlog_reported:
                     self.input_backlog_reported = False
@@ -673,15 +739,20 @@ class Conversation:
                 write_ms = _milliseconds(started)
                 if write_ms >= 250:
                     self.log.warning(
-                        "voice.provider_audio_write_slow", elapsed_ms=write_ms
+                        "voice.provider_audio_write_slow",
+                        elapsed_ms=write_ms,
+                        batch_frames=frames,
+                        batch_bytes=size,
+                        queue_delay_ms=round(delay * 1000),
                     )
                 if self.diagnostics:
-                    self.forwarded_frames += 1
-                    self.forwarded_bytes += len(pcm)
+                    self.forwarded_frames += frames
+                    self.forwarded_bytes += size
                     self.report_audio()
             finally:
-                self.queued_input_bytes -= len(pcm)
-                self.audio_input.task_done()
+                self.queued_input_bytes -= size
+                for _ in range(frames):
+                    self.audio_input.task_done()
             await asyncio.sleep(0)
 
     async def read_provider(self) -> None:
@@ -711,10 +782,21 @@ class Conversation:
         if event.generation != self.reply_generation:
             return
         turn = self.current_turn
+        active = [
+            self.responses[key]
+            for key in self.active_responses
+            if key in self.responses
+        ]
         self.log.warning(
             "voice.reply_progress_timeout",
             turn_id=self.turn_id(turn),
             active_responses=len(self.active_responses),
+            active_with_audio=sum(1 for item in active if item.audio_started),
+            oldest_active_ms=(
+                round((monotonic() - min(item.created_at for item in active)) * 1000)
+                if active
+                else None
+            ),
             awaiting_ack=bool(self.expected_manual),
             continuation_deferred=self.deferred_reply is not None,
             grace_exhausted=self.stalled_generation == event.generation,
@@ -845,7 +927,7 @@ class Conversation:
         self.farewell_requested = True
         self.expected_manual.append(ManualResponse("none", "farewell"))
         await self.realtime.create_response(
-            instructions=DEMO_FAREWELL,
+            instructions=TELEPHONE_FAREWELL if self.inbound else DEMO_FAREWELL,
             tool_choice="none",
         )
 
@@ -985,6 +1067,16 @@ class Conversation:
             return
         if turn is not None:
             turn.transcript_seen = True
+            turn.transcript = event.text
+        elif (
+            self.current_turn is not None
+            and not self.speech_active
+            and self.current_turn.stopped_at is not None
+        ):
+            # Provider transcript item IDs can differ from the VAD item that
+            # opened the turn. Attach the completed answer to the current turn
+            # so a late transcript can still support a terminal decision.
+            self.current_turn.transcript = event.text
         self.engine.context.remember("customer", event.text[:1024])
         await self.emit(
             "transcript",
@@ -1449,6 +1541,26 @@ class Conversation:
                     )
             elif (
                 response.audio_sent
+                and self.inbound
+                and self.demo_ending
+                and response.id == self.farewell_id
+            ):
+                # A telephone deadline is only confirmed after Exotel reports
+                # playback of the final farewell packet.
+                self.playback_sequence += 1
+                self.terminal_receipt = self.playback_sequence
+                self.terminal_receipt_at = monotonic()
+                receipt = self.terminal_receipt
+                self.log.info(
+                    "voice.farewell_audio_sent", playback_id=self.terminal_receipt
+                )
+                if self.capture is not None:
+                    self.capture_receipt = (
+                        self.terminal_receipt,
+                        _identifier("response-", response.id),
+                    )
+            elif (
+                response.audio_sent
                 and response.success
                 and self.audio_output.empty()
                 and not response.tools
@@ -1719,6 +1831,11 @@ class Conversation:
             for run in response.tools
             if run.result is not None and run.result.get("category") == "context"
         ]
+        intent_unclear = [
+            run
+            for run in response.tools
+            if run.result is not None and run.result.get("code") == "intent_unclear"
+        ]
         accepted_names = sorted(
             {
                 run.name
@@ -1813,12 +1930,21 @@ class Conversation:
             or bool(infrastructure)
             or bool(business)
             or bool(context_failures)
+            or bool(intent_unclear)
             or bool(clarification)
             or turn.tool_rounds >= MAX_TOOL_ROUNDS
             or not results
         )
         guidance = None
-        if technical:
+        if intent_unclear:
+            guidance = (
+                "The proposed closing was not applied because the latest caller "
+                "answer is not explicit refusal evidence. A short no usually answers "
+                "the pending screening question. Do not end the call or mark the offer "
+                "declined. Address the latest answer and, only if intent is still "
+                "unclear, ask one short focused question in the established language."
+            )
+        elif technical:
             guidance = (
                 "The same technical problem remains after one correction attempt. "
                 "Do not call the failed tool again or claim it succeeded. Continue "
@@ -1913,7 +2039,15 @@ class Conversation:
         return (
             f"{guidance} Validated stage: {state.stage}. Revision: {state.revision}. "
             f"Confirmed fields: {confirmed}. Validated outcome: {state.outcome or 'pending'}. "
-            f"{next_step} Address the latest caller intent and keep the established language."
+            f"{next_step} Address the latest caller intent and keep the established language. "
+            "Never ask again for a confirmed field or restart the assessment."
+            + (
+                " Unless the caller explicitly requested another language, keep natural "
+                "Indian Hinglish with Hindi in Devanagari, respectful आप and feminine "
+                "grammar for Asha."
+                if self.starts_in_hinglish
+                else ""
+            )
         ).strip()
 
     def can_follow_up(self, response: Response) -> bool:
@@ -2040,7 +2174,28 @@ class Conversation:
         self.clear_reply_wait()
         self.clear_silence()
         await self.audio_output.join()
-        await asyncio.sleep(max(0.0, self.playback_end - monotonic()) + 0.05)
+        if self.inbound and self.terminal_receipt is not None:
+            # A telephone goodbye is only confirmed after Exotel reports
+            # playback of the final packet. The estimated tail is only a
+            # bounded fallback for a peer that never acknowledges playback.
+            grace = (
+                FAREWELL_ACK_GRACE_SECONDS
+                if self.demo_ending
+                else TERMINAL_PLAYBACK_GRACE_SECONDS
+            )
+            deadline = max(self.playback_end, self.terminal_receipt_at or 0.0) + grace
+            while not self.terminating and monotonic() < deadline:
+                await asyncio.sleep(0.05)
+            if self.terminating:
+                return
+            with suppress(TransportClosed, OSError, TimeoutError):
+                await self.emit(
+                    "notice",
+                    code="closing_audio_unconfirmed",
+                    message="The call ended before Asha’s goodbye could be confirmed.",
+                )
+        else:
+            await asyncio.sleep(max(0.0, self.playback_end - monotonic()) + 0.05)
         if self.terminating:
             return
         if self.engine.end_reason is None:
@@ -2101,6 +2256,22 @@ class Conversation:
                 elapsed_ms=_milliseconds(started),
             )
 
+    def terminal_intent_rejection(
+        self, name: str, arguments: dict[str, object], turn: Turn
+    ) -> str | None:
+        """Gate a telephone decline on explicit refusal evidence."""
+        if self.definition.policy_key != "aangan-lap-v1" or not self.inbound:
+            return None
+        negative = (
+            name == "end_session" and arguments.get("reason") == "declined"
+        ) or (
+            name in {"offer_response", "accept_cap"}
+            and arguments.get("answer") is False
+        )
+        if not negative:
+            return None
+        return None if explicit_refusal(turn.transcript) else "intent_unclear"
+
     async def apply_tool(self, run: ToolRun, turn: Turn, started: float) -> None:
         name = run.name
         arguments: dict[str, object] = {}
@@ -2151,6 +2322,23 @@ class Conversation:
             detail = "Tool arguments must be a valid JSON object."
         else:
             arguments = candidate
+            intent = self.terminal_intent_rejection(name, arguments, turn)
+            if intent is not None:
+                await self.send_tool_result(
+                    run,
+                    self.tool_payload(
+                        name,
+                        None,
+                        intent,
+                        "The latest caller answer is not explicit evidence of refusal. "
+                        "A negative answer may belong to the pending screening question. "
+                        "Ask one short focused clarification in the established language "
+                        "and wait. Do not end the call or mark the offer declined unless "
+                        "the caller clearly refuses or asks to stop.",
+                    ),
+                    started,
+                )
+                return
             try:
                 async with asyncio.timeout(TOOL_TIMEOUT_SECONDS):
                     resulting_state = await self.engine.apply_async(
@@ -2313,6 +2501,8 @@ class Conversation:
             return "infrastructure"
         if failure in {"stale_turn", "no_completed_turn", "tool_unavailable"}:
             return "context"
+        if failure == "intent_unclear":
+            return "clarification"
         return "business"
 
     def issue_summaries(
@@ -2367,6 +2557,8 @@ class Conversation:
                 "tool_unavailable": "This tool is unavailable in this session.",
                 "tool_timeout": "The backend timed out while running this tool.",
                 "tool_failed": "The backend could not complete this operation.",
+                "intent_unclear": "The latest caller answer is not explicit evidence of "
+                "refusal. Clarify the current question before closing.",
             }.get(failure, "The backend rejected this operation.")
             if (
                 self.definition.policy_key == "aangan-lap-v1"
@@ -2383,7 +2575,16 @@ class Conversation:
             return payload
         payload["category"] = self.state_category(issues)
         income = current.facts.get("income_mode")
-        if current.outcome is not None or (
+        guidance_due = current.outcome is not None or (
+            self.is_lap
+            and name not in {"search_knowledge"}
+            and not issues
+            and (
+                current.stage.startswith("ask:")
+                or current.stage in {"offer", "confirm_cap"}
+            )
+        )
+        if guidance_due or (
             self.is_lap
             and current.stage == "ask:income_mode"
             and income is not None
