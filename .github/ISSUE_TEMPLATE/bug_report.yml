@@ -1,0 +1,108 @@
+
+name: "🐛 Bug Report"
+description: "Found something broken? Help Baka-chan become better."
+title: "[Bug]: "
+labels:
+  - bug
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## 🌸 Oops, something went wrong!
+
+        Even little idiots make mistakes.
+
+        Thank you for helping make Baka-chan more reliable.
+
+        Please do not include API keys, passwords, private recordings,
+        customer information or authentication tokens.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: "🐛 What went wrong?"
+      description: Describe the unexpected behavior.
+      placeholder: Tell us what happened...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: "📍 Where did it happen?"
+      options:
+        - Landing Page
+        - Asha Demo
+        - Agent Studio
+        - Knowledge Base
+        - Voice Playground
+        - Conversation Logs
+        - Analytics
+        - Authentication and Workspaces
+        - Telephone Integration
+        - Backend API
+        - Deployment
+        - Something else
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: "🔍 Steps to reproduce"
+      description: Help reproduce the issue consistently.
+      placeholder: |
+        1. Open...
+        2. Click...
+        3. Start...
+        4. Observe...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: "✨ Expected behavior"
+      description: What should have happened instead?
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: "🏷️ Version"
+      placeholder: "Hosted beta, release tag or commit hash"
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: "💻 Environment"
+      placeholder: |
+        OS:
+        Browser:
+        Device:
+        SIM operator (telephone issues only):
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: "📸 Screenshots or diagnostic logs"
+      description: |
+        Attach useful evidence after removing all sensitive information.
+        For call failures, include the timestamp and time zone.
+
+  - type: checkboxes
+    id: confirmation
+    attributes:
+      label: "🤝 Before submitting"
+      options:
+        - label: I checked for existing reports of this issue.
+          required: true
+        - label: I removed secrets and private customer information.
+          required: true
+
+  - type: markdown
+    attributes:
+      value: |
+        **Every little fix makes the next conversation better. ♡**
