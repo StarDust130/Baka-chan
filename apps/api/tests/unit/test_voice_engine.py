@@ -13,7 +13,7 @@ import pytest
 
 from baka_chan.agents.schemas import AgentDefinition, VersionRead
 from baka_chan.api.routes.browser_transport import BrowserSocket, BrowserTransport
-from baka_chan.engine.session import Collect, Event, Session, State
+from baka_chan.engine.session import Collect, Event, Fact, Session, State
 from baka_chan.policies.lap import lap_definition
 from baka_chan.policies.prompt import (
     LAP_PROMPT_V1,
@@ -1936,10 +1936,10 @@ async def test_disqualification_continuation_uses_validated_result() -> None:
 
 
 @pytest.mark.asyncio
-async def test_input_backlog_is_batched_in_order_and_never_replayed(
+async def test_phone_input_backlog_is_batched_in_order_and_never_replayed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, provider, browser, task = await start()
+    _, provider, browser, task = await start(channel="phone")
     release = asyncio.Event()
     write_started = asyncio.Event()
     calls: list[bytes] = []
@@ -1975,17 +1975,95 @@ async def test_input_backlog_is_batched_in_order_and_never_replayed(
         await stop(task)
 
 
+@pytest.mark.asyncio
+async def test_phone_batch_never_exceeds_the_byte_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from baka_chan.voice import conversation
+
+    monkeypatch.setattr(conversation, "MAX_INPUT_BATCH_BYTES", 1000)
+    _, provider, browser, task = await start(channel="phone")
+    release = asyncio.Event()
+    write_started = asyncio.Event()
+    calls: list[bytes] = []
+    original = provider.audio
+
+    async def slow(pcm: bytes) -> None:
+        calls.append(pcm)
+        if len(calls) == 1:
+            write_started.set()
+            await release.wait()
+        await original(pcm)
+
+    monkeypatch.setattr(provider, "audio", slow)
+    frames = [bytes([index]) * 640 for index in range(1, 9)]
+    try:
+        for frame in frames:
+            browser.audio(frame)
+        async with asyncio.timeout(2):
+            await write_started.wait()
+        await asyncio.sleep(0.02)
+        release.set()
+        await wait_until(
+            lambda: sum(len(call) for call in calls) == sum(map(len, frames))
+        )
+        # 640 + 640 exceeds the 1000 byte limit, so frames stay separate and
+        # the frame that did not fit is written next, never dropped.
+        assert b"".join(calls) == b"".join(frames)
+        assert max(len(call) for call in calls) <= 1000
+        assert len(calls) == len(frames)
+        assert not task.done()
+    finally:
+        release.set()
+        await stop(task)
+
+
+@pytest.mark.asyncio
+async def test_browser_audio_keeps_frame_by_frame_writes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, provider, browser, task = await start()
+    release = asyncio.Event()
+    write_started = asyncio.Event()
+    calls: list[bytes] = []
+    original = provider.audio
+
+    async def slow(pcm: bytes) -> None:
+        calls.append(pcm)
+        if len(calls) == 1:
+            write_started.set()
+            await release.wait()
+        await original(pcm)
+
+    monkeypatch.setattr(provider, "audio", slow)
+    frames = [bytes([index]) * 640 for index in range(1, 7)]
+    try:
+        for frame in frames:
+            browser.audio(frame)
+        async with asyncio.timeout(2):
+            await write_started.wait()
+        await asyncio.sleep(0.02)
+        release.set()
+        await wait_until(
+            lambda: sum(len(call) for call in calls) == sum(map(len, frames))
+        )
+        assert calls == frames
+    finally:
+        release.set()
+        await stop(task)
+
+
 def conversation_batch_limit() -> int:
     from baka_chan.voice import conversation
 
-    return conversation.MAX_INPUT_BATCH_BYTES + conversation.MAX_INPUT_FRAME
+    return conversation.MAX_INPUT_BATCH_BYTES
 
 
 @pytest.mark.asyncio
 async def test_temporary_slow_provider_writes_recover_without_disconnect(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, provider, browser, task = await start()
+    _, provider, browser, task = await start(channel="phone")
     original = provider.audio
     calls: list[bytes] = []
 
@@ -2213,6 +2291,231 @@ async def test_missing_transcript_cannot_decline_the_loan() -> None:
         assert result["code"] == "intent_unclear"
         assert engine.state.outcome is None
         assert engine.end_reason is None
+    finally:
+        await stop(task)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stage", "tool", "transcript"),
+    [
+        ("offer", "offer_response", "No."),
+        ("offer", "offer_response", "No, not really."),
+        ("confirm_cap", "accept_cap", "नहीं।"),
+    ],
+)
+async def test_short_no_at_the_offer_question_is_a_valid_decline(
+    stage: str, tool: str, transcript: str
+) -> None:
+    engine, provider, browser, task = await start(channel="phone")
+    try:
+        engine._state = State(stage=stage)
+        await complete_opening(provider, browser)
+        provider.emit(
+            SpeechStarted("caller"),
+            SpeechStopped("caller"),
+            Transcript("caller", transcript, True),
+            ResponseStarted("decline"),
+            ToolCall("decline", "close", tool, '{"answer":false}'),
+            ResponseDone("decline", True, {"total_tokens": 1}),
+        )
+        await wait_until(lambda: len(provider.results) == 1)
+        assert provider.results[-1][1]["accepted"] is True
+        assert engine.state.outcome == "declined"
+        assert engine.end_reason == "policy"
+    finally:
+        await stop(task)
+
+
+@pytest.mark.asyncio
+async def test_unrelated_negative_phrase_does_not_decline() -> None:
+    engine, provider, browser, task = await start(channel="phone")
+    try:
+        engine._state = State(stage="ask:occupation")
+        await complete_opening(provider, browser)
+        provider.emit(
+            SpeechStarted("caller"),
+            SpeechStopped("caller"),
+            Transcript("caller", "No, I don't want a callback right now.", True),
+            ResponseStarted("decline"),
+            ToolCall("decline", "close", "end_session", '{"reason":"declined"}'),
+            ResponseDone("decline", True, {"total_tokens": 1}),
+        )
+        await wait_until(lambda: len(provider.results) == 1)
+        result = provider.results[-1][1]
+        assert result["accepted"] is False
+        assert result["code"] == "intent_unclear"
+        assert engine.state.outcome is None
+        assert engine.end_reason is None
+    finally:
+        await stop(task)
+
+
+@pytest.mark.asyncio
+async def test_mismatched_late_transcript_cannot_decline_the_loan() -> None:
+    engine, provider, browser, task = await start(channel="phone")
+    try:
+        await complete_opening(provider, browser)
+        provider.emit(
+            SpeechStarted("vad-item"),
+            SpeechStopped("vad-item"),
+            # A transcript for another item is never evidence for this turn.
+            Transcript("other-item", "I am not interested. Please stop calling.", True),
+            ResponseStarted("decline"),
+            ToolCall("decline", "close", "end_session", '{"reason":"declined"}'),
+            ResponseDone("decline", True, {"total_tokens": 1}),
+        )
+        await wait_until(lambda: len(provider.results) == 1)
+        result = provider.results[-1][1]
+        assert result["accepted"] is False
+        assert result["code"] == "intent_unclear"
+        assert engine.state.outcome is None
+        assert engine.end_reason is None
+    finally:
+        await stop(task)
+
+
+@pytest.mark.asyncio
+async def test_explicit_language_request_survives_continuation_and_farewell(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from baka_chan.voice import conversation
+
+    monkeypatch.setattr(conversation, "DEMO_WARNING_SECONDS", 299.0)
+    monkeypatch.setattr(conversation, "DEMO_FAREWELL_SECONDS", 298.9)
+    _, provider, browser, task = await start(lap_definition("hi-Latn"), channel="phone")
+    try:
+        await complete_opening(provider, browser)
+        provider.emit(
+            SpeechStarted("lang"),
+            SpeechStopped("lang"),
+            Transcript("lang", "Please speak in English from now on.", True),
+            ResponseStarted("lang-reply"),
+            ToolCall("lang-reply", "verify", "verify_customer", '{"answer":true}'),
+            ResponseDone("lang-reply", True, {"total_tokens": 1}),
+        )
+        await wait_until(lambda: len(provider.results) == 1)
+        await wait_until(lambda: len(provider.create_requests) == 2)
+        continuation = str(provider.create_requests[-1]["instructions"])
+        assert "explicitly requested English" in continuation
+        provider.emit(
+            ResponseStarted("cont"),
+            AudioFrame("cont", b"\x33\x00" * 100),
+            ResponseDone("cont", True, {"total_tokens": 1}),
+        )
+        assert await browser.expect("audio")
+        # The same preference is still stated for the deadline farewell.
+        await wait_until(lambda: len(provider.create_requests) == 3)
+        farewell = str(provider.create_requests[-1]["instructions"])
+        assert "Respond only in English" in farewell
+    finally:
+        await stop(task)
+
+
+def near_ready_state() -> State:
+    """All LAP fields confirmed except tenure, whose answer completes ready."""
+    facts = {
+        "property_type": Fact("residential", True, "test", 1),
+        "ownership": Fact("sole", True, "test", 1),
+        "original_documents": Fact(True, True, "test", 1),
+        "market_value": Fact(20_000_000, True, "test", 1),
+        "loan_amount": Fact(5_000_000, True, "test", 1),
+        "occupation": Fact("salaried", True, "test", 1),
+        "income_mode": Fact("bank", True, "test", 1),
+    }
+    return State(stage="ask:tenure", facts=facts)
+
+
+async def reach_ready(provider: FakeProvider, browser: FakeBrowser) -> None:
+    provider.emit(
+        SpeechStarted("tenure"),
+        SpeechStopped("tenure"),
+        Transcript("tenure", "Ten years.", True),
+        ResponseStarted("collect"),
+        ToolCall(
+            "collect",
+            "tenure-call",
+            "collect_information",
+            json.dumps({"answers": {"tenure": {"value": 10, "confirmed": True}}}),
+        ),
+        ResponseDone("collect", True, {"total_tokens": 1}),
+    )
+    await wait_until(lambda: len(provider.create_requests) == 2)
+
+
+@pytest.mark.asyncio
+async def test_delivered_explanation_allows_handoff_without_repeating() -> None:
+    engine, provider, browser, task = await start(channel="phone")
+    try:
+        engine._state = near_ready_state()
+        await complete_opening(provider, browser)
+        await reach_ready(provider, browser)
+        assert engine.state.stage == "ready"
+        assert "Invite one final loan question" in str(
+            provider.create_requests[-1]["instructions"]
+        )
+        provider.emit(
+            ResponseStarted("explain"),
+            AudioFrame("explain", b"\x22\x00" * 100),
+            ResponseDone("explain", True, {"total_tokens": 2}),
+        )
+        assert await browser.expect("audio")
+        await browser.drain_playback()
+        await asyncio.sleep(0.05)
+        provider.emit(
+            SpeechStarted("ready"),
+            SpeechStopped("ready"),
+            Transcript("ready", "No, I have no further questions.", True),
+            ResponseStarted("handoff"),
+            ToolCall("handoff", "handoff-call", "handoff", "{}"),
+            ResponseDone("handoff", True, {"total_tokens": 1}),
+        )
+        await wait_until(lambda: len(provider.results) == 2)
+        assert provider.results[-1][1]["accepted"] is True
+        assert engine.state.outcome == "qualified"
+    finally:
+        await stop(task)
+
+
+@pytest.mark.asyncio
+async def test_unheard_explanation_blocks_handoff_once() -> None:
+    engine, provider, browser, task = await start(channel="phone")
+    try:
+        engine._state = near_ready_state()
+        await complete_opening(provider, browser)
+        await reach_ready(provider, browser)
+        provider.emit(
+            ResponseStarted("explain"),
+            AudioFrame("explain", b"\x22\x00" * 100),
+        )
+        assert await browser.expect("audio")
+        # The caller talks over the explanation before its playback drains.
+        provider.emit(
+            SpeechStarted("next"),
+            SpeechStopped("next"),
+            Transcript("next", "Yes, I am ready.", True),
+            ResponseStarted("handoff"),
+            ToolCall("handoff", "handoff-call", "handoff", "{}"),
+            ResponseDone("handoff", True, {"total_tokens": 1}),
+        )
+        await wait_until(lambda: len(provider.results) == 2)
+        blocked = provider.results[-1][1]
+        assert blocked["accepted"] is False
+        assert blocked["code"] == "wrong_question"
+        assert "not delivered" in str(blocked["message"])
+        assert engine.state.outcome is None
+        # One retry is allowed; the second handoff is not blocked again.
+        provider.emit(
+            SpeechStarted("again"),
+            SpeechStopped("again"),
+            Transcript("again", "Yes, please proceed.", True),
+            ResponseStarted("handoff-2"),
+            ToolCall("handoff-2", "handoff-call-2", "handoff", "{}"),
+            ResponseDone("handoff-2", True, {"total_tokens": 1}),
+        )
+        await wait_until(lambda: len(provider.results) == 3)
+        assert provider.results[-1][1]["accepted"] is True
+        assert engine.state.outcome == "qualified"
     finally:
         await stop(task)
 
