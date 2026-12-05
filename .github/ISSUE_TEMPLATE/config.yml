@@ -1,0 +1,15 @@
+
+blank_issues_enabled: true
+
+contact_links:
+  - name: "🌸 Baka-chan Community"
+    url: https://github.com/StarDust130/Baka-chan/discussions
+    about: Ask questions, share ideas and start a conversation.
+
+  - name: "🔐 Report a Security Vulnerability"
+    url: https://github.com/StarDust130/Baka-chan/security/advisories
+    about: Report sensitive security issues privately, not in public issues.
+
+  - name: "🎙️ Experience Baka-chan"
+    url: https://baka-chan.chandrashekhar.me
+    about: Explore the live platform and meet its voice agents.
