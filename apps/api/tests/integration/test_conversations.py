@@ -5,6 +5,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from pydantic import AnyHttpUrl, SecretStr
+from sqlalchemy import event
 
 from baka_chan.knowledge.files import MAX_FILE_BYTES
 from baka_chan.persistence.conversations import (
@@ -12,6 +13,7 @@ from baka_chan.persistence.conversations import (
     ConversationEnd,
     ConversationStart,
     create_conversation,
+    reconcile_stale_once,
     save_progress,
 )
 from baka_chan.persistence.recordings import (
@@ -143,6 +145,11 @@ async def test_review_filters_and_analytics_use_verified_owner(
         item for item in analytics.json()["calls"] if item["id"] == str(call.id)
     )
     assert "metrics" in entry
+    assert set(entry["metrics"]) == {
+        "response_observations",
+        "persistence_failed_attempts",
+        "average_response_latency_ms",
+    }
     assert "transcripts" not in entry
     assert analytics.headers["cache-control"] == "private, no-store"
     other = await client.get(f"{API}/analytics", headers=OTHER, params=ranges)
@@ -156,10 +163,55 @@ async def test_review_filters_and_analytics_use_verified_owner(
 
 @pytest.mark.postgres
 @pytest.mark.asyncio
+async def test_history_returns_totals_without_a_second_statement_on_an_empty_page(
+    app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    call = await start(app, consent=False)
+    statements: list[str] = []
+    engine = app.state.engine
+
+    def record(_conn, _cursor, statement, _parameters, _context, _executemany):
+        statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        empty = await client.get(
+            API,
+            headers=OWNER,
+            params={"q": str(call.id), "offset": 100, "limit": 5},
+        )
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", record)
+    assert empty.status_code == 200, empty.text
+    data = empty.json()
+    assert data["items"] == []
+    assert data["next_offset"] is None
+    assert data["totals"] == {
+        "calls": 1,
+        "completed": 0,
+        "duration_ms": None,
+        "playable_recordings": 0,
+    }
+    assert len(statements) == 1, statements
+    # The organization filter narrows an authorized owner; it never widens scope.
+    hidden = await client.get(
+        API,
+        headers=OTHER,
+        params={"q": str(call.id), "organization_id": DEMO_ORGANIZATION},
+    )
+    assert hidden.json()["items"] == []
+    assert hidden.json()["totals"]["calls"] == 0
+
+
+@pytest.mark.postgres
+@pytest.mark.asyncio
 async def test_stale_conversations_are_marked_incomplete(
     app: FastAPI, client: httpx.AsyncClient
 ) -> None:
     call = await start(app, age=timedelta(hours=3))
+    before = await client.get(f"{API}/{call.id}", headers=OWNER)
+    assert before.json()["status"] == "started"
+    assert await reconcile_stale_once(app.state.sessions)
     details = await client.get(f"{API}/{call.id}", headers=OWNER)
     assert details.status_code == 200, details.text
     data = details.json()
