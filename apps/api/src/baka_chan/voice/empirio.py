@@ -539,7 +539,9 @@ class EmpirioRealtime:
                 )
 
     async def _send(self, payload: Mapping[str, object]) -> None:
+        started = monotonic()
         async with self._write_lock:
+            locked_at = monotonic()
             try:
                 await _send(self._socket, payload)
             except TimeoutError:
@@ -551,6 +553,18 @@ class EmpirioRealtime:
                     "provider_disconnected",
                     "Voice provider connection was interrupted.",
                 ) from None
+            finally:
+                total_ms = (monotonic() - started) * 1000
+                if total_ms >= 250:
+                    # Separate waiting for the shared writer from the socket
+                    # write itself so congestion has one identifiable cause.
+                    (self._log or structlog.get_logger()).warning(
+                        "voice.provider_write_slow",
+                        type=payload.get("type"),
+                        lock_wait_ms=round((locked_at - started) * 1000),
+                        send_ms=round((monotonic() - locked_at) * 1000),
+                        total_ms=round(total_ms),
+                    )
 
     async def audio(self, pcm: bytes) -> None:
         await self._send(
