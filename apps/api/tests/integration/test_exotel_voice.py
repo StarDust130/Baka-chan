@@ -11,6 +11,7 @@ from pydantic import SecretStr
 
 from baka_chan.api.routes import exotel_transport, exotel_voice
 from baka_chan.api.routes.exotel_transport import PcmDownsampler
+from baka_chan.voice.conversation import FAREWELL_ACK_GRACE_SECONDS
 from baka_chan.voice.protocol import (
     InputAudio,
     PlaybackDrained,
@@ -75,6 +76,31 @@ def test_admission_rejects_before_provider(client, app, monkeypatch):
         with client.websocket_connect(PATH, headers=AUTH) as ws:
             start(ws, rate=rate, account=account)
             assert ws.receive()["code"] == 1008
+
+
+def test_phone_session_budget_matches_the_exotel_duration(client, app, monkeypatch):
+    app.state.settings.exotel_max_call_duration_seconds = 120
+    seen: dict[str, object] = {}
+
+    async def fake(transport, engine, definition, settings):
+        seen["limit"] = definition.max_session_seconds
+        seen["remaining"] = engine.seconds_remaining
+        seen["channel"] = engine.channel
+        await transport.notify("ready")
+
+    monkeypatch.setattr(exotel_voice, "run_voice", fake)
+    with client.websocket_connect(PATH, headers=AUTH) as ws:
+        start(ws)
+        assert ws.receive()["code"] == 1000
+    assert seen["channel"] == "phone"
+    limit = cast(int, seen["limit"])
+    remaining = cast(float, seen["remaining"])
+    # The farewell is requested inside the session budget, and the bounded
+    # playback acknowledgement must still fit before the outer Exotel timeout.
+    assert limit <= 120 - FAREWELL_ACK_GRACE_SECONDS - 1
+    assert remaining <= float(limit)
+    assert remaining > float(limit) - 3
+    assert limit + FAREWELL_ACK_GRACE_SECONDS < 120
 
 
 def test_bidirectional_audio_clear_and_terminal_receipt(client, monkeypatch):
