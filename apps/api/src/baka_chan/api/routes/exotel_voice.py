@@ -19,6 +19,7 @@ from baka_chan.api.routes.voice import aangan_session
 from baka_chan.persistence.conversations import ConversationStart, create_conversation
 from baka_chan.persistence.models import ConversationRecord as Record
 from baka_chan.voice.capture import ConversationCapture
+from baka_chan.voice.conversation import FAREWELL_ACK_GRACE_SECONDS
 from baka_chan.voice.empirio import run_voice
 from baka_chan.voice.protocol import TransportClosed, VoiceError
 
@@ -73,19 +74,37 @@ async def serve_exotel(socket: WebSocket, *, consent_branch: bool) -> None:
             try:
                 async with asyncio.timeout(settings.exotel_max_call_duration_seconds):
                     await socket.accept()
+                    accepted_at = monotonic()
                     async with asyncio.timeout(5):
                         transport = await admit_stream(
                             socket, account.get_secret_value()
                         )
                     admitted_at = datetime.now(UTC)
+                    admitted_mono = monotonic()
                     transport.start_ingress()
+                    # Keep one deadline budget for the whole telephone call.
+                    # Admission, persistence and provider setup all draw from
+                    # the same configured Exotel duration. The farewell is
+                    # requested DEMO_FAREWELL_SECONDS before this budget ends,
+                    # so reserve the bounded playback-ack grace as well; the
+                    # outer Exotel timeout must outlast the goodbye.
+                    budget_seconds = max(
+                        1,
+                        settings.exotel_max_call_duration_seconds
+                        - int(monotonic() - started)
+                        - FAREWELL_ACK_GRACE_SECONDS
+                        - 1,
+                    )
                     engine, snapshot = aangan_session(
                         organization or "exotel-aangan-demo",
                         "hinglish",
                         demo=True,
                         channel="phone",
+                        max_session_seconds=budget_seconds,
                     )
                     definition = snapshot.definition
+                    session_created_at = monotonic()
+                    persisted_at = session_created_at
                     if owner and organization:
                         if sessions is None:
                             raise VoiceError(
@@ -118,6 +137,7 @@ async def serve_exotel(socket: WebSocket, *, consent_branch: bool) -> None:
                             if not await create_conversation(db, admission):
                                 raise InvalidStream("duplicate_call")
                             await db.commit()
+                        persisted_at = monotonic()
                         capture = ConversationCapture(
                             sessions, admission, state.logger, settings
                         )
@@ -127,6 +147,15 @@ async def serve_exotel(socket: WebSocket, *, consent_branch: bool) -> None:
                         sample_rate=16000,
                         encoding="pcm16le",
                         recording_consent="ivr_branch" if consent_branch else "unknown",
+                        socket_accept_ms=round((accepted_at - started) * 1000),
+                        stream_admission_ms=round((admitted_mono - accepted_at) * 1000),
+                        session_setup_ms=round(
+                            (session_created_at - admitted_mono) * 1000
+                        ),
+                        persistence_ms=round(
+                            (persisted_at - session_created_at) * 1000
+                        ),
+                        session_budget_seconds=budget_seconds,
                     )
                     startup_task = transport.startup_task
                     assert startup_task is not None
