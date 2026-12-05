@@ -76,3 +76,11 @@ Clerk accounts may have no usable display name, and the Clerk user lookup may fa
 # Demo call admission clarification (2026-12-04)
 
 The owner requested Clerk sign-in before starting the Aangan demo call, while keeping the demo page public. This differs from the original anonymous-call requirement, which remains recorded in the PRD. The existing authenticated demo route verifies the user before connecting to the provider and binds the session to that user; this does not change the planned public share-link policy for other demos.
+
+## Read-path and connection efficiency (2026-12-05)
+
+Apply statement and lock timeouts once per physical connection with `set_config` after connect, keep bounded pool recycling, and pre-ping only connections idle beyond 30 seconds. The hosted Supabase Session Pooler was measured to ignore startup-packet `options` and reset session settings when the client disconnects, so startup options alone are not reliable. Commit the settings before checkout; this keeps timeout guarantees while removing an unconditional round trip from warm requests. If immediate recovery from a recently killed connection is required, set `DB_PRE_PING_IDLE_SECONDS=0` and accept a checkout round trip.
+
+Stale conversation reconciliation is lifecycle work, not read work. GET endpoints must not mutate rows; a bounded periodic task closes stale sessions and browser recordings, with a short bounded pass at startup. Scoped Exotel recovery may still reconcile the conversation it is importing.
+
+List and overview endpoints may combine independent aggregates into one statement when the response contract, ordering and empty-page behavior remain exact. Analytics may project only metrics consumed by the UI. Cache dashboard resources by user, organization, session, API base and path; serve cached data immediately, revalidate stale entries, deduplicate concurrent requests, and clear cached data when access is lost. A manual refresh forces one request per revision; record the attempted key, revision, TTL and invalidation generation so a refresh cannot loop. Never cache signed recording URLs.
