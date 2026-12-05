@@ -230,6 +230,21 @@ async def propose_tool(
     return provider.results[-1][1]
 
 
+def test_phone_session_uses_the_configured_deadline_budget() -> None:
+    from baka_chan.api.routes.voice import aangan_session
+
+    engine, snapshot = aangan_session(
+        "org-phone",
+        "hinglish",
+        demo=True,
+        channel="phone",
+        max_session_seconds=123,
+    )
+    assert snapshot.definition.max_session_seconds == 123
+    assert engine.channel == "phone"
+    assert 122 <= engine.seconds_remaining <= 123
+
+
 def test_voice_prompt_keeps_stage_in_dynamic_context() -> None:
     definition = lap_definition("hi-Latn")
     instructions = voice_instructions(definition, definition.allowed_tools)
@@ -1360,6 +1375,83 @@ async def test_demo_expiry_warns_and_drains_farewell(
 
 
 @pytest.mark.asyncio
+async def test_phone_deadline_requests_farewell_and_waits_for_playback_receipt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from baka_chan.voice import conversation
+
+    monkeypatch.setattr(conversation, "DEMO_WARNING_SECONDS", 299.9)
+    monkeypatch.setattr(conversation, "DEMO_FAREWELL_SECONDS", 299.8)
+    engine, provider, browser, task = await start(channel="phone")
+    try:
+        await complete_opening(provider, browser)
+        warning = await browser.expect("notice")
+        assert isinstance(warning, dict) and warning["code"] == "demo_time_remaining"
+        ending = await browser.expect("notice")
+        assert isinstance(ending, dict) and ending["code"] == "demo_ending"
+        await wait_until(lambda: len(provider.create_requests) == 2)
+        assert "call time is almost over" in str(
+            provider.create_requests[-1]["instructions"]
+        )
+        assert engine.end_reason == "timeout"
+        provider.emit(
+            ResponseStarted("farewell"),
+            AudioFrame("farewell", b"\x06\x00" * 2400),
+        )
+        assert await browser.expect("audio")
+        provider.emit(ResponseDone("farewell", True, {"total_tokens": 2}))
+        finished = await browser.expect("output_finished")
+        assert isinstance(finished, dict) and finished["playback_id"] == 2
+        assert not task.done()
+        browser.input.put_nowait(
+            {
+                "type": "websocket.receive",
+                "text": json.dumps(
+                    {"type": "playback_drained", "id": finished["playback_id"]}
+                ),
+            }
+        )
+        ended = await browser.expect("ended")
+        assert isinstance(ended, dict) and ended["reason"] == "timeout"
+        await asyncio.wait_for(task, 3)
+    finally:
+        if not task.done():
+            await stop(task)
+
+
+@pytest.mark.asyncio
+async def test_phone_farewell_without_receipt_is_bounded_and_unconfirmed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from baka_chan.voice import conversation
+
+    monkeypatch.setattr(conversation, "DEMO_WARNING_SECONDS", 299.9)
+    monkeypatch.setattr(conversation, "DEMO_FAREWELL_SECONDS", 299.8)
+    monkeypatch.setattr(conversation, "FAREWELL_ACK_GRACE_SECONDS", 0.05)
+    _, provider, browser, task = await start(channel="phone")
+    try:
+        await complete_opening(provider, browser)
+        await browser.expect("notice")
+        await browser.expect("notice")
+        await wait_until(lambda: len(provider.create_requests) == 2)
+        provider.emit(
+            ResponseStarted("farewell"),
+            AudioFrame("farewell", b"\x06\x00" * 2400),
+            ResponseDone("farewell", True, {"total_tokens": 2}),
+        )
+        assert await browser.expect("audio")
+        notice = await browser.expect("notice")
+        assert isinstance(notice, dict)
+        assert notice["code"] == "closing_audio_unconfirmed"
+        ended = await browser.expect("ended")
+        assert isinstance(ended, dict) and ended["reason"] == "timeout"
+        await asyncio.wait_for(task, 3)
+    finally:
+        if not task.done():
+            await stop(task)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("disconnect", [True, False])
 async def test_provider_failures_are_distinct_from_session_expiry(
     disconnect: bool,
@@ -1844,6 +1936,97 @@ async def test_disqualification_continuation_uses_validated_result() -> None:
 
 
 @pytest.mark.asyncio
+async def test_input_backlog_is_batched_in_order_and_never_replayed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, provider, browser, task = await start()
+    release = asyncio.Event()
+    write_started = asyncio.Event()
+    calls: list[bytes] = []
+    original = provider.audio
+
+    async def slow(pcm: bytes) -> None:
+        calls.append(pcm)
+        if len(calls) == 1:
+            write_started.set()
+            await release.wait()
+        await original(pcm)
+
+    monkeypatch.setattr(provider, "audio", slow)
+    frames = [bytes([index]) * 640 for index in range(1, 9)]
+    try:
+        for frame in frames:
+            browser.audio(frame)
+        async with asyncio.timeout(2):
+            await write_started.wait()
+        # Let the receiver enqueue the rest of the burst while the first write
+        # is still blocked, then verify the coalesced writes preserve order.
+        await asyncio.sleep(0.02)
+        release.set()
+        await wait_until(
+            lambda: sum(len(call) for call in calls) == sum(map(len, frames))
+        )
+        assert b"".join(calls) == b"".join(frames)
+        assert len(calls) < len(frames)
+        assert max(len(call) for call in calls) <= (conversation_batch_limit())
+        assert not task.done()
+    finally:
+        release.set()
+        await stop(task)
+
+
+def conversation_batch_limit() -> int:
+    from baka_chan.voice import conversation
+
+    return conversation.MAX_INPUT_BATCH_BYTES + conversation.MAX_INPUT_FRAME
+
+
+@pytest.mark.asyncio
+async def test_temporary_slow_provider_writes_recover_without_disconnect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, provider, browser, task = await start()
+    original = provider.audio
+    calls: list[bytes] = []
+
+    async def slow(pcm: bytes) -> None:
+        calls.append(pcm)
+        await asyncio.sleep(0.02)
+        await original(pcm)
+
+    monkeypatch.setattr(provider, "audio", slow)
+    frames = [bytes([index % 251]) * 640 for index in range(1, 31)]
+    try:
+        for frame in frames:
+            browser.audio(frame)
+        await wait_until(
+            lambda: sum(len(call) for call in calls) == sum(map(len, frames)),
+            timeout=2,
+        )
+        assert b"".join(calls) == b"".join(frames)
+        assert len(calls) < len(frames)
+        assert not task.done()
+    finally:
+        await stop(task)
+
+
+@pytest.mark.asyncio
+async def test_sustained_input_write_failure_terminates_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, provider, browser, task = await start()
+
+    async def broken(_pcm: bytes) -> None:
+        raise VoiceError("provider_timeout", "Voice provider did not respond in time.")
+
+    monkeypatch.setattr(provider, "audio", broken)
+    browser.audio(b"\x01\x00" * 320)
+    with pytest.raises(VoiceError) as error:
+        await asyncio.wait_for(task, 2)
+    assert error.value.code == "provider_timeout"
+
+
+@pytest.mark.asyncio
 async def test_audio_overflow_ends_with_explicit_backpressure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1919,15 +2102,21 @@ async def test_browser_telemetry_does_not_delay_tool_result_or_reply(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("channel", ["browser", "phone"])
 @pytest.mark.parametrize("stage", ["identify", "offer", "ask:loan_amount"])
-async def test_decline_ends_call_from_each_stage(stage: str) -> None:
-    engine, provider, browser, task = await start()
+async def test_decline_ends_call_from_each_stage(
+    stage: str, channel: Literal["browser", "phone"]
+) -> None:
+    engine, provider, browser, task = await start(channel=channel)
     try:
         engine._state = State(stage=stage)
         await complete_opening(provider, browser)
         provider.emit(
             SpeechStarted("caller"),
             SpeechStopped("caller"),
+            Transcript(
+                "caller", "No, I am not interested in this loan. Please stop.", True
+            ),
             ResponseStarted("decline"),
             ToolCall("decline", "end", "end_session", '{"reason":"declined"}'),
             ResponseDone("decline", True, {"total_tokens": 1}),
@@ -1943,6 +2132,109 @@ async def test_decline_ends_call_from_each_stage(stage: str) -> None:
         await browser.drain_playback()
         ended = cast(dict[str, object], await browser.expect("ended"))
         assert ended["outcome"] == "declined"
+    finally:
+        await stop(task)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stage", "tool", "arguments", "answer"),
+    [
+        (
+            "ask:ownership",
+            "end_session",
+            '{"reason":"declined"}',
+            "No, the property is not solely mine.",
+        ),
+        (
+            "ask:occupation",
+            "end_session",
+            '{"reason":"declined"}',
+            "No, I don't have a salaried job.",
+        ),
+        (
+            "ask:original_documents",
+            "end_session",
+            '{"reason":"declined"}',
+            "No, I do not have the original documents.",
+        ),
+        (
+            "offer",
+            "offer_response",
+            '{"answer":false}',
+            "No, the property is not solely mine.",
+        ),
+    ],
+)
+async def test_negative_screening_answer_does_not_decline(
+    stage: str, tool: str, arguments: str, answer: str
+) -> None:
+    engine, provider, browser, task = await start(channel="phone")
+    try:
+        engine._state = State(stage=stage)
+        await complete_opening(provider, browser)
+        provider.emit(
+            SpeechStarted("caller"),
+            SpeechStopped("caller"),
+            Transcript("caller", answer, True),
+            ResponseStarted("negative"),
+            ToolCall("negative", "close", tool, arguments),
+            ResponseDone("negative", True, {"total_tokens": 1}),
+        )
+        await wait_until(lambda: len(provider.results) == 1)
+        result = provider.results[-1][1]
+        assert result["accepted"] is False
+        assert result["code"] == "intent_unclear"
+        assert result["category"] == "clarification"
+        assert engine.state.outcome is None
+        assert engine.state.stage == stage
+        await wait_until(lambda: len(provider.create_requests) == 2)
+        assert provider.create_requests[-1]["tool_choice"] == "none"
+        assert "not applied" in str(provider.create_requests[-1]["instructions"])
+    finally:
+        await stop(task)
+
+
+@pytest.mark.asyncio
+async def test_missing_transcript_cannot_decline_the_loan() -> None:
+    engine, provider, browser, task = await start(channel="phone")
+    try:
+        await complete_opening(provider, browser)
+        provider.emit(
+            SpeechStarted("caller"),
+            SpeechStopped("caller"),
+            ResponseStarted("negative"),
+            ToolCall("negative", "close", "end_session", '{"reason":"declined"}'),
+            ResponseDone("negative", True, {"total_tokens": 1}),
+        )
+        await wait_until(lambda: len(provider.results) == 1)
+        result = provider.results[-1][1]
+        assert result["accepted"] is False
+        assert result["code"] == "intent_unclear"
+        assert engine.state.outcome is None
+        assert engine.end_reason is None
+    finally:
+        await stop(task)
+
+
+@pytest.mark.asyncio
+async def test_no_to_final_questions_allows_the_validated_handoff() -> None:
+    engine, provider, browser, task = await start()
+    try:
+        engine._state = State(stage="ready")
+        await complete_opening(provider, browser)
+        provider.emit(
+            SpeechStarted("caller"),
+            SpeechStopped("caller"),
+            Transcript("caller", "No, I have no further questions.", True),
+            ResponseStarted("handoff"),
+            ToolCall("handoff", "qualified", "handoff", "{}"),
+            ResponseDone("handoff", True, {"total_tokens": 1}),
+        )
+        await wait_until(lambda: len(provider.results) == 1)
+        assert provider.results[-1][1]["accepted"] is True
+        assert engine.state.outcome == "qualified"
+        assert engine.end_reason == "policy"
     finally:
         await stop(task)
 
