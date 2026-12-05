@@ -129,11 +129,14 @@ def _identifier(namespace: str, value: str) -> str:
 
 
 # A terminal refusal needs explicit evidence. A bare "no"/"नहीं" is read against
-# the pending screening question, never as a loan refusal by itself.
+# the question currently being asked, never as a loan refusal by itself. Generic
+# negatives such as "I don't want a callback" are deliberately not refusal
+# evidence; only a refused loan/offer/call or an explicit opt-out counts.
 _EXPLICIT_REFUSAL = re.compile(
     r"(?i)(?:"
-    r"not\s+interested|no\s+interest|don'?t\s+want|do\s+not\s+want|"
-    r"don'?t\s+need|do\s+not\s+need|not\s+looking|leave\s+it\s+there|"
+    r"not\s+interested|no\s+interest|"
+    r"(?:don'?t|do\s+not)\s+(?:want|need)\s+(?:the\s+|this\s+|a\s+|any\s+)?"
+    r"(?:loan|offer|demo|call)\b|"
     r"stop\s+calling|stop\s+the\s+call|end\s+the\s+call|hang\s+up|"
     r"remove\s+me|opt\s+out|good\s?bye|\bbye\b|"
     r"interest\s+nahi|interest\s+nahin|ruchi\s+nahi|ruchi\s+nahin|"
@@ -142,10 +145,55 @@ _EXPLICIT_REFUSAL = re.compile(
     r"कॉल\s+मत|बंद\s+कर"
     r")"
 )
+# Only a bare negative answering the offer or cap question is a valid decline.
+# The same word answering an eligibility question is not.
+_SHORT_NEGATIVE = re.compile(
+    r"(?i)^[\s.!।,]*(?:"
+    r"(?:no|nope|nah)(?:[\s,.!।]+(?:thanks|thank\s+you|not\s+really|ji))?|"
+    r"not\s+really|"
+    r"(?:नहीं|नही|ना|जी\s+नहीं|नहीं\s+जी)(?:[\s,.!।]+(?:धन्यवाद|जी))?"
+    r")[\s.!।,]*$"
+)
+_OFFER_STAGES = {"offer", "confirm_cap"}
 
 
 def explicit_refusal(text: str | None) -> bool:
     return bool(text and _EXPLICIT_REFUSAL.search(text))
+
+
+def short_negative(text: str | None) -> bool:
+    return bool(text and _SHORT_NEGATIVE.match(text))
+
+
+# Language changes are only made on an explicit request, never because the
+# caller used a word from another language.
+_ENGLISH_REQUEST = re.compile(
+    r"(?i)(?:"
+    r"\b(?:speak|talk|reply|answer|respond|continue|switch)\s+(?:to\s+me\s+)?"
+    r"(?:in\s+|to\s+)english\b|"
+    r"\benglish\s+(?:please|mein|me)\b|"
+    r"अंग्रेज़ी\s*(?:में|मे)|अंग्रेजी\s*(?:में|मे)|इंग्लिश\s*(?:में|मे)"
+    r")"
+)
+_HINDI_REQUEST = re.compile(
+    r"(?i)(?:"
+    r"\b(?:speak|talk|reply|answer|respond|continue|switch)\s+(?:to\s+me\s+)?"
+    r"(?:in\s+|to\s+)(?:hindi|hinglish)\b|"
+    r"\b(?:hindi|hinglish)\s+(?:please|mein|me)\b|"
+    r"हिंदी\s*(?:में|मे)|हिन्दी\s*(?:में|मे)"
+    r")"
+)
+
+
+def requested_language(text: str | None) -> str | None:
+    """Return an explicitly requested language, never a guessed one."""
+    if not text:
+        return None
+    if _HINDI_REQUEST.search(text):
+        return "hi"
+    if _ENGLISH_REQUEST.search(text):
+        return "en"
+    return None
 
 
 def unexpected_transcript_language(text: str, language: str | None) -> bool:
@@ -302,6 +350,14 @@ class Conversation:
         self.inbound = engine.channel == "phone"
         self.is_lap = definition.policy_key == "aangan-lap-v1"
         self.starts_in_hinglish = self.is_lap and definition.language == "hi-Latn"
+        # Explicit caller request only; cleared only by another explicit request.
+        self.language_preference: str | None = None
+        # The ready-stage explanation is injected once and then tracked by
+        # actual playback so it is neither repeated nor skipped silently.
+        self.final_explanation_attempts = 0
+        self.final_explanation_response: str | None = None
+        self.final_explanation_delivered = False
+        self.playback_receipt_response: str | None = None
         self.definition = definition
         self.realtime = realtime
         self.customer_name = engine.customer_name or DEMO_CUSTOMER
@@ -310,6 +366,7 @@ class Conversation:
             maxsize=MAX_INPUT_QUEUE_FRAMES
         )
         self.queued_input_bytes = 0
+        self.held_input: tuple[bytes, float] | None = None
         self.input_backlog_reported = False
         self.audio_output: asyncio.Queue[tuple[Response, AudioFrame | None]] = (
             asyncio.Queue(maxsize=MAX_QUEUED_AUDIO_CHUNKS)
@@ -439,8 +496,17 @@ class Conversation:
                         )
                         self.terminating = True
                         break
-                    if event.id == self.playback_receipt and self.silence_timer is None:
-                        self.silence_timer = self.spawn(self.wait_for_silence(event.id))
+                    if event.id == self.playback_receipt:
+                        if (
+                            self.playback_receipt_response
+                            == self.final_explanation_response
+                        ):
+                            # Only an acknowledged playback counts as heard.
+                            self.final_explanation_delivered = True
+                        if self.silence_timer is None:
+                            self.silence_timer = self.spawn(
+                                self.wait_for_silence(event.id)
+                            )
                     continue
                 if isinstance(event, SilenceElapsed):
                     await self.follow_up_on_silence(event.id)
@@ -582,6 +648,7 @@ class Conversation:
             self.audio_input.get_nowait()
             self.audio_input.task_done()
         self.queued_input_bytes = 0
+        self.held_input = None
         while not self.audio_output.empty():
             self.audio_output.get_nowait()
             self.audio_output.task_done()
@@ -677,25 +744,38 @@ class Conversation:
     async def forward_microphone(self) -> None:
         """One ordered upstream writer keeps channel controls responsive."""
         while True:
-            pcm, received_at = await self.audio_input.get()
+            if self.held_input is not None:
+                pcm, received_at = self.held_input
+                self.held_input = None
+            else:
+                pcm, received_at = await self.audio_input.get()
             frames = 1
             batch = [pcm]
             size = len(pcm)
             newest_at = received_at
-            # Drain only audio that is already waiting. Normal conversation has
-            # an empty queue and stays a single immediate write; a mobile burst
-            # or a slow provider write is coalesced into one bounded append.
-            while frames < MAX_INPUT_BATCH_FRAMES and size < MAX_INPUT_BATCH_BYTES:
-                try:
-                    next_pcm, next_at = self.audio_input.get_nowait()
-                except asyncio.QueueEmpty:
-                    break
-                batch.append(next_pcm)
-                frames += 1
-                size += len(next_pcm)
-                newest_at = next_at
-            if frames > 1:
-                pcm = b"".join(batch)
+            # Telephone bursts are coalesced because Exotel frames are small and
+            # a provider write can be temporarily slow. The browser keeps its
+            # existing one-frame-per-write streaming. Only frames already
+            # waiting are drained, so normal conversation adds no latency.
+            if self.inbound:
+                while frames < MAX_INPUT_BATCH_FRAMES:
+                    if size >= MAX_INPUT_BATCH_BYTES:
+                        break
+                    try:
+                        next_pcm, next_at = self.audio_input.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
+                    if size + len(next_pcm) > MAX_INPUT_BATCH_BYTES:
+                        # Keep this frame for the next write rather than
+                        # exceeding the limit or dropping audio.
+                        self.held_input = (next_pcm, next_at)
+                        break
+                    batch.append(next_pcm)
+                    frames += 1
+                    size += len(next_pcm)
+                    newest_at = next_at
+                if frames > 1:
+                    pcm = b"".join(batch)
             try:
                 if (
                     self.terminating
@@ -926,8 +1006,10 @@ class Conversation:
             return
         self.farewell_requested = True
         self.expected_manual.append(ManualResponse("none", "farewell"))
+        farewell = TELEPHONE_FAREWELL if self.inbound else DEMO_FAREWELL
+        language = self.language_guidance()
         await self.realtime.create_response(
-            instructions=TELEPHONE_FAREWELL if self.inbound else DEMO_FAREWELL,
+            instructions=f"{farewell} {language}".strip() if language else farewell,
             tool_choice="none",
         )
 
@@ -1068,15 +1150,12 @@ class Conversation:
         if turn is not None:
             turn.transcript_seen = True
             turn.transcript = event.text
-        elif (
-            self.current_turn is not None
-            and not self.speech_active
-            and self.current_turn.stopped_at is not None
-        ):
-            # Provider transcript item IDs can differ from the VAD item that
-            # opened the turn. Attach the completed answer to the current turn
-            # so a late transcript can still support a terminal decision.
-            self.current_turn.transcript = event.text
+        # A transcript whose item does not match a VAD turn is not evidence for
+        # any turn. It still reaches the model as conversation context, but it
+        # can never authorize or block a terminal action.
+        self.language_preference = (
+            requested_language(event.text) or self.language_preference
+        )
         self.engine.context.remember("customer", event.text[:1024])
         await self.emit(
             "transcript",
@@ -1114,6 +1193,8 @@ class Conversation:
             terminal=manual is not None and manual.origin == "terminal_continuation",
         )
         self.responses[event.id] = response
+        if response.origin == "final_questions":
+            self.final_explanation_response = event.id
         if response.origin == "terminal_continuation" and not response.stale:
             self.terminal_generation_progress_at = monotonic()
         self.active_responses.add(event.id)
@@ -1574,6 +1655,7 @@ class Conversation:
             ):
                 self.playback_sequence += 1
                 self.playback_receipt = self.playback_sequence
+                self.playback_receipt_response = response.id
                 receipt = self.playback_receipt
                 if self.capture is not None:
                     self.capture_receipt = (
@@ -1658,6 +1740,9 @@ class Conversation:
             await self.fail_audio()
             return
         turn.recovered_empty_reply = True
+        if self.demo_final_questions_due(turn):
+            await self.request_final_questions(response)
+            return
         await self.create_follow_up(
             response,
             tool_choice=(
@@ -1668,12 +1753,8 @@ class Conversation:
                 else "none"
             ),
             instructions=self.state_continuation(
-                LAP_FINAL_QUESTIONS
-                if self.demo_final_questions_due(turn)
-                else (
-                    "Continue from the latest caller answer and any returned tool results. "
-                    "Do not repeat a tool operation already submitted for this answer."
-                )
+                "Continue from the latest caller answer and any returned tool results. "
+                "Do not repeat a tool operation already submitted for this answer."
             ),
         )
 
@@ -1784,12 +1865,7 @@ class Conversation:
             return
         assert turn is not None
         if self.demo_final_questions_due(turn):
-            await self.create_follow_up(
-                response,
-                tool_choice="none",
-                origin="tool_continuation",
-                instructions=self.state_continuation(LAP_FINAL_QUESTIONS),
-            )
+            await self.request_final_questions(response)
             return
         turn.tool_rounds += 1
         results = [run.result for run in response.tools if run.result is not None]
@@ -2005,12 +2081,38 @@ class Conversation:
             instructions=self.state_continuation(guidance) if guidance else None,
         )
 
+    async def request_final_questions(self, response: Response) -> None:
+        """Ask the ready-stage explanation at most twice per session."""
+        self.final_explanation_attempts += 1
+        self.final_explanation_response = None
+        await self.create_follow_up(
+            response,
+            tool_choice="none",
+            origin="final_questions",
+            instructions=self.state_continuation(LAP_FINAL_QUESTIONS),
+        )
+
     def demo_final_questions_due(self, turn: Turn) -> bool:
         return (
             (self.public_demo or self.inbound)
             and self.is_lap
             and turn.stage != "ready"
             and self.engine.state.stage == "ready"
+            and not self.final_explanation_delivered
+            and self.final_explanation_attempts < 2
+        )
+
+    def final_questions_undelivered(self) -> bool:
+        """A telephone handoff waits once for the explanation to be heard."""
+        return (
+            self.inbound
+            and self.is_lap
+            and self.engine.state.stage == "ready"
+            and self.engine.state.outcome is None
+            and self.engine.end_reason is None
+            and self.final_explanation_attempts > 0
+            and not self.final_explanation_delivered
+            and self.final_explanation_attempts < 2
         )
 
     def state_continuation(self, guidance: str = "") -> str:
@@ -2039,16 +2141,41 @@ class Conversation:
         return (
             f"{guidance} Validated stage: {state.stage}. Revision: {state.revision}. "
             f"Confirmed fields: {confirmed}. Validated outcome: {state.outcome or 'pending'}. "
-            f"{next_step} Address the latest caller intent and keep the established language. "
-            "Never ask again for a confirmed field or restart the assessment."
-            + (
+            f"{next_step} Address the latest caller intent and keep the established "
+            "language. Never ask again for a confirmed field or restart the assessment."
+            + self.language_guidance()
+            + self.final_explanation_guidance()
+        ).strip()
+
+    def language_guidance(self) -> str:
+        """State the session language so every continuation keeps it."""
+        if self.language_preference == "en":
+            return (
+                " The caller explicitly requested English in this session. Respond only "
+                "in English, including clarifications, tool continuations and the "
+                "farewell, until they explicitly change it."
+            )
+        if self.language_preference == "hi":
+            return (
+                " The caller explicitly requested Hindi in this session. Keep natural "
+                "Indian Hinglish with Hindi in Devanagari, respectful आप and feminine "
+                "grammar for Asha until they explicitly change it."
+            )
+        if self.starts_in_hinglish:
+            return (
                 " Unless the caller explicitly requested another language, keep natural "
                 "Indian Hinglish with Hindi in Devanagari, respectful आप and feminine "
                 "grammar for Asha."
-                if self.starts_in_hinglish
-                else ""
             )
-        ).strip()
+        return ""
+
+    def final_explanation_guidance(self) -> str:
+        if not self.final_explanation_delivered:
+            return ""
+        return (
+            " The preliminary eligibility explanation has already been delivered; do "
+            "not repeat it or ask the same final question again."
+        )
 
     def can_follow_up(self, response: Response) -> bool:
         return (
@@ -2079,7 +2206,11 @@ class Conversation:
             else None
         )
         if busy:
-            if origin in {"tool_continuation", "terminal_continuation"}:
+            if origin in {
+                "tool_continuation",
+                "terminal_continuation",
+                "final_questions",
+            }:
                 self.deferred_reply = (response, tool_choice, instructions, origin)
                 self.expect_reply_progress()
                 self.log.info(
@@ -2259,7 +2390,7 @@ class Conversation:
     def terminal_intent_rejection(
         self, name: str, arguments: dict[str, object], turn: Turn
     ) -> str | None:
-        """Gate a telephone decline on explicit refusal evidence."""
+        """Gate a telephone decline on evidence from this caller turn."""
         if self.definition.policy_key != "aangan-lap-v1" or not self.inbound:
             return None
         negative = (
@@ -2270,7 +2401,16 @@ class Conversation:
         )
         if not negative:
             return None
-        return None if explicit_refusal(turn.transcript) else "intent_unclear"
+        transcript = turn.transcript
+        # Opt-outs and loan/offer refusals count at every stage.
+        if explicit_refusal(transcript):
+            return None
+        # A bare "no" is a valid decline only while the offer or cap is the
+        # question actually being answered; answering a screening question
+        # with it is information, not a refusal.
+        if turn.stage in _OFFER_STAGES and short_negative(transcript):
+            return None
+        return "intent_unclear"
 
     async def apply_tool(self, run: ToolRun, turn: Turn, started: float) -> None:
         name = run.name
@@ -2300,6 +2440,22 @@ class Conversation:
             await self.send_tool_result(
                 run,
                 self.tool_payload(name, None, "wrong_question", LAP_FINAL_QUESTIONS),
+                started,
+            )
+            return
+        if name == "handoff" and self.final_questions_undelivered():
+            # The caller interrupted or never heard the ready-stage explanation.
+            # Re-offer it once; a second undelivered attempt allows the handoff.
+            self.final_explanation_attempts += 1
+            await self.send_tool_result(
+                run,
+                self.tool_payload(
+                    name,
+                    None,
+                    "wrong_question",
+                    "The preliminary eligibility explanation was not delivered. "
+                    + LAP_FINAL_QUESTIONS,
+                ),
                 started,
             )
             return
