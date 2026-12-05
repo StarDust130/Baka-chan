@@ -27,7 +27,7 @@ export async function loadHomeActivity(
       signal,
     );
 
-  const [agents, calls] = await Promise.all([
+  const [agents, calls, demos] = await Promise.all([
     orgId
       ? fetch(`${base}/api/v1/agents/overview`, {
           headers: { Authorization: `Bearer ${token}` },
@@ -40,14 +40,13 @@ export async function loadHomeActivity(
           .catch(() => null)
       : null,
     history("?limit=4").catch(() => null),
+    history(
+      `?organization_id=${encodeURIComponent(DEMO_ORGANIZATION)}&limit=25`,
+    ).catch(() => null),
   ]);
 
   const isDemo = (call: ConversationPage["items"][number]) =>
     call.organization_id === DEMO_ORGANIZATION && call.ended_at !== null;
-  let demo = calls?.items.find(isDemo) ?? null;
-  if (!demo && calls?.next_offset != null) {
-    const matches = await history("?q=Asha&limit=25").catch(() => null);
-    demo = matches?.items.find(isDemo) ?? null;
-  }
+  const demo = calls?.items.find(isDemo) ?? demos?.items.find(isDemo) ?? null;
   return { agents, calls, demo };
 }
