@@ -64,6 +64,9 @@ async function demoFixture() {
     "../conversations/conversation-api": "features/dashboard/conversations/conversation-api.ts",
     "./recording-review": "features/dashboard/conversations/recording-review.tsx",
     "./conversation-api": "features/dashboard/conversations/conversation-api.ts",
+    "./conversations/conversation-api": "features/dashboard/conversations/conversation-api.ts",
+    "../resource-cache": "features/dashboard/resource-cache.ts",
+    "./resource-cache": "features/dashboard/resource-cache.ts",
     "../../app/voice-connection": "app/voice-connection.ts",
     "./call-recording": "app/call-recording.ts",
   };
@@ -180,6 +183,31 @@ async function demoFixture() {
       const { AnalyticsDashboard } = require("./analytics-dashboard");
       window.fixtureIdentity = { userId: "owner", isSignedIn: true, orgId: null };
       root.render(createElement(AnalyticsDashboard, { apiBase: location.origin }));
+    } else if (location.pathname === "/cache-fixture") {
+      const { invalidateResources, useCachedResource } = require("./resource-cache");
+      window.cacheLoads = [];
+      window.invalidateCache = invalidateResources;
+      function Probe({ probeId, resourceKey, ttlMs = 15000, revision = 0, delay = 0, retainData = false }) {
+        const { data, pending } = useCachedResource(
+          resourceKey,
+          async () => {
+            window.cacheLoads.push({ id: probeId, key: resourceKey });
+            if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+            return { id: probeId, value: probeId + ":" + window.cacheLoads.length };
+          },
+          { ttlMs, revision, retainData },
+        );
+        return createElement("div", {
+          "data-probe": probeId,
+          "data-key": resourceKey,
+          "data-pending": String(pending),
+          "data-value": data ? data.value : "",
+        }, data ? data.value : "");
+      }
+      window.renderCache = (probes) => root.render(createElement("div", null,
+        probes.map((probe) => createElement(Probe, { key: probe.probeId, ...probe }))
+      ));
+      window.renderCache([]);
     } else if (location.pathname === "/recording-review") {
       const { RecordingPlayer, TranscriptPanel, useRecordingReview } = require("./recording-review");
       const getToken = async () => "fixture-owner-token";
@@ -309,6 +337,8 @@ before(async () => {
           ? `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Conversation logs test</title><link rel="stylesheet" href="/conversation-logs.css"><link rel="stylesheet" href="/recording-review.css"><div id="fixture"></div><script defer src="/fixture.js"></script>`
           : request.url === "/recording-review"
           ? `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Recording review test</title><link rel="stylesheet" href="/recording-review.css"><div id="fixture"></div><script defer src="/fixture.js"></script>`
+          : request.url.startsWith("/cache-fixture")
+          ? '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><div id="fixture"></div><script defer src="/fixture.js"></script>'
           : request.url.split("?")[0] === "/demo/loan-agent" || request.url.startsWith("/analytics-review")
             ? `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Aangan Loan Assistant test</title><link rel="stylesheet" href="${request.url.startsWith("/analytics-review") ? "/analytics.css" : "/demo.css"}"><div id="fixture"></div><script defer src="/fixture.js"></script>`
             : "<!doctype html><title>Voice worklet test</title>",
@@ -1774,6 +1804,168 @@ test("shows measured analytics and keeps historical turn times unavailable", asy
   assert.equal(await page.getByRole("link", { name: "Open voice demo" }).getAttribute("href"), "/demo/loan-agent");
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});
+
+test("dedupes, caches, expires and invalidates dashboard resources", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.goto(`${origin}/cache-fixture`);
+    const loads = () =>
+      page.evaluate(() => window.cacheLoads.map(({ id, key }) => `${id}:${key}`));
+    const waitForLoads = (count) =>
+      until(async () => (await loads()).length >= count);
+
+    await page.evaluate(() =>
+      window.renderCache([
+        { probeId: "a", resourceKey: "cache:shared", delay: 80 },
+        { probeId: "b", resourceKey: "cache:shared", delay: 80 },
+      ]),
+    );
+    await page
+      .locator('[data-probe="a"][data-value]:not([data-value=""])')
+      .waitFor();
+    await page
+      .locator('[data-probe="b"][data-value]:not([data-value=""])')
+      .waitFor();
+    assert.equal((await loads()).length, 1, "concurrent reads share a request");
+
+    await page.evaluate(() => window.renderCache([]));
+    await page.evaluate(() =>
+      window.renderCache([
+        { probeId: "a", resourceKey: "cache:shared", delay: 80 },
+      ]),
+    );
+    assert.notEqual(
+      await page.locator('[data-probe="a"]').getAttribute("data-value"),
+      "",
+      "a warm cache renders before the effect runs",
+    );
+    assert.equal((await loads()).length, 1, "a warm cache avoids a request");
+
+    await page.evaluate(() =>
+      window.renderCache([
+        {
+          probeId: "a",
+          resourceKey: "cache:shared",
+          delay: 10,
+          revision: 1,
+        },
+      ]),
+    );
+    await waitForLoads(2);
+    const refreshed = await page
+      .locator('[data-probe="a"]')
+      .getAttribute("data-value");
+    assert.notEqual(refreshed, "");
+
+    await page.evaluate(() => window.invalidateCache("cache:shared"));
+    await waitForLoads(3);
+    await page
+      .locator('[data-probe="a"][data-value]:not([data-value=""])')
+      .waitFor();
+
+    await page.evaluate(() =>
+      window.renderCache([
+        { probeId: "ttl", resourceKey: "cache:ttl", ttlMs: 20 },
+        { probeId: "left", resourceKey: "cache:scope:left", delay: 20 },
+        { probeId: "right", resourceKey: "cache:scope:right", delay: 20 },
+      ]),
+    );
+    await page
+      .locator('[data-probe="ttl"][data-value]:not([data-value=""])')
+      .waitFor();
+    await page.evaluate(() => window.renderCache([]));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const beforeExpiry = (await loads()).length;
+    await page.evaluate(() =>
+      window.renderCache([
+        { probeId: "ttl", resourceKey: "cache:ttl", ttlMs: 20, delay: 100 },
+      ]),
+    );
+    assert.notEqual(
+      await page.locator('[data-probe="ttl"]').getAttribute("data-value"),
+      "",
+      "an expired entry still renders from cache",
+    );
+    await waitForLoads(beforeExpiry + 1);
+    await page
+      .locator('[data-probe="ttl"][data-value]:not([data-value=""])')
+      .waitFor();
+    const scopes = await loads();
+    assert.ok(
+      scopes.includes("left:cache:scope:left") &&
+        scopes.includes("right:cache:scope:right"),
+      "scoped keys do not share cached data",
+    );
+
+    await page.evaluate(() =>
+      window.renderCache([
+        { probeId: "race", resourceKey: "cache:race", delay: 160 },
+      ]),
+    );
+    await until(async () => (await loads()).some((key) => key.startsWith("race:")));
+    await page.evaluate(() =>
+      window.renderCache([
+        {
+          probeId: "race",
+          resourceKey: "cache:race",
+          delay: 10,
+          revision: 1,
+        },
+      ]),
+    );
+    await page
+      .locator('[data-probe="race"][data-value]:not([data-value=""])')
+      .waitFor();
+    const raced = await page
+      .locator('[data-probe="race"]')
+      .getAttribute("data-value");
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    assert.equal(
+      await page.locator('[data-probe="race"]').getAttribute("data-value"),
+      raced,
+      "a stale response cannot replace a newer one",
+    );
+  } finally {
+    await page.close();
+  }
+});
+
+test("a forced resource refresh runs once instead of looping", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.goto(`${origin}/cache-fixture`);
+    const loads = () =>
+      page.evaluate(() => window.cacheLoads.map(({ id, key }) => `${id}:${key}`));
+    await page.evaluate(() =>
+      window.renderCache([
+        { probeId: "refresh", resourceKey: "cache:refresh", delay: 10 },
+      ]),
+    );
+    await until(async () => (await loads()).length === 1);
+    await page
+      .locator('[data-probe="refresh"][data-value]:not([data-value=""])')
+      .waitFor();
+    await page.evaluate(() =>
+      window.renderCache([
+        {
+          probeId: "refresh",
+          resourceKey: "cache:refresh",
+          delay: 10,
+          revision: 1,
+        },
+      ]),
+    );
+    await until(async () => (await loads()).length === 2);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.equal(
+      (await loads()).length,
+      2,
+      "one manual refresh must not trigger a request loop",
+    );
+  } finally {
+    await page.close();
+  }
 });
 
 test("identifies history and analytics endpoint 404s as API failures", async (t) => {
