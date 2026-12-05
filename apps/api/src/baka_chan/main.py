@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from starlette.exceptions import HTTPException
+from starlette.middleware.gzip import GZipMiddleware
 
 from baka_chan.api.dependencies import Organization, OrganizationAccess
 from baka_chan.api.errors import handle_failures, http_error, validation_error
@@ -26,6 +27,7 @@ from baka_chan.core.logging import make_logger
 from baka_chan.knowledge.files import MAX_FILE_BYTES
 from baka_chan.knowledge.retrieval import Embeddings
 from baka_chan.middleware.request_context import RequestContextMiddleware
+from baka_chan.persistence.conversations import reconcile_stale, reconcile_stale_once
 from baka_chan.persistence.database import make_engine
 from baka_chan.persistence.exotel_recordings import reconcile_recordings
 
@@ -46,6 +48,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if engine is not None
             else None
         )
+        reconciler = None
         importer = None
         try:
             try:
@@ -59,6 +62,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 component="lifespan",
                 environment=settings.app_env,
             )
+            if app.state.sessions is not None:
+                try:
+                    async with asyncio.timeout(5):
+                        await reconcile_stale_once(app.state.sessions)
+                except Exception as exc:
+                    logger.warning(
+                        "conversations.stale_reconcile_failed",
+                        error_type=type(exc).__name__,
+                    )
+                reconciler = asyncio.create_task(reconcile_stale(app.state.sessions))
             if (
                 app.state.sessions is not None
                 and settings.exotel_consent_stream_password is not None
@@ -68,9 +81,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
             yield
         finally:
-            if importer is not None:
-                importer.cancel()
-                await asyncio.gather(importer, return_exceptions=True)
+            for task in (reconciler, importer):
+                if task is not None:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
             if engine is not None:
                 await engine.dispose()
             logger.info("application.stopped", component="lifespan")
@@ -115,6 +129,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["Authorization", "Content-Type"],
         expose_headers=["X-Request-ID", "Server-Timing"],
     )
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(RequestContextMiddleware, logger=logger)
     api = APIRouter(prefix="/api/v1")
 
