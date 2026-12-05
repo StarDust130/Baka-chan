@@ -9,7 +9,7 @@ import {
   useUser,
 } from "@clerk/nextjs";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { ArrowUpRight } from "lucide-react";
 import {
   type AriaAttributes,
@@ -186,10 +186,16 @@ function NavigationLink({
   onNavigate?: () => void;
 }) {
   const Icon = item.icon;
+  const router = useRouter();
   const [focused, setFocused] = useState(false);
   const isActive =
     pathname === item.href ||
     (item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`));
+  const warmRoute = () => {
+    // Dashboard pages are dynamic. Prefetch on intent instead of prefetching
+    // every visible link, which would re-run auth and data loads up front.
+    if (!item.external && !item.comingSoon) router.prefetch(item.href);
+  };
 
   return (
     <AnimateIcon animateOnHover animateOnTap asChild>
@@ -211,12 +217,14 @@ function NavigationLink({
         }
         aria-current={isActive ? "page" : undefined}
         onPointerEnter={(event) => {
+          warmRoute();
           if (event.pointerType !== "touch") {
             onTooltipShow?.(event.currentTarget, item);
           }
         }}
         onPointerLeave={onTooltipHide}
         onFocus={(event) => {
+          warmRoute();
           setFocused(true);
           onTooltipShow?.(event.currentTarget, item);
         }}
