@@ -4,17 +4,18 @@ import { useAuth } from "@clerk/nextjs";
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowUpRight, CalendarDays, RefreshCw } from "lucide-react";
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import {
   DEMO_ORGANIZATION,
   loadAnalytics,
   type AnalyticsCall,
   type AnalyticsData,
 } from "./analytics-api";
+import { type GetToken } from "../conversations/conversation-api";
 import {
-  ConversationRequestError,
-  type GetToken,
-} from "../conversations/conversation-api";
+  resourceScope,
+  useCachedResource,
+} from "../resource-cache";
 
 const ranges = [7, 14, 30] as const;
 type Range = (typeof ranges)[number];
@@ -678,26 +679,43 @@ function Report({ data, bounds }: { data: AnalyticsData; bounds: Bounds }) {
   );
 }
 
-type Snapshot = { key: string; data: AnalyticsData; bounds: Bounds };
-type RequestFailure = { key: string; message: string };
-
 function Workspace({
   apiBase,
   getToken,
+  scope,
 }: {
   apiBase: string;
   getToken: GetToken;
+  scope: string;
 }) {
   const [{ bounds, revision }, setRequest] = useState(() => ({
     bounds: localRange(7),
     revision: 0,
   }));
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [failure, setFailure] = useState<RequestFailure | null>(null);
   const [channel, setChannel] = useState("");
-  const requestKey = `${apiBase}:${bounds.start}:${revision}:${channel}`;
-  const error = failure?.key === requestKey ? failure.message : null;
-  const loading = Boolean(apiBase) && snapshot?.key !== requestKey && !error;
+  const {
+    data: report,
+    pending,
+    error: requestError,
+  } = useCachedResource<{ data: AnalyticsData; bounds: Bounds }>(
+    apiBase
+      ? `analytics:${scope}:${bounds.start}:${bounds.end}:${channel}`
+      : null,
+    async (signal) => ({
+      data: await loadAnalytics(
+        apiBase,
+        getToken,
+        signal,
+        bounds.start,
+        bounds.end,
+        channel,
+      ),
+      bounds,
+    }),
+    { ttlMs: 30_000, revision, retainData: true },
+  );
+  const error = requestError ?? null;
+  const loading = Boolean(apiBase) && pending;
 
   function requestRange(days: Range) {
     const nextBounds = localRange(days);
@@ -706,51 +724,6 @@ function Workspace({
       revision: current.revision + 1,
     }));
   }
-
-  useEffect(() => {
-    if (!apiBase) return;
-    const controller = new AbortController();
-    let disposed = false;
-    const timer = window.setTimeout(() => controller.abort("timeout"), 30_000);
-    void loadAnalytics(
-      apiBase,
-      getToken,
-      controller.signal,
-      bounds.start,
-      bounds.end,
-      channel,
-    )
-      .then((data) => {
-        if (!disposed && !controller.signal.aborted) {
-          setSnapshot({ key: requestKey, data, bounds });
-          setFailure(null);
-        }
-      })
-      .catch((cause: unknown) => {
-        if (disposed) return;
-        if (
-          cause instanceof ConversationRequestError &&
-          [401, 403].includes(cause.status)
-        ) {
-          setSnapshot(null);
-        }
-        setFailure({
-          key: requestKey,
-          message:
-            controller.signal.reason === "timeout"
-              ? "The analytics request timed out. Try refreshing."
-              : cause instanceof Error
-                ? cause.message
-                : "Could not load analytics.",
-        });
-      })
-      .finally(() => window.clearTimeout(timer));
-    return () => {
-      disposed = true;
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [apiBase, bounds, channel, getToken, requestKey]);
 
   return (
     <div className="dashboard-content an-page">
@@ -799,7 +772,7 @@ function Workspace({
             </button>
           </div>
         </header>
-        {loading && snapshot && (
+        {loading && report && (
           <p className="an-notice" role="status">
             Updating analytics. Showing the last loaded report.
           </p>
@@ -807,14 +780,14 @@ function Workspace({
         {(!apiBase || error) && (
           <div className="an-notice" role="alert">
             {error ?? "The analytics API is not configured."}
-            {error && snapshot && " Showing the last loaded report."}
+            {error && report && " Showing the last loaded report."}
           </div>
         )}
-        {snapshot ? (
+        {report ? (
           <Report
-            data={snapshot.data}
-            bounds={snapshot.bounds}
-            key={snapshot.bounds.start}
+            data={report.data}
+            bounds={report.bounds}
+            key={report.bounds.start}
           />
         ) : (
           loading && <Skeleton />
@@ -845,6 +818,7 @@ export function AnalyticsDashboard({ apiBase }: { apiBase: string }) {
       key={JSON.stringify([userId, orgId, sessionId, apiBase])}
       apiBase={apiBase}
       getToken={getToken}
+      scope={resourceScope(apiBase, userId, orgId, sessionId)}
     />
   );
 }
