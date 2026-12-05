@@ -4,7 +4,7 @@ from uuid import UUID
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import insert, select, text
+from sqlalchemy import event, insert, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -68,6 +68,56 @@ async def test_crud_and_organization_isolation(client: httpx.AsyncClient) -> Non
     }
     assert (await client.delete(url, headers=ALICE)).status_code == 204
     assert (await client.get(url, headers=ALICE)).status_code == 404
+
+
+async def test_overview_returns_versions_and_usage_in_one_statement(
+    app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    agent_id = await create_agent(client)
+    url = f"{AGENTS}/{agent_id}"
+    assert (
+        await client.post(
+            f"{url}/publish", json={"expected_revision": 1}, headers=ALICE
+        )
+    ).status_code == 200
+    assert (
+        await client.put(
+            url,
+            headers=ALICE,
+            json={
+                "expected_revision": 1,
+                "definition": {**DEFINITION, "name": "Second release"},
+            },
+        )
+    ).status_code == 200
+    assert (
+        await client.post(
+            f"{url}/publish", json={"expected_revision": 2}, headers=ALICE
+        )
+    ).status_code == 200
+
+    statements: list[str] = []
+    engine = app.state.engine
+
+    def record(_conn, _cursor, statement, _parameters, _context, _executemany):
+        statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        response = await client.get(f"{AGENTS}/overview", headers=ALICE)
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", record)
+    assert response.status_code == 200, response.text
+    assert len(statements) == 1, statements
+    overview = response.json()
+    published = [
+        version["version"]
+        for version in overview["versions"]
+        if version["agent_id"] == agent_id
+    ]
+    assert published == [2, 1]
+    assert overview["usage"]["used"] >= 1
+    assert (await client.delete(url, headers=ALICE)).status_code == 204
 
 
 async def test_publication_is_atomic_and_preserves_old_snapshots(
