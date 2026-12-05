@@ -1,10 +1,50 @@
 "use client";
 
-import { UserAvatar, useClerk, useOrganization, useUser } from "@clerk/nextjs";
+import { useClerk, useOrganization, useUser } from "@clerk/nextjs";
+import Image from "next/image";
+import { useState } from "react";
 import { AudioLines } from "@/components/animate-ui/icons/hugeicons/audio-lines";
 import { ChartColumnIncreasing } from "@/components/animate-ui/icons/hugeicons/chart-column-increasing";
 import { MessageSquareMore } from "@/components/animate-ui/icons/hugeicons/message-square-more";
 import { ThemeSwitcher } from "../../components/shared/theme-switcher";
+
+function initials(value: string | null | undefined) {
+  const words = (value ?? "").trim().split(/\s+/).filter(Boolean).slice(0, 2);
+  const letters = words.map((word) => word[0]?.toUpperCase() ?? "").join("");
+  return letters || "?";
+}
+
+function AvatarImage({
+  src,
+  name,
+  className,
+}: {
+  src?: string | null;
+  name?: string | null;
+  className: string;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const image = Boolean(src) && failedSrc !== src;
+
+  return (
+    <span className={className} aria-hidden="true">
+      {image ? (
+        <Image
+          alt=""
+          height={32}
+          onError={() => setFailedSrc(src ?? null)}
+          src={src ?? ""}
+          unoptimized
+          width={32}
+        />
+      ) : (
+        <span className="dashboard-settings__avatar-fallback">
+          {initials(name)}
+        </span>
+      )}
+    </span>
+  );
+}
 
 const futurePreferences = [
   {
@@ -39,8 +79,6 @@ export function SettingsPanel() {
     : organizationLoaded
       ? "Organization workspace"
       : "Loading workspace…";
-  const organizationInitial =
-    organization?.name?.trim().slice(0, 1).toUpperCase() || "W";
 
   return (
     <div className="dashboard-content dashboard-settings">
@@ -65,9 +103,11 @@ export function SettingsPanel() {
             </div>
 
             <div className="dashboard-settings__identity">
-              <span className="dashboard-settings__avatar">
-                {userLoaded && user ? <UserAvatar rounded /> : null}
-              </span>
+              <AvatarImage
+                className="dashboard-settings__avatar"
+                name={user?.fullName ?? user?.username}
+                src={userLoaded ? user?.imageUrl : null}
+              />
               <div className="dashboard-settings__identity-copy">
                 <h3>{userLoaded ? userName : "Loading profile…"}</h3>
                 <p>
@@ -109,9 +149,15 @@ export function SettingsPanel() {
             </div>
 
             <div className="dashboard-settings__identity">
-              <span className="dashboard-settings__organization-avatar">
-                {organizationLoaded ? organizationInitial : null}
-              </span>
+              <AvatarImage
+                className="dashboard-settings__organization-avatar"
+                name={organization?.name}
+                src={
+                  organizationLoaded && organization?.hasImage
+                    ? organization.imageUrl
+                    : null
+                }
+              />
               <div className="dashboard-settings__identity-copy">
                 <h3>{organizationName}</h3>
                 <p>{organizationSlug}</p>
