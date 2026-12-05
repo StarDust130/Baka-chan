@@ -4,8 +4,8 @@ from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
-from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import cast, func, literal, select
+from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by, insert
 
 from baka_chan.agents.schemas import (
     AgentDefinition,
@@ -75,40 +75,61 @@ async def agent_usage(request: Request, access: Organization, session: Session):
 
 @router.get("/overview")
 async def agent_overview(request: Request, access: Organization, session: Session):
-    agents = list(
-        await session.scalars(
-            active_agents(access.organization_id)
+    version_payload = func.jsonb_build_object(
+        "agent_id",
+        AgentVersion.agent_id,
+        "version",
+        AgentVersion.version,
+        "definition",
+        AgentVersion.definition,
+        "created_at",
+        AgentVersion.created_at,
+    )
+    versions = (
+        select(
+            func.coalesce(
+                func.jsonb_agg(
+                    aggregate_order_by(version_payload, AgentVersion.version.desc())
+                ),
+                cast(literal("[]"), JSONB),
+            )
+        )
+        .where(
+            AgentVersion.organization_id == access.organization_id,
+            AgentVersion.agent_id == Agent.id,
+        )
+        .correlate(Agent)
+        .scalar_subquery()
+        .label("versions")
+    )
+    rows = (
+        await session.execute(
+            select(
+                Agent,
+                func.count().over().label("used"),
+                versions,
+            )
+            .where(
+                Agent.organization_id == access.organization_id,
+                Agent.archived_at.is_(None),
+            )
             .order_by(Agent.created_at.desc(), Agent.id)
             .limit(100)
         )
-    )
-    ids = [agent.id for agent in agents]
-    versions = []
-    if ids:
-        versions = list(
-            await session.scalars(
-                select(AgentVersion)
-                .where(
-                    AgentVersion.organization_id == access.organization_id,
-                    AgentVersion.agent_id.in_(ids),
-                )
-                .order_by(AgentVersion.agent_id, AgentVersion.version.desc())
-            )
-        )
+    ).all()
+    version_rows = [item for row in rows for item in row.versions]
+    # Preserve the published snapshot ordering of the former separate query.
+    version_rows.sort(key=lambda item: (str(item["agent_id"]), -item["version"]))
     return {
         "agents": [
-            AgentRead.model_validate(agent).model_dump(mode="json") for agent in agents
+            AgentRead.model_validate(row[0]).model_dump(mode="json") for row in rows
         ],
         "versions": [
-            VersionRead.model_validate(version).model_dump(mode="json")
-            for version in versions
+            VersionRead.model_validate(item).model_dump(mode="json")
+            for item in version_rows
         ],
         "usage": {
-            "used": await session.scalar(
-                select(func.count()).select_from(
-                    active_agents(access.organization_id).subquery()
-                )
-            ),
+            "used": rows[0].used if rows else 0,
             "limit": request.app.state.settings.max_agents_per_organization,
         },
     }
